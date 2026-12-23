@@ -17,7 +17,7 @@ from agent_skills_mcp.atlas.editing import Create, Terms
 from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, Redirected
 from agent_skills_mcp.atlas.export import build_graph, build_schema_org_namespace
 from agent_skills_mcp.atlas.ids import UnknownEntity, ensure_reference
-from agent_skills_mcp.atlas.mcp import get_entities, list_inventory, merge_entities
+from agent_skills_mcp.atlas.mcp import get_entities, merge_entities
 from agent_skills_mcp.atlas.merging import Inventoried, MergeRefused, SameEntity
 from agent_skills_mcp.atlas.names import normalize, split_words
 from agent_skills_mcp.atlas.records import Agent, Claim, StringValue, build_server_agent
@@ -29,7 +29,15 @@ from agent_skills_mcp.atlas.vocabulary import Start
 from tests.replies import join_text
 
 from .reads import apply_edits, list_rows, read_entity, read_history, read_inventory, rebuild, write_edits, write_merge
-from .tools import build_environment_server, call_store, find_database, limit_candidates, open_store, run_tool
+from .tools import (
+    build_environment_server,
+    call_store,
+    find_database,
+    limit_candidates,
+    open_store,
+    run_tool,
+    survey_location,
+)
 
 
 def build_person() -> Agent:
@@ -718,7 +726,7 @@ def test_inventoried_file_found_by_its_name(
         (folder / path).parent.mkdir(parents=True, exist_ok=True)
         (folder / path).write_text(content)
     database = tmp_path / "atlas.sqlite3"
-    run_tool(database, list_inventory, str(folder))
+    survey_location(database, str(folder))
     store = open_store(database)
     found = call_store(store, find_candidates, name, limit_candidates(limit))[: len(expected)]
     assert [each.label for each in found] == [str(folder.resolve() / path) for path in expected]
@@ -759,7 +767,7 @@ def test_nested_surveys_reuse_one_entity_per_path(
     database = tmp_path / "atlas.sqlite3"
     order = [folder / inner, folder] if first == "inner" else [folder, folder / inner]
     for location in order:
-        run_tool(database, list_inventory, str(location))
+        survey_location(database, str(location))
     store = open_store(database)
     label = str(folder.resolve() / entry)
     assert [each.label for each in call_store(store, find_candidates, label, limit_candidates(limit))].count(label) == 1
@@ -831,7 +839,7 @@ def test_merge_with_inventory_entity_refused(
         (folder / path).parent.mkdir(parents=True, exist_ok=True)
         (folder / path).write_text(content)
     database = tmp_path / "atlas.sqlite3"
-    run_tool(database, list_inventory, str(folder))
+    survey_location(database, str(folder))
     store = open_store(database)
     [one] = call_store(store, find_subjects, Start.PATH, StringValue(value=first))
     other = (

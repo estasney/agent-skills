@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import time_machine
 
 from agent_skills_mcp.atlas.settings import RangeSettings, SearchSettings, get_variable_name
 from agent_skills_mcp.models.settings import UserSettings
@@ -25,8 +26,10 @@ def set_default_variables() -> Generator[None]:
 
 
 @pytest.fixture(name="clock")
-def create_clock() -> Clock:
-    return Clock(datetime.now(UTC))
+def create_clock() -> Generator[Clock]:
+    now = datetime.now(UTC)
+    with time_machine.travel(now, tick=False) as traveller:
+        yield Clock(traveller, now)
 
 
 @pytest.fixture(name="user_path")

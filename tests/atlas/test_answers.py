@@ -14,7 +14,6 @@ from agent_skills_mcp.atlas.mcp import (
     commit_range,
     get_mentions,
     lease_range,
-    list_inventory,
     mark_range,
     resolve_range,
     search_entities,
@@ -23,7 +22,7 @@ from agent_skills_mcp.atlas.records import build_server_agent
 from tests.replies import join_text
 
 from .reads import write_edits, write_merge
-from .tools import build_environment_server, open_store, run_tool
+from .tools import build_environment_server, open_store, run_tool, survey_location
 
 
 def create_database(folder: Path) -> Path:
@@ -49,7 +48,7 @@ def survey_files(tmp_path: Path, contents: dict[str, str]) -> tuple[Path, Path]:
     for name, data in contents.items():
         (location / name).parent.mkdir(parents=True, exist_ok=True)
         (location / name).write_text(data, encoding="utf-8")
-    run_tool(database, list_inventory, str(location))
+    survey_location(database, str(location))
     return database, location
 
 
@@ -365,7 +364,7 @@ def test_get_mentions_cites_the_absolute_path_after_nested_surveys(
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(data, encoding="utf-8")
     for location in locations:
-        run_tool(database, list_inventory, str(tmp_path / location))
+        survey_location(database, str(tmp_path / location))
     resolve_every_range(database, [directive], label, description)
     [entity] = [each.id for each in run_tool(database, search_entities, label)]
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))

@@ -19,8 +19,8 @@ from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.merging import Barred, Inventoried, MergeRefused, SameEntity
+from agent_skills_mcp.atlas.opening import NoDatabase, UnknownRevision
 from agent_skills_mcp.atlas.ownership import ForeignDatabase
-from agent_skills_mcp.atlas.preparing import NoDatabase, UnknownRevision
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, DatabaseSettings, RuntimeSettings, get_setting_name
 from agent_skills_mcp.atlas.tagging import NotSurveyed
 from agent_skills_mcp.atlas.tools import read_first_sentence
@@ -200,7 +200,9 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
                 name=get_setting_name("database"),
                 sent=format_value(str(path)),
                 wrong=describe_error(error),
-                accepted="a database that inventory_list has written",
+                accepted=read_accepted(
+                    ("database",), TypeAdapter(JsonValue).validate_python(DatabaseSettings.model_json_schema())
+                ),
             )
         case NoLocation() | NotSurveyed() | UnknownHome():
             return build_refusal("location", arguments, error, read_accepted(("location",), schema))
@@ -243,9 +245,7 @@ def list_problems(error: Exception, arguments: dict[str, object], schema: JsonVa
     match error:
         case BadCall(__cause__=ValidationError() as cause):
             return [explain_validation_error(each, schema) for each in cause.errors()]
-        case RuntimeError(__cause__=BadRuntimeSettings() as cause):
-            return explain_settings(cause, get_setting_name)
-        case RuntimeError(__cause__=Problems(problems=found)):
+        case Problems(problems=found):
             return found
         case BadRuntimeSettings():
             return explain_settings(error, get_setting_name)

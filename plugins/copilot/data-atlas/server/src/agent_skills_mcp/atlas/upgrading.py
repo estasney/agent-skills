@@ -22,9 +22,9 @@ def get_projection_version() -> str:
     return "terms-5"
 
 
-def write_contents(connection: Connection, base: str | None, now: datetime) -> None:
+def write_contents(connection: Connection, now: datetime) -> None:
     if read_setting(connection, "base") is None:
-        create_atlas(connection, base or f"{get_default_base()}{uuid.uuid4()}:", now)
+        create_atlas(connection, f"{get_default_base()}{uuid.uuid4()}:", now)
     elif read_setting(connection, "projection") != get_projection_version():
         rebuild_projections(connection)
         name_inventory(connection, now)

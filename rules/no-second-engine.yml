@@ -1,0 +1,22 @@
+id: no-second-engine
+language: python
+severity: error
+message: An engine from here can open a database that is not ready.
+note: Call get_engine on the settings.
+ignores:
+  - plugins/**
+  - tests/**
+  - catalog/skills/**
+  - catalog/server/src/agent_skills_mcp/atlas/db.py
+  - catalog/server/src/agent_skills_mcp/atlas/opening.py
+  - catalog/server/src/agent_skills_mcp/atlas/settings.py
+rule:
+  any:
+    - kind: import_from_statement
+      has:
+        field: name
+        regex: ^(create_engine|build_engine)\b
+    - kind: call
+      has:
+        field: function
+        regex: (^|\.)(create_engine|build_engine)$

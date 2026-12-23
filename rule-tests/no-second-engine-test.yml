@@ -1,0 +1,12 @@
+id: no-second-engine
+valid:
+  - 'engine = settings.get_engine()'
+  - from sqlalchemy import Engine
+  - from agent_skills_mcp.atlas.db import execute_each
+invalid:
+  - from sqlalchemy import create_engine
+  - from sqlalchemy import Engine, create_engine
+  - from agent_skills_mcp.atlas.db import build_engine
+  - from agent_skills_mcp.atlas.db import build_engine as build
+  - 'engine = sqlalchemy.create_engine(url)'
+  - 'engine = build_engine(path, "rwc", 60)'

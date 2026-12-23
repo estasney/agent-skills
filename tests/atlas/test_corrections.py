@@ -16,7 +16,6 @@ from agent_skills_mcp.atlas.mcp import (
     get_entities,
     get_mentions,
     lease_range,
-    list_inventory,
     mark_range,
     merge_entities,
     resolve_range,
@@ -29,7 +28,7 @@ from agent_skills_mcp.problems import format_value
 from tests.replies import join_text
 
 from .reads import read_history, rebuild, write_edits
-from .tools import build_environment_server, call_store, open_store, run_tool
+from .tools import build_environment_server, call_store, open_store, run_tool, survey_location
 
 
 def create_database(folder: Path) -> Path:
@@ -58,7 +57,7 @@ def survey_file(tmp_path: Path, name: str, text: str) -> tuple[Path, str]:
     database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
     location.mkdir()
     (location / name).write_text(text, encoding="utf-8")
-    run_tool(database, list_inventory, str(location))
+    survey_location(database, str(location))
     store = open_store(database)
     [file] = call_store(store, find_subjects, Start.PATH, StringValue(value=name))
     return database, file

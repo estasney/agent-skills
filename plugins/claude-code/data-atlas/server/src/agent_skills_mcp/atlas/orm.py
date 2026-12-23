@@ -1,10 +1,21 @@
 from typing import ClassVar
 
-from sqlalchemy import REAL, CheckConstraint, ForeignKey, Index, PrimaryKeyConstraint, Text, UniqueConstraint, column
+from sqlalchemy import (
+    REAL,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    PrimaryKeyConstraint,
+    Text,
+    UniqueConstraint,
+    column,
+    event,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from agent_skills_mcp.atlas import records
 from agent_skills_mcp.atlas.columns import JSONSQLAdapter
+from agent_skills_mcp.atlas.ddl import build_log_triggers, build_search_tables
 
 
 class Base(DeclarativeBase):
@@ -296,3 +307,7 @@ class Decision(Base):
     lease: Mapped[int] = mapped_column(ForeignKey("lease.id"), primary_key=True)
     item: Mapped[int] = mapped_column(ForeignKey("item.id"), primary_key=True)
     entity: Mapped[str] = mapped_column()
+
+
+for each in (*build_search_tables(), *build_log_triggers()):
+    event.listen(Base.metadata, "after_create", each)

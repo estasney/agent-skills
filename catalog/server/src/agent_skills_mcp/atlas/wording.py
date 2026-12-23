@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import NoReturn
 
 from agent_skills_mcp.atlas.chunks import (
@@ -11,6 +12,7 @@ from agent_skills_mcp.atlas.chunks import (
 )
 from agent_skills_mcp.atlas.committing import Undecided
 from agent_skills_mcp.atlas.correcting import NothingToEdit, PathNamed
+from agent_skills_mcp.atlas.db import BrokenKey, DatabaseFailure
 from agent_skills_mcp.atlas.deciding import CreatedInCall, MarkOpen, Repeated, UnknownItem
 from agent_skills_mcp.atlas.directives import (
     BadDirective,
@@ -35,11 +37,12 @@ from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.merging import Inventoried, SameEntity
+from agent_skills_mcp.atlas.opening import NoDatabase, NoFolder, UnknownRevision
 from agent_skills_mcp.atlas.ownership import DatabaseSigns, ForeignDatabase, get_application_id
-from agent_skills_mcp.atlas.preparing import NoDatabase, UnknownRevision
 from agent_skills_mcp.atlas.records import EntityId
 from agent_skills_mcp.atlas.tagging import NotSurveyed
 from agent_skills_mcp.models.base import UnknownHome
+from agent_skills_mcp.problems import end_sentence
 
 
 def describe_error(error: Exception) -> str:
@@ -52,6 +55,19 @@ def describe_error(error: Exception) -> str:
         or describe_directive(error)
         or refuse_unknown(error)
     )
+
+
+def describe_failure(
+    error: NoDatabase | NoFolder | ForeignDatabase | UnknownRevision | BrokenKey | DatabaseFailure | OSError,
+    database: Path,
+) -> str:
+    match error:
+        case NoDatabase() | NoFolder() | ForeignDatabase() | UnknownRevision():
+            return end_sentence(describe_error(error))
+        case BrokenKey():
+            return end_sentence(f"{database} cannot be used. {error}")
+        case DatabaseFailure() | OSError():
+            return end_sentence(str(error))
 
 
 def refuse_unknown(error: Exception) -> NoReturn:
@@ -67,6 +83,8 @@ def describe_database(error: Exception) -> str | None:
             )
         case NoDatabase(path=path):
             return f"There is no database at {path}"
+        case NoFolder(path=path):
+            return f"There is no folder at {path}, so no database can be made in it"
         case UnknownRevision(path=path, revision=revision):
             return f"A newer version of Data Atlas wrote {path}. This version does not know its revision {revision}"
         case _:

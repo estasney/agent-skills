@@ -355,7 +355,9 @@ def test_a_wrong_settings_file_is_reported(tmp_path: Path, tool: str, wrong: str
     assert said in "\n".join(lines)
 
 
-@pytest.mark.parametrize(("tool", "answered"), [("atlas_status", "inventory_list has written")])
+@pytest.mark.parametrize(
+    ("tool", "answered"), [("atlas_status", "Restart the server to make a new one at a path with no file")]
+)
 @pytest.mark.parametrize(
     ("wrong", "repair"),
     [

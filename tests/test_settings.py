@@ -519,21 +519,34 @@ def fill_location(arguments: dict[str, object], location: Path) -> dict[str, obj
 
 
 @pytest.mark.parametrize("choose", [choose_default_folder, choose_named_folder])
-def test_start_up_makes_no_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, choose: Callable[[Path, pytest.MonkeyPatch], ServerSettings]
+@pytest.mark.parametrize(
+    ("group", "made"),
+    [
+        pytest.param(ToolGroup.handoffs, set[str](), id="handoffs"),
+        pytest.param(
+            ToolGroup.atlas, {"data", "data/agent-skills", "data/agent-skills/data-atlas.sqlite3"}, id="atlas"
+        ),
+    ],
+)
+def test_start_up_makes_only_the_first_database(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    choose: Callable[[Path, pytest.MonkeyPatch], ServerSettings],
+    group: ToolGroup,
+    made: set[str],
 ) -> None:
     """
-    Arrange: a data folder that is not there, the default one or a chosen one, and no vexicon.
-    Act: build the server and call get_settings.
-    Assert: the report names the data folder, and nothing was made.
+    Arrange: a data folder that is not there, the default one or a chosen one, and one tool group.
+    Act: start the server and call get_settings.
+    Assert: the report names the data folder. The atlas group made its database there and the other group made nothing.
     """
-    settings = choose(tmp_path / "data", monkeypatch)
+    settings = choose(tmp_path / "data", monkeypatch).model_copy(update={"tool_groups": frozenset({group})})
 
     failed, said = asyncio.run(call_server(settings, "get_settings", {}))
 
     assert not failed
     assert f"data_dir: {tmp_path / 'data' / 'agent-skills'}" in said.splitlines()
-    assert list(tmp_path.iterdir()) == []
+    assert {each.relative_to(tmp_path).as_posix() for each in tmp_path.rglob("*")} == made
 
 
 @pytest.mark.parametrize("choose", [choose_default_folder, choose_named_folder])

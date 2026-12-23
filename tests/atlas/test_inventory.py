@@ -17,7 +17,7 @@ from agent_skills_mcp.atlas.git import GitMissing, GitRefused, find_listing
 from agent_skills_mcp.atlas.ids import list_entities
 from agent_skills_mcp.atlas.inventory import Reason, Row
 from agent_skills_mcp.atlas.listing import DatabaseLocation
-from agent_skills_mcp.atlas.mcp import list_inventory, tag_inventory
+from agent_skills_mcp.atlas.mcp import tag_inventory
 from agent_skills_mcp.atlas.places import find_source
 from agent_skills_mcp.atlas.records import Change, StringValue
 from agent_skills_mcp.atlas.statements import list_statements
@@ -29,7 +29,7 @@ from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.models.base import UnknownHome
 
 from .reads import read_inventory
-from .tools import build_environment_server, call_store, open_store, run_tool
+from .tools import build_environment_server, call_store, open_store, run_tool, survey_location
 
 
 def write_files(root: Path, files: dict[str, str]) -> Path:
@@ -101,7 +101,7 @@ def set_format_version(repo: Path, version: str) -> None:
 
 
 def survey_entries(database: Path, location: Path) -> list[str]:
-    return [row.entry for row in run_tool(database, list_inventory, str(location)).result]
+    return [row.entry for row in survey_location(database, str(location)).result]
 
 
 def build_contents(names: Iterable[str]) -> dict[str, str]:
@@ -132,7 +132,7 @@ def test_lists_every_file_sorted(tmp_path: Path, files: dict[str, str], expected
     reason yet.
     """
     database, repo = create_location(tmp_path, files)
-    assert run_tool(database, list_inventory, str(repo)).result == [Row(entry=entry) for entry in expected]
+    assert survey_location(database, str(repo)).result == [Row(entry=entry) for entry in expected]
 
 
 @pytest.mark.parametrize(
@@ -416,15 +416,15 @@ def test_broken_git_file_inside_repository_refused(
     """
     Arrange: a git repository with a subdirectory that holds a broken .git file.
     Act: survey the subdirectory.
-    Assert: the survey raises GitRefused with git's own output, and no store is created.
+    Assert: the survey raises GitRefused with git's own output, and nothing is recorded.
     """
     database, repo = create_location(tmp_path, files)
     track_files(repo, list(files))
     mark_stale(repo / inner, marker)
     with pytest.raises(GitRefused) as refused:
-        run_tool(database, list_inventory, str(repo / inner))
+        survey_location(database, str(repo / inner))
     assert refused.value.output == read_git_error(repo / inner)
-    assert not database.exists()
+    assert len(call_store(open_store(database), log.list_changes)) == len(Start)
 
 
 @pytest.mark.parametrize("name", ["bare.git", "store"])
@@ -433,16 +433,16 @@ def test_bare_repository_refused(tmp_path: Path, name: str, inner: str) -> None:
     """
     Arrange: a bare git repository.
     Act: survey the repository or a directory inside it.
-    Assert: the survey raises GitRefused with git's own output, and no store is created.
+    Assert: the survey raises GitRefused with git's own output, and nothing is recorded.
     """
     database, _ = create_location(tmp_path, {})
     bare = tmp_path / name
     bare.mkdir()
     run_git(bare, "init", "-q", "--bare")
     with pytest.raises(GitRefused) as refused:
-        run_tool(database, list_inventory, str(bare / inner))
+        survey_location(database, str(bare / inner))
     assert refused.value.output == read_git_error(bare / inner)
-    assert not database.exists()
+    assert len(call_store(open_store(database), log.list_changes)) == len(Start)
 
 
 @pytest.mark.parametrize(
@@ -655,15 +655,15 @@ def test_refused_repository_fails_without_fallback(
     """
     Arrange: a git repository with a repository format version that git refuses.
     Act: survey the repository.
-    Assert: the survey raises GitRefused, and no store is created.
+    Assert: the survey raises GitRefused, and nothing is recorded.
     """
     database, repo = create_location(tmp_path, files)
     track_files(repo, list(files))
     set_format_version(repo, version)
     with pytest.raises(GitRefused) as refused:
-        run_tool(database, list_inventory, str(repo))
+        survey_location(database, str(repo))
     assert message in describe_error(refused.value)
-    assert not database.exists()
+    assert len(call_store(open_store(database), log.list_changes)) == len(Start)
 
 
 @pytest.mark.parametrize(
@@ -685,7 +685,7 @@ def test_missing_git_fails_in_repository(
     track_files(repo, list(files))
     monkeypatch.setenv(variable, value)
     with pytest.raises(GitMissing) as refused:
-        run_tool(database, list_inventory, str(repo))
+        survey_location(database, str(repo))
     assert message in describe_error(refused.value)
 
 
@@ -704,7 +704,7 @@ def test_location_may_be_a_file(tmp_path: Path, files: dict[str, str], location:
     """
     database, repo = create_location(tmp_path, files)
 
-    [row] = run_tool(database, list_inventory, str(repo / location)).result
+    [row] = survey_location(database, str(repo / location)).result
 
     assert row == Row(entry=Path(location).relative_to(location).as_posix())
 
@@ -725,7 +725,7 @@ def test_a_file_as_the_location_can_be_tagged(
     Assert: the call reports done, and the file has its reason.
     """
     database, repo = create_location(tmp_path, files)
-    [row] = run_tool(database, list_inventory, str(repo / location)).result
+    [row] = survey_location(database, str(repo / location)).result
 
     checked = run_tool(database, tag_inventory, str(repo / location), [Tag(entry=row.entry, reason=reason)])
 
@@ -738,12 +738,12 @@ def test_missing_location_refused(tmp_path: Path, files: dict[str, str], missing
     """
     Arrange: a location that does not exist.
     Act: survey it.
-    Assert: the survey raises FileNotFoundError, and no store is created.
+    Assert: the survey raises FileNotFoundError, and nothing is recorded.
     """
     database, repo = create_location(tmp_path, files)
     with pytest.raises(FileNotFoundError):
-        run_tool(database, list_inventory, str(repo / missing))
-    assert not database.exists()
+        survey_location(database, str(repo / missing))
+    assert len(call_store(open_store(database), log.list_changes)) == len(Start)
 
 
 @pytest.mark.parametrize(
@@ -760,7 +760,7 @@ def test_whole_reply_stores_every_reason(tmp_path: Path, reasons: dict[str, Reas
     Assert: the call reports done, the source records its location, and each file has its reason.
     """
     database, repo = create_location(tmp_path, build_contents(reasons))
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
 
     checked = run_tool(database, tag_inventory, str(repo), build_tags(reasons))
 
@@ -794,7 +794,7 @@ def test_a_partial_reply_names_the_missing_files(
     Assert: the call names the untagged files as missing.
     """
     database, repo = create_location(tmp_path, build_contents([*first, *rest]))
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
 
     checked = run_tool(database, tag_inventory, str(repo), build_tags(first))
 
@@ -811,7 +811,7 @@ def test_a_second_reply_with_the_missing_files_completes_the_inventory(
     Assert: the call reports done, and every file has its reason.
     """
     database, repo = create_location(tmp_path, build_contents([*first, *rest]))
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
     run_tool(database, tag_inventory, str(repo), build_tags(first))
 
     checked = run_tool(database, tag_inventory, str(repo), build_tags(rest))
@@ -834,7 +834,7 @@ def test_extra_named_and_not_stored(tmp_path: Path, listed: dict[str, Reason], g
     Assert: the unknown entry is named as extra and is not stored.
     """
     database, repo = create_location(tmp_path, build_contents(listed))
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
     checked = run_tool(database, tag_inventory, str(repo), build_tags({**listed, **ghosts}))
     assert checked == Checked(done=True, missing=[], extra=sorted(ghosts), repeated=[], unopened=[])
     assert read_inventory(database, repo) == build_rows(dict(listed))
@@ -861,7 +861,7 @@ def test_already_filled_row_is_extra(
     Assert: the tagged files are named as extra and keep their first reason.
     """
     database, repo = create_location(tmp_path, build_contents([*earlier, *rest]))
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
     run_tool(database, tag_inventory, str(repo), build_tags(earlier))
     checked = run_tool(database, tag_inventory, str(repo), [*build_tags(again), *build_tags(rest)])
     assert checked == Checked(done=True, missing=[], extra=sorted(again), repeated=[], unopened=[])
@@ -893,7 +893,7 @@ def test_repeated_entry_not_stored_and_asked_again(
     """
     entry = repeated[0].entry
     database, repo = create_location(tmp_path, build_contents([entry, *rest]))
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
     checked = run_tool(database, tag_inventory, str(repo), [*repeated, *build_tags(rest)])
     assert checked == Checked(done=False, missing=[entry], extra=[], repeated=[entry], unopened=[])
     assert read_inventory(database, repo) == sorted(build_rows({entry: None, **rest}), key=lambda row: row.entry)
@@ -917,7 +917,7 @@ def test_locations_sit_side_by_side(
     database, one = create_location(tmp_path, build_contents(first))
     two = write_files(tmp_path / other, build_contents(second))
     for location, reasons in ((one, first), (two, second)):
-        run_tool(database, list_inventory, str(location))
+        survey_location(database, str(location))
         run_tool(database, tag_inventory, str(location), build_tags(reasons))
     assert read_inventory(database, one) == build_rows(dict(first))
     assert read_inventory(database, two) == build_rows(dict(second))
@@ -946,7 +946,7 @@ def parametrize_second_surveys() -> pytest.MarkDecorator:
 
 def create_grown_location(folder: Path, reasons: dict[str, Reason], added: dict[str, Reason]) -> tuple[Path, Path]:
     database, repo = create_location(folder, build_contents(reasons))
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
     run_tool(database, tag_inventory, str(repo), build_tags(reasons))
     write_files(repo, build_contents(added))
     return database, repo
@@ -963,7 +963,7 @@ def test_second_survey_lists_new_files_and_keeps_tags(
     """
     database, repo = create_grown_location(tmp_path, reasons, added)
 
-    listed = run_tool(database, list_inventory, str(repo / spelling)).result
+    listed = survey_location(database, str(repo / spelling)).result
 
     assert listed == build_rows(dict.fromkeys(added))
     assert read_inventory(database, repo) == sorted(
@@ -981,7 +981,7 @@ def test_tags_for_the_new_files_of_a_second_survey_complete_the_inventory(
     Assert: the call reports done.
     """
     database, repo = create_grown_location(tmp_path, reasons, added)
-    run_tool(database, list_inventory, str(repo / spelling))
+    survey_location(database, str(repo / spelling))
 
     checked = run_tool(database, tag_inventory, str(repo), build_tags(added))
 
@@ -1001,7 +1001,7 @@ def test_second_survey_lists_files_still_without_a_reason(
     Assert: the listing is the files that inventory_tag still asks for.
     """
     database, repo = create_location(tmp_path, files)
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
     checked = run_tool(database, tag_inventory, str(repo), build_tags(tagged))
 
     listed = survey_entries(database, repo)
@@ -1026,11 +1026,11 @@ def test_second_survey_keeps_ids_and_adds_one_entity_per_new_path(
     Assert: every earlier entity keeps its id and path, and each new file and folder has one new entity.
     """
     database, repo = create_location(tmp_path, files)
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
     before = read_labels(database)
     write_files(repo, added)
 
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
 
     after = read_labels(database)
     assert {entity: after.get(entity) for entity in before} == before
@@ -1175,7 +1175,7 @@ def test_parallel_tags_all_land(
     """
     names = [pattern.format(number) for number in range(count)]
     database, repo = create_location(tmp_path, build_contents(names))
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
     with pool(max_workers=workers) as running:
         list(running.map(tag_one, [database] * count, [repo] * count, names, [reason] * count))
     assert [row.reason for row in read_inventory(database, repo)] == [reason] * count
@@ -1202,7 +1202,7 @@ def test_interrupted_write_keeps_previous_store(
     Assert: the call raises, and the inventory is the same as before the call.
     """
     database, repo = create_location(tmp_path, build_contents([*earlier, *later]))
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
     run_tool(database, tag_inventory, str(repo), build_tags(earlier))
     before = read_inventory(database, repo)
     calls: list[Change] = []
@@ -1261,20 +1261,21 @@ def test_location_that_is_the_database_refused(
     side = repo / f"{database}{suffix}"
     side.touch()
     with pytest.raises(DatabaseLocation) as refused:
-        run_tool(repo / database, list_inventory, str(side))
+        survey_location(repo / database, str(side))
     assert message in describe_error(refused.value)
 
 
 @pytest.mark.parametrize(("name", "location"), [("atlas.sqlite3", "~no-such-user/repo")])
-def test_a_tag_for_an_unknown_home_creates_no_database(tmp_path: Path, name: str, location: str) -> None:
+def test_a_tag_for_an_unknown_home_records_nothing(tmp_path: Path, name: str, location: str) -> None:
     """
-    Arrange: no database, and a location in the home of a user that does not exist.
+    Arrange: a new database, and a location in the home of a user that does not exist.
     Act: tag the location.
-    Assert: the call is refused, and no database is created.
+    Assert: the call is refused, and nothing is recorded.
     """
     database = tmp_path / name
+    open_store(database)
 
     with pytest.raises(UnknownHome):
         run_tool(database, tag_inventory, str(Path(location)), [])
 
-    assert not database.exists()
+    assert len(call_store(open_store(database), log.list_changes)) == len(Start)

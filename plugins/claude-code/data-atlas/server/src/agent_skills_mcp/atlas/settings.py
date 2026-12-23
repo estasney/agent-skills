@@ -4,7 +4,10 @@ from pathlib import Path
 from pydantic import Field, PositiveFloat, PositiveInt, ValidationError, field_validator
 from pydantic_core import ErrorDetails, PydanticCustomError
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import Engine
 
+from agent_skills_mcp.atlas.db import build_engine
+from agent_skills_mcp.atlas.opening import require_database, update_database
 from agent_skills_mcp.models.base import expand_home
 from agent_skills_mcp.models.settings import AtlasSettings, describe_atlas_database
 
@@ -22,6 +25,7 @@ class RuntimeSettings(BaseSettings):
 class DatabaseSettings(RuntimeSettings):
     database: Path = Field(description=describe_atlas_database())
     busy_timeout_seconds: PositiveFloat = 60
+    start_timeout_seconds: PositiveFloat = 5
     write_ahead_timeout_seconds: PositiveFloat = 60
     write_ahead_retry_seconds: PositiveFloat = 0.01
 
@@ -38,11 +42,20 @@ class DatabaseSettings(RuntimeSettings):
     @classmethod
     def check_database(cls, chosen: Path) -> Path:
         path = expand_home(chosen).resolve()
-        if path.is_dir():
-            raise ValueError(f"{path} is a folder")
-        if path.is_file() and not is_database_file(path):
-            raise ValueError(f"{path} is not a SQLite database file")
+        try:
+            if path.is_dir():
+                raise ValueError(f"{path} is a folder")
+            if path.is_file() and not is_database_file(path):
+                raise ValueError(f"{path} is not a SQLite database file")
+        except OSError as error:
+            raise ValueError(f"{path} cannot be opened. {error.strerror}") from error
         return path
+
+    def get_engine(self) -> Engine:
+        require_database(self.database)
+        engine = build_engine(self.database, "rw", self.busy_timeout_seconds)
+        update_database(engine, self.database, self.write_ahead_timeout_seconds, self.write_ahead_retry_seconds)
+        return engine
 
 
 class RangeSettings(RuntimeSettings):

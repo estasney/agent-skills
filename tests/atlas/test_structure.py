@@ -6,12 +6,11 @@ from pathlib import Path
 
 import pytest
 from alembic import command
-from sqlalchemy import Engine, Select
+from sqlalchemy import Select
 from sqlalchemy.dialects import sqlite
 
 from agent_skills_mcp.atlas import log
-from agent_skills_mcp.atlas.db import build_migration_config
-from agent_skills_mcp.atlas.deps import get_reading_engine, get_writing_engine
+from agent_skills_mcp.atlas.db import build_engine, build_migration_config, open_migration, upgrade_tables
 from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.ids import list_entities
 from agent_skills_mcp.atlas.ownership import ForeignDatabase, get_application_id
@@ -19,13 +18,25 @@ from agent_skills_mcp.atlas.queries.folders import build_files_select
 from agent_skills_mcp.atlas.queries.trigrams import build_similar_select
 from agent_skills_mcp.atlas.records import build_server_agent
 from agent_skills_mcp.atlas.setting_store import require_setting
-from agent_skills_mcp.atlas.settings import RangeSearchSettings, load_settings
 from agent_skills_mcp.atlas.terms import read_label
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .reads import write_edits
 from .test_answers import call_tool
 from .tools import call_store, open_store
+
+
+def create_by_classes(path: Path) -> None:
+    open_store(path)
+
+
+def create_by_revisions(path: Path) -> None:
+    with open_migration(build_engine(path, "rwc", 60)) as connection:
+        upgrade_tables(connection)
+
+
+def parametrize_authors() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize("create", [create_by_classes, create_by_revisions])
 
 
 def read_stamp(path: Path) -> int:
@@ -229,16 +240,19 @@ def describe_structure(database: Path) -> dict[str, object]:
 
 
 @pytest.mark.parametrize(("new", "older"), [("new.sqlite3", "older.sqlite3")])
-def test_a_new_database_has_the_structure_of_the_version_before_alembic(tmp_path: Path, new: str, older: str) -> None:
+@parametrize_authors()
+def test_a_new_database_has_the_structure_of_the_version_before_alembic(
+    tmp_path: Path, create: Callable[[Path], None], new: str, older: str
+) -> None:
     """
     Arrange: a database that the last version without Alembic wrote.
-    Act: create a new database.
+    Act: create a new database from the classes or from the revisions.
     Assert: both have the same tables, columns, keys, indexes and triggers. Only the line of an annotation may be
     absent now.
     """
     restore_older_version(tmp_path / older)
 
-    open_store(tmp_path / new)
+    create(tmp_path / new)
 
     assert describe_structure(tmp_path / new) == describe_structure(tmp_path / older)
 
@@ -269,21 +283,24 @@ def test_every_table_is_strict(tmp_path: Path, name: str, prefixes: tuple[str, .
         pytest.param("DELETE FROM reference", id="reference-removed"),
     ],
 )
-def test_the_database_refuses_a_bad_value_and_a_rewritten_record(tmp_path: Path, name: str, statement: str) -> None:
+@parametrize_authors()
+def test_the_database_refuses_a_bad_value_and_a_rewritten_record(
+    tmp_path: Path, create: Callable[[Path], None], name: str, statement: str
+) -> None:
     """
     Arrange: a new database with the rows that an older version wrote.
     Act: write a value that is not allowed, or change or remove a record.
     Assert: SQLite refuses the statement.
     """
-    copy_older_rows(tmp_path, tmp_path / name)
+    copy_older_rows(tmp_path, tmp_path / name, create)
 
     with pytest.raises(sqlite3.IntegrityError):
         read_rows(tmp_path / name, statement)
 
 
-def copy_older_rows(folder: Path, database: Path) -> None:
+def copy_older_rows(folder: Path, database: Path, create: Callable[[Path], None]) -> None:
     restore_older_version(folder / "older.sqlite3")
-    open_store(database)
+    create(database)
     with closing(sqlite3.connect(database, isolation_level=None)) as connection:
         connection.execute("ATTACH ? AS older", (str(folder / "older.sqlite3"),))
         for table in (
@@ -322,13 +339,16 @@ def copy_older_rows(folder: Path, database: Path) -> None:
         ),
     ],
 )
-def test_the_number_of_a_removed_last_row_is_not_given_again(tmp_path: Path, name: str, add: str, remove: str) -> None:
+@parametrize_authors()
+def test_the_number_of_a_removed_last_row_is_not_given_again(
+    tmp_path: Path, create: Callable[[Path], None], name: str, add: str, remove: str
+) -> None:
     """
     Arrange: a new database, and a last row that is added and then removed.
     Act: add the row again.
     Assert: it has a higher number.
     """
-    copy_older_rows(tmp_path, tmp_path / name)
+    copy_older_rows(tmp_path, tmp_path / name, create)
     [(first,)] = read_rows(tmp_path / name, add)
     *earlier, last = remove.split("; ")
     for statement in earlier:
@@ -343,33 +363,34 @@ def test_the_number_of_a_removed_last_row_is_not_given_again(tmp_path: Path, nam
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
 def test_the_classes_and_the_revisions_agree(tmp_path: Path, name: str) -> None:
     """
-    Arrange: a new database.
+    Arrange: a new database from the revisions.
     Act: ask Alembic to compare it with the classes.
     Assert: it finds no difference.
     """
     config = build_migration_config()
+    create_by_revisions(tmp_path / name)
 
-    with open_store(tmp_path / name).begin() as connection:
+    with build_engine(tmp_path / name, "rw", 60).begin() as connection:
         config.attributes["connection"] = connection
         command.check(config)
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
-@pytest.mark.parametrize("get_engine", [get_writing_engine, get_reading_engine])
+@pytest.mark.parametrize("begin", ["BEGIN", "BEGIN IMMEDIATE"])
 @pytest.mark.parametrize(
     "expected", [{"PRAGMA foreign_keys": 1, "PRAGMA journal_mode": "wal", "PRAGMA synchronous": 2}]
 )
-def test_the_connection_of_a_tool_has_the_pragmas(
-    tmp_path: Path, name: str, get_engine: Callable[[RangeSearchSettings], Engine], expected: dict[str, object]
+def test_the_connection_of_an_engine_has_the_pragmas(
+    tmp_path: Path, name: str, begin: str, expected: dict[str, object]
 ) -> None:
     """
-    Arrange: a new database, and the engine that a tool gets.
+    Arrange: a new database, and its engine for a reading or a writing tool.
     Act: read the pragmas through a connection of that engine.
     Assert: foreign keys are checked, the journal is a write-ahead log, and each commit is synchronized to disk.
     """
-    open_store(tmp_path / name)
+    engine = open_store(tmp_path / name).execution_options(begin=begin)
 
-    with get_engine(load_settings(RangeSearchSettings, database=tmp_path / name)).begin() as connection:
+    with engine.begin() as connection:
         found = {statement: connection.exec_driver_sql(statement).scalar_one() for statement in expected}
 
     assert found == expected

@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Annotated
@@ -17,15 +17,14 @@ from agent_skills_mcp.atlas.correcting import check_revision, revise_entity
 from agent_skills_mcp.atlas.counting import Counts, count_all_ranges
 from agent_skills_mcp.atlas.deciding import apply_decisions, resolve_items
 from agent_skills_mcp.atlas.decisions import Decided, Decision, Resolved
-from agent_skills_mcp.atlas.deps import CallSettings, ReadingEngine, ReadTime, WritingEngine, build_atlas_lifespan
+from agent_skills_mcp.atlas.deps import CallSettings, ReadingEngine, WritingEngine, build_atlas_lifespan
 from agent_skills_mcp.atlas.leasing import Leased, lease_next_range
-from agent_skills_mcp.atlas.listing import list_entries, resolve_location
+from agent_skills_mcp.atlas.listing import resolve_location
 from agent_skills_mcp.atlas.lookup import Found, Mentioned, find_mentions, read_entity, require_lines
 from agent_skills_mcp.atlas.marking import Item, mark_directives
 from agent_skills_mcp.atlas.marks import read_finished_item
 from agent_skills_mcp.atlas.merging import merge_targets, require_targets
 from agent_skills_mcp.atlas.names import Text
-from agent_skills_mcp.atlas.preparing import open_existing, open_prepared
 from agent_skills_mcp.atlas.records import EntityId, ItemId, build_worker_agent
 from agent_skills_mcp.atlas.refusals import list_problems
 from agent_skills_mcp.atlas.search import Hit, search_names
@@ -39,52 +38,56 @@ from agent_skills_mcp.problems import Problems
 from agent_skills_mcp.schema import compact_schema
 
 
+def explain_failure(error: Exception, arguments: dict[str, object], schema: JsonValue) -> Exception:
+    if found := list_problems(error, arguments, schema):
+        return ToolError(str(Problems(found)))
+    match error:
+        case RuntimeError(__cause__=Exception() as cause):
+            return explain_failure(cause, arguments, schema)
+        case StatementError(orig=Exception() as original):
+            return original
+        case _:
+            return error
+
+
 class AtlasTool(FunctionTool):
     async def run(self, arguments: dict[str, object]) -> ToolResult:
         try:
             return await super().run(arguments)
-        except StatementError as error:
-            raise (error.orig or error) from None
         except Exception as error:
-            match list_problems(error, arguments, self.parameters):
-                case []:
+            match explain_failure(error, arguments, self.parameters):
+                case failure if failure is error:
                     raise
-                case found:
-                    raise ToolError(str(Problems(found))) from error
+                case failure:
+                    raise failure from failure.__cause__
 
 
 def list_inventory(
     location: str,
     settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
-    read_time: Callable[[], datetime] = ReadTime,
 ) -> Survey:
     root = resolve_location(Path(location))
-    if not settings.database.exists():
-        list_entries(root, settings.database)
-    with open_prepared(engine, settings, read_time) as connection:
-        return survey_location(connection, root, settings.database, read_time())
+    with engine.begin() as connection:
+        return survey_location(connection, root, settings.database, datetime.now(UTC))
 
 
 def tag_inventory(
     location: str,
     tags: list[Tag],
-    settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
-    read_time: Callable[[], datetime] = ReadTime,
 ) -> Checked:
     root = resolve_location(Path(location))
-    with open_prepared(engine, settings, read_time) as connection:
-        return tag_entries(connection, root, tags, read_time())
+    with engine.begin() as connection:
+        return tag_entries(connection, root, tags, datetime.now(UTC))
 
 
 def lease_range(
     settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
-    read_time: Callable[[], datetime] = ReadTime,
 ) -> Leased:
-    with open_existing(engine, settings, read_time) as connection:
-        return lease_next_range(connection, settings, read_time())
+    with engine.begin() as connection:
+        return lease_next_range(connection, settings, datetime.now(UTC))
 
 
 def mark_range(
@@ -92,20 +95,18 @@ def mark_range(
     directives: list[str],
     settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
-    read_time: Callable[[], datetime] = ReadTime,
 ) -> list[Item]:
-    with open_existing(engine, settings, read_time) as connection:
-        return mark_directives(connection, settings, range, directives, read_time())
+    with engine.begin() as connection:
+        return mark_directives(connection, settings, range, directives, datetime.now(UTC))
 
 
 def commit_range(
     range: RangeId,
     settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
-    read_time: Callable[[], datetime] = ReadTime,
 ) -> Committed:
-    with open_existing(engine, settings, read_time) as connection:
-        return commit_held_range(connection, settings, range, read_time())
+    with engine.begin() as connection:
+        return commit_held_range(connection, settings, range, datetime.now(UTC))
 
 
 def resolve_range(
@@ -113,38 +114,32 @@ def resolve_range(
     decisions: list[Decision],
     settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
-    read_time: Callable[[], datetime] = ReadTime,
 ) -> Resolved:
-    with open_existing(engine, settings, read_time) as connection:
-        return resolve_items(connection, settings, range, decisions, read_time())
+    with engine.begin() as connection:
+        return resolve_items(connection, settings, range, decisions, datetime.now(UTC))
 
 
 def revise_decisions(
     decisions: list[Decision],
-    settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
-    read_time: Callable[[], datetime] = ReadTime,
 ) -> list[Decided]:
-    with open_existing(engine, settings, read_time) as connection:
-        return apply_decisions(connection, decisions, partial(read_finished_item, connection), read_time())
+    with engine.begin() as connection:
+        return apply_decisions(connection, decisions, partial(read_finished_item, connection), datetime.now(UTC))
 
 
 def count_ranges(
     settings: RangeSearchSettings = CallSettings,
     engine: Engine = ReadingEngine,
-    read_time: Callable[[], datetime] = ReadTime,
 ) -> Counts:
-    with open_existing(engine, settings, read_time) as connection:
-        return count_all_ranges(connection, settings, read_time())
+    with engine.begin() as connection:
+        return count_all_ranges(connection, settings, datetime.now(UTC))
 
 
 def get_entities(
     entities: list[EntityId],
-    settings: RangeSearchSettings = CallSettings,
     engine: Engine = ReadingEngine,
-    read_time: Callable[[], datetime] = ReadTime,
 ) -> list[Found]:
-    with open_existing(engine, settings, read_time) as connection:
+    with engine.begin() as connection:
         return [read_entity(connection, entity) for entity in entities]
 
 
@@ -152,19 +147,16 @@ def search_entities(
     search: Text,
     settings: RangeSearchSettings = CallSettings,
     engine: Engine = ReadingEngine,
-    read_time: Callable[[], datetime] = ReadTime,
 ) -> list[Hit]:
-    with open_existing(engine, settings, read_time) as connection:
+    with engine.begin() as connection:
         return search_names(connection, search, settings)
 
 
 def get_mentions(
     entities: list[EntityId],
-    settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
-    read_time: Callable[[], datetime] = ReadTime,
 ) -> list[Mentioned]:
-    with open_existing(engine, settings, read_time) as connection:
+    with engine.begin() as connection:
         fill_lines(connection, entities)
         found = [each for entity in dict.fromkeys(entities) for each in find_mentions(connection, entity)]
     return require_lines(found)
@@ -172,13 +164,11 @@ def get_mentions(
 
 def merge_entities(
     entities: Annotated[list[ItemId], Field(min_length=2)],
-    settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
-    read_time: Callable[[], datetime] = ReadTime,
 ) -> Found:
-    with open_existing(engine, settings, read_time) as connection:
+    with engine.begin() as connection:
         targets = require_targets(connection, entities)
-        return read_entity(connection, merge_targets(connection, build_worker_agent(), targets, read_time()))
+        return read_entity(connection, merge_targets(connection, build_worker_agent(), targets, datetime.now(UTC)))
 
 
 def edit_entity(
@@ -186,13 +176,11 @@ def edit_entity(
     label: Text | None = None,
     description: Text | None = None,
     aliases: list[Text] | None = None,
-    settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
-    read_time: Callable[[], datetime] = ReadTime,
 ) -> Found:
     check_revision(label, description, aliases)
-    with open_existing(engine, settings, read_time) as connection:
-        revise_entity(connection, entity, label, description, aliases, read_time())
+    with engine.begin() as connection:
+        revise_entity(connection, entity, label, description, aliases, datetime.now(UTC))
         return read_entity(connection, entity)
 
 
@@ -202,8 +190,8 @@ def build_tool(name: str, function: Callable[..., object], text: ToolText) -> Fu
     return made.model_copy(update={"parameters": describe_parameters(schema, text.parameters)})
 
 
-def build_atlas_server(read_settings: Callable[[], RangeSearchSettings], read_time: Callable[[], datetime]) -> FastMCP:
-    mcp = FastMCP("data-atlas", lifespan=build_atlas_lifespan(read_settings, read_time), middleware=[Lean()])
+def build_atlas_server(read_settings: Callable[[], RangeSearchSettings], data_folder: Path) -> FastMCP:
+    mcp = FastMCP("data-atlas", lifespan=build_atlas_lifespan(read_settings, data_folder), middleware=[Lean()])
     texts = read_tool_texts()
     for name, function in (
         ("inventory_list", list_inventory),

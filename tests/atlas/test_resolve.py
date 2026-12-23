@@ -27,7 +27,6 @@ from agent_skills_mcp.atlas.mcp import (
     count_ranges,
     get_entities,
     lease_range,
-    list_inventory,
     mark_range,
     resolve_range,
     search_entities,
@@ -38,7 +37,7 @@ from agent_skills_mcp.atlas.statements import list_statements
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .reads import find_candidates, write_edits, write_merge
-from .tools import Clock, build_environment_server, call_store, open_store, run_tool
+from .tools import Clock, build_environment_server, call_store, open_store, run_tool, survey_location
 
 
 def survey_files(tmp_path: Path, contents: dict[str, bytes]) -> tuple[Path, Path]:
@@ -47,7 +46,7 @@ def survey_files(tmp_path: Path, contents: dict[str, bytes]) -> tuple[Path, Path
     for name, data in contents.items():
         (location / name).parent.mkdir(parents=True, exist_ok=True)
         (location / name).write_bytes(data)
-    run_tool(database, list_inventory, str(location))
+    survey_location(database, str(location))
     return database, location
 
 
@@ -118,7 +117,7 @@ def test_a_range_whose_lease_ended_after_marking_is_leased_for_resolve(
     entity = create_entity(database, label, description)
     clock.now += timedelta(seconds=later)
 
-    result = run_tool(database, lease_range, read_time=clock)
+    result = run_tool(database, lease_range)
 
     assert (result.stage, result.text, result.path) == (Stage.RESOLVE, first.text, first.path)
     assert result.range != first.range
@@ -147,12 +146,12 @@ def test_a_range_waiting_for_resolve_is_leased_before_new_marking(
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = run_tool(database, lease_range, read_time=clock)
-    run_tool(database, mark_range, leased.range, [first], read_time=clock)
-    run_tool(database, commit_range, leased.range, read_time=clock)
+    leased = run_tool(database, lease_range)
+    run_tool(database, mark_range, leased.range, [first])
+    run_tool(database, commit_range, leased.range)
     clock.now += timedelta(seconds=later)
 
-    result = run_tool(database, lease_range, read_time=clock)
+    result = run_tool(database, lease_range)
 
     assert (result.stage, result.text) == (Stage.RESOLVE, leased.text)
 
@@ -648,14 +647,12 @@ def test_a_lease_that_ends_before_commit_keeps_its_work_and_the_next_worker_deci
     Assert: the entity and its mention are kept, and the commit is refused until the new lease decides the item.
     """
     database, leased, [item] = mark_text(tmp_path, text, [directive])
-    [kept] = run_tool(
-        database, resolve_range, leased.range, [build_create(item, label, description)], read_time=clock
-    ).decided
+    [kept] = run_tool(database, resolve_range, leased.range, [build_create(item, label, description)]).decided
     clock.now += timedelta(seconds=later)
-    again = run_tool(database, lease_range, read_time=clock)
+    again = run_tool(database, lease_range)
 
     with pytest.raises(Undecided):
-        run_tool(database, commit_range, again.range, read_time=clock)
+        run_tool(database, commit_range, again.range)
 
     assert [each.id for each in again.items] == [item]
     assert read_mentions(database, kept.entity) == [directive.removeprefix("text=")]
@@ -922,14 +919,12 @@ def test_status_counts_the_resolve_stage(
     database, _, _ = mark_text(tmp_path, text, [directive])
     clock.now += timedelta(seconds=later)
 
-    waiting = run_tool(database, count_ranges, read_time=clock)
-    leased = run_tool(database, lease_range, read_time=clock)
-    holding = run_tool(database, count_ranges, read_time=clock)
-    run_tool(
-        database, resolve_range, leased.range, [build_create(leased.items[0].id, label, description)], read_time=clock
-    )
-    run_tool(database, commit_range, leased.range, read_time=clock)
-    done = run_tool(database, count_ranges, read_time=clock)
+    waiting = run_tool(database, count_ranges)
+    leased = run_tool(database, lease_range)
+    holding = run_tool(database, count_ranges)
+    run_tool(database, resolve_range, leased.range, [build_create(leased.items[0].id, label, description)])
+    run_tool(database, commit_range, leased.range)
+    done = run_tool(database, count_ranges)
 
     assert [(each.waiting_for_resolve, each.held, each.done) for each in (waiting, holding, done)] == expected
 

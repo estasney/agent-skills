@@ -18,7 +18,6 @@ from agent_skills_mcp.atlas.mcp import (
     count_ranges,
     get_mentions,
     lease_range,
-    list_inventory,
     mark_range,
     resolve_range,
     revise_decisions,
@@ -29,27 +28,27 @@ from agent_skills_mcp.atlas.statements import list_statements
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .reads import write_edits
-from .tools import call_store, open_store, run_tool
+from .tools import call_store, open_store, run_tool, survey_location
 
 
 def survey_file(tmp_path: Path, name: str, data: bytes) -> tuple[Path, Path]:
     database, file = tmp_path / "atlas.sqlite3", tmp_path / "repo" / name
     file.parent.mkdir()
     file.write_bytes(data)
-    run_tool(database, list_inventory, str(file.parent))
+    survey_location(database, str(file.parent))
     return database, file
 
 
 def edit_file(database: Path, file: Path, data: bytes) -> None:
     file.unlink()
     file.write_bytes(data)
-    run_tool(database, list_inventory, str(file.parent))
+    survey_location(database, str(file.parent))
 
 
 def link_file(database: Path, file: Path, target: str) -> None:
     file.unlink()
     file.symlink_to(target)
-    run_tool(database, list_inventory, str(file.parent))
+    survey_location(database, str(file.parent))
 
 
 def create_entity(database: Path, label: str, description: str) -> str:
@@ -472,12 +471,12 @@ def test_an_edit_seen_from_two_nested_folders_is_read_once(
     Assert: the new text is handed out once, the file has one content hash, and both mentions are held.
     """
     database, file = survey_file(tmp_path, name, first.encode())
-    run_tool(database, list_inventory, str(file.parent.parent))
+    survey_location(database, str(file.parent.parent))
     entity = create_entity(database, label, description)
     finish_range(database, run_tool(database, lease_range), directive, entity)
     file.write_bytes(second.encode())
     for folder in folders:
-        run_tool(database, list_inventory, str(file.parent / folder))
+        survey_location(database, str(file.parent / folder))
 
     leases = lease_every_range(database)
     for leased in leases:

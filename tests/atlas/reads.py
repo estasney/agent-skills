@@ -8,7 +8,7 @@ from sqlalchemy import Column, Connection, Engine, MetaData, Table, Text, and_, 
 
 from agent_skills_mcp.atlas import editing, orm, search
 from agent_skills_mcp.atlas.chunks import RangeId, Stage
-from agent_skills_mcp.atlas.db import get_atlas_engine
+from agent_skills_mcp.atlas.db import build_engine
 from agent_skills_mcp.atlas.editing import Edits
 from agent_skills_mcp.atlas.entities import is_removed
 from agent_skills_mcp.atlas.ids import check_entity
@@ -29,7 +29,7 @@ from agent_skills_mcp.atlas.records import (
     StringValue,
 )
 from agent_skills_mcp.atlas.search import Candidate
-from agent_skills_mcp.atlas.settings import DatabaseSettings, SearchSettings, load_settings
+from agent_skills_mcp.atlas.settings import SearchSettings, load_settings
 from agent_skills_mcp.atlas.statements import list_statements
 from agent_skills_mcp.atlas.tagging import NotSurveyed
 from agent_skills_mcp.atlas.terms import read_label
@@ -254,7 +254,7 @@ def drop_tables(connection: Connection, *names: str) -> None:
 
 
 def create_foreign_table(database: Path, name: str) -> None:
-    Table(name, MetaData(), Column("body", Text)).create(get_atlas_engine(DatabaseSettings(database=database)))
+    Table(name, MetaData(), Column("body", Text)).create(build_engine(database, "rwc", 60))
 
 
 def apply_edits(connection: Connection, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
