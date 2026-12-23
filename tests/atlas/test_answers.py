@@ -537,3 +537,29 @@ def test_mention_without_line_gains_it_when_the_file_is_restored(
     result = build_tools(database).get_mentions([entity])
 
     assert [each.line for each in result] == [line]
+
+
+@pytest.mark.parametrize("empty", ['{"result":[]}'])
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        pytest.param("search_entities", {"search": "zebra"}, id="no-hit"),
+        pytest.param("get_mentions", {"entities": ["Q1"]}, id="no-mention"),
+        pytest.param("inventory_list", {"location": "{folder}"}, id="no-file"),
+    ],
+)
+def test_an_empty_answer_is_an_empty_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, JsonValue], empty: str
+) -> None:
+    """
+    Arrange: a database that holds only its start terms, and an empty folder.
+    Act: call a tool that finds nothing.
+    Assert: the reply is an empty list, in its text and in its structured content.
+    """
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(create_database(tmp_path)))
+    (tmp_path / "repo").mkdir()
+    sent = {key: str(tmp_path / "repo") if value == "{folder}" else value for key, value in arguments.items()}
+
+    failed, result, said = call_tool(tool, sent)
+
+    assert (failed, result, said) == (False, list[JsonValue](), empty)

@@ -27,21 +27,25 @@ def trim_value(value: JsonValue) -> JsonValue:
 
 
 def trim_result(result: ToolResult) -> ToolResult:
+    found: JsonValue
     match result.content:
+        case [] if not result.is_error:
+            found = []
         case [mt.TextContent(text=text)] if not result.is_error:
-            match trim_value(TypeAdapter(JsonValue).validate_json(text)):
-                case dict() as found:
-                    data = found
-                case other:
-                    data = {"result": other}
-            return ToolResult(
-                content=json.dumps(data, ensure_ascii=False, separators=(",", ":")),
-                structured_content=data,
-                meta=result.meta,
-                is_error=result.is_error,
-            )
+            found = trim_value(TypeAdapter(JsonValue).validate_json(text))
         case _:
             return result
+    match found:
+        case dict():
+            data = found
+        case _:
+            data = {"result": found}
+    return ToolResult(
+        content=json.dumps(data, ensure_ascii=False, separators=(",", ":")),
+        structured_content=data,
+        meta=result.meta,
+        is_error=result.is_error,
+    )
 
 
 class Lean(Middleware):
