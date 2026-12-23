@@ -25,6 +25,7 @@ from agent_skills_mcp.atlas.tagging import NotSurveyed
 from agent_skills_mcp.atlas.terms import Duplicate
 from agent_skills_mcp.atlas.tools import read_first_sentence
 from agent_skills_mcp.atlas.wording import describe_error
+from agent_skills_mcp.models.base import UnknownHome
 from agent_skills_mcp.problems import Problem, format_value
 from agent_skills_mcp.schema import compact_schema, find_schema_at
 from agent_skills_mcp.validation import explain_validation_error
@@ -194,7 +195,7 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
                 wrong=describe_error(error),
                 accepted="a database that inventory_list has written",
             )
-        case NoLocation() | NotSurveyed():
+        case NoLocation() | NotSurveyed() | UnknownHome():
             return build_refusal("location", arguments, error, read_accepted(("location",), schema))
         case DatabaseLocation():
             return build_refusal("location", arguments, error, "a folder or file other than the database")

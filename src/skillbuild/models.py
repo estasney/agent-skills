@@ -152,7 +152,6 @@ class McpServer(Strict):
         description="`{plugin_root}` becomes the harness's `plugin_root` variable. "
         "`{tool_groups}` becomes the plugin's tool groups, separated by commas.",
     )
-    env: dict[str, str] = Field(default_factory=dict, description="Takes the same placeholders as `args`")
 
     def build_manifest_entry(
         self,
@@ -167,11 +166,7 @@ class McpServer(Strict):
             "type": self.type,
             "command": self.command,
             "args": [expand(arg) for arg in self.args],
-            **(
-                {"env": env}
-                if (env := {**{key: expand(value) for key, value in self.env.items()}, **extra_env})
-                else {}
-            ),
+            **({"env": extra_env} if extra_env else {}),
         }
 
 

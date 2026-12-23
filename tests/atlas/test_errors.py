@@ -213,6 +213,20 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
             "source. Use a folder or file other than the database.",
             id="location is the database",
         ),
+        pytest.param(
+            "inventory_list",
+            {"location": "~nobodyhere/x"},
+            '- location is "~nobodyhere/x". The home folder in ~nobodyhere/x is not known. Use the path of an '
+            "existing folder or file.",
+            id="list in an unknown home folder",
+        ),
+        pytest.param(
+            "inventory_tag",
+            {"location": "~nobodyhere/x", "tags": [{"entry": "f.txt", "reason": "doc"}]},
+            '- location is "~nobodyhere/x". The home folder in ~nobodyhere/x is not known. Use a location that '
+            "inventory_list has surveyed.",
+            id="tag in an unknown home folder",
+        ),
     ],
 )
 def test_each_kind_of_error_is_one_plain_line(

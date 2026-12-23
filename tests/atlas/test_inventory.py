@@ -20,6 +20,7 @@ from agent_skills_mcp.atlas.terms import TermStore
 from agent_skills_mcp.atlas.trimming import trim_value
 from agent_skills_mcp.atlas.vocabulary import Start
 from agent_skills_mcp.atlas.wording import describe_error
+from agent_skills_mcp.models.base import UnknownHome
 
 from .commands import build_environment_server, open_store, read_inventory, survey, tag
 
@@ -1189,7 +1190,7 @@ def test_a_tag_for_an_unknown_home_creates_no_database(tmp_path: Path, name: str
     """
     database = tmp_path / name
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(UnknownHome):
         tag(database, Path(location), [])
 
     assert not database.exists()

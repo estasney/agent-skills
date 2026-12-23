@@ -5,7 +5,7 @@ from pydantic_core import ErrorDetails, PydanticCustomError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from agent_skills_mcp.models.base import expand_home
-from agent_skills_mcp.models.settings import AtlasSettings
+from agent_skills_mcp.models.settings import AtlasSettings, describe_atlas_database
 
 
 def get_variable_prefix() -> str:
@@ -19,7 +19,7 @@ class RuntimeSettings(BaseSettings):
 
 
 class DatabaseSettings(RuntimeSettings):
-    database: Path = Field(description="the path of a Data Atlas database file or of one that does not exist yet")
+    database: Path = Field(description=describe_atlas_database())
     busy_timeout_seconds: PositiveFloat = 60
     write_ahead_timeout_seconds: PositiveFloat = 60
     write_ahead_retry_seconds: PositiveFloat = 0.01

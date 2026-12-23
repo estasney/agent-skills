@@ -14,6 +14,7 @@ from agent_skills_mcp.atlas.directives import BadDirective, Directive, parse_dir
 from agent_skills_mcp.atlas.mount import read_atlas_settings
 from agent_skills_mcp.atlas.settings import get_variable_name
 from agent_skills_mcp.atlas.tools import read_tool_texts
+from agent_skills_mcp.models.settings import describe_atlas_database
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from agent_skills_mcp.user_settings.find import find_settings_file
@@ -204,8 +205,7 @@ def test_get_settings_names_a_database_in_an_unknown_home_folder(tmp_path: Path,
     assert failed
     assert not lines[0].startswith("Error calling tool")
     assert lines[1:] == [
-        f'- atlas_database is "{chosen}". The home folder in {chosen} is not known. '
-        "Use a full path or a path in the data directory."
+        f'- atlas_database is "{chosen}". The home folder in {chosen} is not known. Use {describe_atlas_database()}.'
     ]
 
 

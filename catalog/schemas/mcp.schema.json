@@ -20,14 +20,6 @@
           },
           "title": "Args",
           "type": "array"
-        },
-        "env": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Takes the same placeholders as `args`",
-          "title": "Env",
-          "type": "object"
         }
       },
       "required": [

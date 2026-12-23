@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from agent_skills_mcp.models.base import expand_home
-from agent_skills_mcp.models.settings import AtlasSettings, UserSettings
+from agent_skills_mcp.models.base import UnknownHome, expand_home
+from agent_skills_mcp.models.settings import AtlasSettings, UserSettings, describe_atlas_database
 from agent_skills_mcp.problems import Problem, Problems, format_value
 from agent_skills_mcp.settings import ServerSettings
 from agent_skills_mcp.user_settings.load import load_user_settings
@@ -14,14 +14,14 @@ def find_settings_file(settings: ServerSettings) -> Path:
 def find_atlas_database(settings: ServerSettings, user_settings: AtlasSettings) -> Path:
     try:
         return settings.data_dir / expand_home(Path(user_settings.atlas_database))
-    except ValueError as error:
+    except UnknownHome as error:
         raise Problems(
             [
                 Problem(
                     name="atlas_database",
                     sent=format_value(user_settings.atlas_database),
                     wrong=str(error),
-                    accepted="a full path or a path in the data directory",
+                    accepted=describe_atlas_database(),
                 )
             ]
         ) from error
