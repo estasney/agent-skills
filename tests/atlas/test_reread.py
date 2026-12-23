@@ -325,8 +325,21 @@ def test_an_item_of_an_old_version_can_be_revised(
     assert run_tool(database, get_mentions, [other]) == [before.model_copy(update={"entity": other})]
 
 
-@pytest.mark.parametrize("name", ["f.txt"])
-@pytest.mark.parametrize(("first", "second", "directive"), [("acct\n", "new acct\n", "text=acct")])
+def parametrize_edited_texts() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("name", "first", "second", "directive"), [("f.txt", "acct\n", "new acct\n", "text=acct")]
+    )
+
+
+def edit_marked_file(folder: Path, name: str, first: str, second: str, directive: str) -> tuple[Path, str]:
+    database, file = survey_file(folder, name, first.encode())
+    leased = run_tool(database, lease_range)
+    run_tool(database, mark_range, leased.range, [directive])
+    edit_file(database, file, second.encode())
+    return database, leased.range
+
+
+@parametrize_edited_texts()
 @pytest.mark.parametrize("call", [mark_once, commit_once])
 def test_a_lease_on_the_old_version_is_refused_after_the_edit(
     tmp_path: Path, name: str, first: str, second: str, directive: str, call: Callable[[Path, str, str], object]
@@ -334,17 +347,28 @@ def test_a_lease_on_the_old_version_is_refused_after_the_edit(
     """
     Arrange: a leased and marked range of a file that is then edited and surveyed again.
     Act: mark or commit under the old lease.
-    Assert: the call is refused because the file changed, and the next lease has the new text.
+    Assert: the call is refused because the file changed.
     """
-    database, file = survey_file(tmp_path, name, first.encode())
-    leased = run_tool(database, lease_range)
-    run_tool(database, mark_range, leased.range, [directive])
-    edit_file(database, file, second.encode())
+    database, held = edit_marked_file(tmp_path, name, first, second, directive)
 
     with pytest.raises(FileChanged):
-        call(database, leased.range, directive)
+        call(database, held, directive)
 
-    assert run_tool(database, lease_range).text == second
+
+@parametrize_edited_texts()
+def test_the_next_lease_after_the_edit_has_the_new_text(
+    tmp_path: Path, name: str, first: str, second: str, directive: str
+) -> None:
+    """
+    Arrange: a leased and marked range of a file that is then edited and surveyed again.
+    Act: lease a range.
+    Assert: it has the new text.
+    """
+    database, _ = edit_marked_file(tmp_path, name, first, second, directive)
+
+    leased = run_tool(database, lease_range)
+
+    assert leased.text == second
 
 
 @pytest.mark.parametrize("name", ["f.txt"])

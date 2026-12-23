@@ -204,37 +204,45 @@ def test_merge_chain_moves_every_mention_to_the_lowest_id(
     ]
 
 
-@pytest.mark.parametrize(
-    ("entities", "rewrite", "merges", "current"),
-    [
-        pytest.param(
-            [("ledger", "table of postings"), ("journal", "posting table")],
-            "postings by day",
-            [(0, 1)],
-            "table of postings",
-            id="one-merge",
-        ),
-        pytest.param(
-            [("ledger", "table of postings"), ("journal", "posting table"), ("gl", "general ledger")],
-            "ledger of the group",
-            [(1, 2), (0, 1)],
-            "table of postings",
-            id="chain",
-        ),
-    ],
-)
+def parametrize_merges() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("entities", "rewrite", "merges", "current"),
+        [
+            pytest.param(
+                [("ledger", "table of postings"), ("journal", "posting table")],
+                "postings by day",
+                [(0, 1)],
+                "table of postings",
+                id="one-merge",
+            ),
+            pytest.param(
+                [("ledger", "table of postings"), ("journal", "posting table"), ("gl", "general ledger")],
+                "ledger of the group",
+                [(1, 2), (0, 1)],
+                "table of postings",
+                id="chain",
+            ),
+        ],
+    )
+
+
+def create_rewritten_entities(folder: Path, entities: list[tuple[str, str]], rewrite: str) -> tuple[Path, list[str]]:
+    database = create_database(folder)
+    ids = [create_entity(database, *each, []) for each in entities]
+    run_tool(database, edit_entity, ids[-1], description=rewrite)
+    return database, ids
+
+
+@parametrize_merges()
 def test_merge_keeps_every_description_on_the_kept_entity(
     tmp_path: Path, entities: list[tuple[str, str]], rewrite: str, merges: list[tuple[int, int]], current: str
 ) -> None:
     """
     Arrange: entities with a description each, and the description of the highest one rewritten.
     Act: merge them in order.
-    Assert: the kept entity has its own description, its history holds every description any of them had, and a
-    rebuild from the change log gives the same history.
+    Assert: the kept entity has its own description, and its history holds every description any of them had.
     """
-    database = create_database(tmp_path)
-    ids = [create_entity(database, *each, []) for each in entities]
-    run_tool(database, edit_entity, ids[-1], description=rewrite)
+    database, ids = create_rewritten_entities(tmp_path, entities, rewrite)
 
     for one, other in merges:
         run_tool(database, merge_entities, [ids[one], ids[other]])
@@ -242,9 +250,26 @@ def test_merge_keeps_every_description_on_the_kept_entity(
     held = list_descriptions(database, ids[0])
     assert held[-1] == run_tool(database, get_entities, [ids[0]])[0].description == current
     assert set(held) == {rewrite, *(description for _, description in entities)}
-    store = open_store(database)
-    rebuild(store)
+
+
+@parametrize_merges()
+def test_a_rebuild_after_merges_gives_the_same_descriptions(
+    tmp_path: Path, entities: list[tuple[str, str]], rewrite: str, merges: list[tuple[int, int]], current: str
+) -> None:
+    """
+    Arrange: entities with a description each, one of them rewritten, merged in order.
+    Act: rebuild the tables from the change log.
+    Assert: the history of the kept entity is as before, and ends with its own description.
+    """
+    database, ids = create_rewritten_entities(tmp_path, entities, rewrite)
+    for one, other in merges:
+        run_tool(database, merge_entities, [ids[one], ids[other]])
+    held = list_descriptions(database, ids[0])
+
+    rebuild(open_store(database))
+
     assert list_descriptions(database, ids[0]) == held
+    assert held[-1] == current
 
 
 @pytest.mark.parametrize(

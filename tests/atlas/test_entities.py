@@ -5,7 +5,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 from fastmcp import Client
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 from rdflib import Literal, URIRef
@@ -17,7 +17,6 @@ from agent_skills_mcp.atlas.editing import Create, Terms
 from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, Redirected
 from agent_skills_mcp.atlas.export import build_graph, build_schema_org_namespace
 from agent_skills_mcp.atlas.ids import UnknownEntity, ensure_reference
-from agent_skills_mcp.atlas.lookup import Found
 from agent_skills_mcp.atlas.mcp import get_entities, list_inventory, merge_entities
 from agent_skills_mcp.atlas.merging import Inventoried, MergeRefused, SameEntity
 from agent_skills_mcp.atlas.names import normalize, split_words
@@ -332,6 +331,29 @@ def draw_terms() -> st.SearchStrategy[tuple[str, str, list[str]]]:
     return st.tuples(word, word, st.lists(word, max_size=3))
 
 
+def create_drawn_entities(folder: Path, entities: list[tuple[str, str, list[str]]]) -> tuple[Engine, list[str]]:
+    store = create_store(folder)
+    ids: list[str] = []
+    for label, description, aliases in entities:
+        with store.begin() as connection:
+            reference = ensure_reference(connection, build_person(), f"file:///{len(ids)}")
+            claim = Claim(
+                property=Start.PATH, value=StringValue(value=f"path {len(ids)}"), references=frozenset({reference})
+            )
+            create = Create(label=label, description=description, aliases=aliases, claims=[claim])
+            try:
+                ids += apply_edits(connection, build_person(), [create])
+            except Duplicate:
+                continue
+    return store, ids
+
+
+def draw_pair(data: st.DataObject, ids: list[str]) -> tuple[str, str]:
+    assume(len(ids) > 1)
+    one, other = data.draw(st.lists(st.sampled_from(ids), min_size=2, max_size=2, unique=True))
+    return one, other
+
+
 @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(st.lists(draw_terms(), min_size=2, max_size=6), st.data())
 def test_merge_keeps_lower_id_and_moves_terms(
@@ -342,37 +364,10 @@ def test_merge_keeps_lower_id_and_moves_terms(
     Act: merge two of them, named in either order.
     Assert: the lower id keeps its label and description. It gains the other's label and aliases as aliases. It also
     gains the other's statement. The higher id redirects to it and has no terms. Lookup of the higher id returns the
-    kept entity. Candidates never return the higher id. A rebuild from the log gives the same state.
+    kept entity. Candidates never return the higher id.
     """
-    store = create_store(tmp_path_factory.mktemp("merge"))
-    ids: list[str] = []
-    for label, description, aliases in entities:
-        with store.begin() as connection:
-            reference = ensure_reference(connection, build_person(), f"file:///{len(ids)}")
-            try:
-                ids += apply_edits(
-                    connection,
-                    build_person(),
-                    [
-                        Create(
-                            label=label,
-                            description=description,
-                            aliases=aliases,
-                            claims=[
-                                Claim(
-                                    property=Start.PATH,
-                                    value=StringValue(value=f"path {len(ids)}"),
-                                    references=frozenset({reference}),
-                                )
-                            ],
-                        )
-                    ],
-                )
-            except Duplicate:
-                continue
-    if len(ids) < 2:
-        return
-    one, other = data.draw(st.lists(st.sampled_from(ids), min_size=2, max_size=2, unique=True))
+    store, ids = create_drawn_entities(tmp_path_factory.mktemp("merge"), entities)
+    one, other = draw_pair(data, ids)
     kept, gone = sorted((one, other), key=lambda each: int(each[1:]))
     label, description, aliases = (
         call_store(store, read_label, kept),
@@ -384,7 +379,10 @@ def test_merge_keeps_lower_id_and_moves_terms(
         each.value.model_dump_json()
         for each in [*call_store(store, list_statements, kept), *call_store(store, list_statements, gone)]
     }
-    assert write_merge(store, build_person(), frozenset({one, other})) == kept
+
+    merged = write_merge(store, build_person(), frozenset({one, other}))
+
+    assert merged == kept
     assert (call_store(store, read_label, kept), call_store(store, read_description, kept)) == (label, description)
     assert set(call_store(store, list_aliases, kept)) == ({*aliases, *gone_names} - {label})
     assert {each.value.model_dump_json() for each in call_store(store, list_statements, kept)} == paths
@@ -407,48 +405,95 @@ def test_merge_keeps_lower_id_and_moves_terms(
         for name in gone_names
         if name is not None
     )
-    before = [
-        (
-            call_store(store, read_entity, each),
-            call_store(store, read_history, each),
-            call_store(store, list_aliases, each),
-            call_store(store, read_redirect, each),
-        )
-        for each in ids
-    ]
+
+
+@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(st.lists(draw_terms(), min_size=2, max_size=6), st.data())
+def test_a_rebuild_after_a_merge_gives_the_same_state(
+    tmp_path_factory: pytest.TempPathFactory, entities: list[tuple[str, str, list[str]]], data: st.DataObject
+) -> None:
+    """
+    Arrange: generated entities with labels, descriptions, aliases and a statement each, two of them merged.
+    Act: rebuild the tables from the change log.
+    Assert: the terms, statements, history and redirect of every entity are as before.
+    """
+    store, ids = create_drawn_entities(tmp_path_factory.mktemp("merge"), entities)
+    write_merge(store, build_person(), frozenset(draw_pair(data, ids)))
+
+    def read_state() -> list[tuple[object, ...]]:
+        return [
+            tuple(call_store(store, read, each) for read in (read_entity, read_history, list_aliases, read_redirect))
+            for each in ids
+        ]
+
+    before = read_state()
+
     rebuild(store)
-    assert [
-        (
-            call_store(store, read_entity, each),
-            call_store(store, read_history, each),
-            call_store(store, list_aliases, each),
-            call_store(store, read_redirect, each),
-        )
-        for each in ids
-    ] == (before)
+
+    assert read_state() == before
 
 
-@pytest.mark.parametrize(("label", "description", "count"), [("name", "thing", 3), ("name", "thing", 4)])
-def test_redirects_chain_to_live_entity(tmp_path: Path, label: str, description: str, count: int) -> None:
-    """
-    Arrange: entities merged one after another, each into a lower id.
-    Act: look up every id, edit a redirected id, and merge it with the lowest one.
-    Assert: every id returns the lowest entity, with redirected_from for all but it. The edit and the merge are
-    refused and name the live entity.
-    """
-    store = create_store(tmp_path)
+def parametrize_chains() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(("label", "description", "count"), [("name", "thing", 3), ("name", "thing", 4)])
+
+
+def create_redirect_chain(folder: Path, label: str, description: str, count: int) -> tuple[Engine, list[str]]:
+    store = create_store(folder)
     ids = [create_entity(store, f"{label} {index}", f"{description} {index}", []) for index in range(count)]
     for index in reversed(range(1, count)):
         write_merge(store, build_person(), frozenset({ids[index - 1], ids[index]}))
-    assert [(each.id, each.redirected_from) for each in run_tool(find_database(store), get_entities, ids)] == [
+    return store, ids
+
+
+@parametrize_chains()
+def test_redirects_chain_to_live_entity(tmp_path: Path, label: str, description: str, count: int) -> None:
+    """
+    Arrange: entities merged one after another, each into a lower id.
+    Act: look up every id.
+    Assert: every id returns the lowest entity, with redirected_from for all but it.
+    """
+    store, ids = create_redirect_chain(tmp_path, label, description, count)
+
+    found = run_tool(find_database(store), get_entities, ids)
+
+    assert [(each.id, each.redirected_from) for each in found] == [
         (ids[0], None),
         *[(ids[0], each) for each in ids[1:]],
     ]
+
+
+@parametrize_chains()
+def test_an_edit_of_a_redirected_id_names_the_live_entity(
+    tmp_path: Path, label: str, description: str, count: int
+) -> None:
+    """
+    Arrange: entities merged one after another, each into a lower id.
+    Act: edit the highest id.
+    Assert: the edit is refused and names the lowest id.
+    """
+    store, ids = create_redirect_chain(tmp_path, label, description, count)
+
     with pytest.raises(Redirected) as edited:
         write_edits(store, build_person(), [Terms(entity=ids[-1], description=description)])
+
+    assert edited.value.target == ids[0]
+
+
+@parametrize_chains()
+def test_a_merge_of_a_redirected_id_with_its_live_entity_is_refused(
+    tmp_path: Path, label: str, description: str, count: int
+) -> None:
+    """
+    Arrange: entities merged one after another, each into a lower id.
+    Act: merge the highest id with the lowest one.
+    Assert: the merge is refused and names the lowest id.
+    """
+    store, ids = create_redirect_chain(tmp_path, label, description, count)
+
     with pytest.raises(SameEntity) as merged:
         run_tool(find_database(store), merge_entities, [ids[0], ids[-1]])
-    assert edited.value.target == merged.value.entity == ids[0]
+
+    assert merged.value.entity == ids[0]
 
 
 @pytest.mark.parametrize("entities", [["Q1"], ["Q1", "P2"], ["P1", "P2"]])
@@ -487,59 +532,83 @@ def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: s
         run_tool(find_database(store), get_entities, [entity, unknown])
 
 
+def call_get_entities(entity: str) -> object:
+    async def call_tool() -> object:
+        async with Client(build_environment_server()) as client:
+            result = await client.call_tool("get_entities", {"entities": [entity]})
+            return (result.structured_content or {})["result"]
+
+    return asyncio.run(call_tool())
+
+
 @pytest.mark.parametrize(
-    ("entities", "expected"),
+    ("entity", "expected"),
     [
-        pytest.param(
-            [("ledger", "database table of postings", ["ledger_tbl"]), ("Ledger", "postings table", list[str]())],
-            [
-                [
-                    {
-                        "id": "Q3",
-                        "label": "ledger",
-                        "description": "database table of postings",
-                        "aliases": ["ledger_tbl"],
-                    }
-                ],
-                [
-                    {
-                        "id": "Q3",
-                        "redirected_from": "Q4",
-                        "label": "ledger",
-                        "description": "database table of postings",
-                        "aliases": ["Ledger", "ledger_tbl"],
-                    }
-                ],
-            ],
-            id="kept-and-merged",
+        (
+            ("ledger", "database table of postings", ["ledger_tbl"]),
+            {
+                "id": "Q3",
+                "label": "ledger",
+                "description": "database table of postings",
+                "aliases": ["ledger_tbl"],
+            },
         )
     ],
 )
 def test_get_entities_tool_shape(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    entity: tuple[str, str, list[str]],
+    expected: dict[str, str | list[str]],
+) -> None:
+    """
+    Arrange: an entity in the database that DATA_ATLAS_DATABASE names.
+    Act: call get_entities on the server for its id.
+    Assert: the reply is a list of one entity with its id, label, description and aliases.
+    """
+    store = create_store(tmp_path)
+    kept = create_entity(store, *entity)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
+
+    reply = call_get_entities(kept)
+
+    assert reply == [expected]
+
+
+@pytest.mark.parametrize(
+    ("entities", "expected"),
+    [
+        (
+            [("ledger", "database table of postings", ["ledger_tbl"]), ("Ledger", "postings table", list[str]())],
+            {
+                "id": "Q3",
+                "redirected_from": "Q4",
+                "label": "ledger",
+                "description": "database table of postings",
+                "aliases": ["Ledger", "ledger_tbl"],
+            },
+        )
+    ],
+)
+def test_get_entities_tool_shape_of_a_merged_id(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     entities: list[tuple[str, str, list[str]]],
-    expected: list[list[dict[str, str | list[str]]]],
+    expected: dict[str, str | list[str]],
 ) -> None:
     """
     Arrange: two entities in the database that DATA_ATLAS_DATABASE names. The second is merged into the first.
-    Act: call get_entities on the server for the kept id, then for the merged id.
-    Assert: each reply is a list of one entity with its id, label, description and aliases. The reply for the merged
-    id also has redirected_from.
+    Act: call get_entities on the server for the merged id.
+    Assert: the reply is a list of the kept entity, with the merged id in redirected_from.
     """
     store = create_store(tmp_path)
     first, second = [create_entity(store, *each) for each in entities]
+    write_merge(store, build_person(), frozenset({first, second}))
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
-    async def call_tool(entity: str) -> object:
-        async with Client(build_environment_server()) as client:
-            result = await client.call_tool("get_entities", {"entities": [entity]})
-            return (result.structured_content or {})["result"]
+    reply = call_get_entities(second)
 
-    assert asyncio.run(call_tool(first)) == expected[0]
-    write_merge(store, build_person(), frozenset({first, second}))
-    assert asyncio.run(call_tool(second)) == expected[1]
-    assert Found.model_validate(expected[1][0]).redirected_from == second
+    assert reply == [expected]
 
 
 @pytest.mark.parametrize(

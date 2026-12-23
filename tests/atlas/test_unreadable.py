@@ -117,26 +117,50 @@ def test_only_an_unreadable_file_left_is_nothing_to_lease(
         run_tool(database, lease_range)
 
 
+def parametrize_blocked_files() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(("name", "text", "directive"), [("a/f.txt", "see ledger\n", "text=ledger")])
+
+
 @pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
-@pytest.mark.parametrize(
-    ("name", "text", "directive", "said"),
-    [("a/f.txt", "see ledger\n", "text=ledger", "is there, but this server cannot read it")],
-)
-def test_range_of_an_unreadable_file_is_refused_until_it_can_be_read(
+@parametrize_blocked_files()
+@pytest.mark.parametrize("said", ["is there, but this server cannot read it"])
+def test_a_mark_in_an_unreadable_file_is_refused_with_its_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: Block, name: str, text: str, directive: str, said: str
 ) -> None:
     """
     Arrange: a leased range whose file cannot be read any more.
     Act: mark a name in the range.
-    Assert: the call is refused with a line that names the file. The same call works after the file can be read again.
+    Assert: the call is refused with a line that names the file.
+    """
+    database, location = survey_files(tmp_path, [name], text)
+    leased = run_tool(database, lease_range).range
+
+    with monkeypatch.context() as patched:
+        block(location / name, patched)
+        with pytest.raises(FileUnreadable) as refused:
+            run_tool(database, mark_range, leased, [directive])
+
+    [problem] = list_problems(refused.value, {"range": leased}, {})
+    assert problem.wrong == f"{location / name} {said}"
+
+
+@pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
+@parametrize_blocked_files()
+def test_a_refused_mark_works_after_the_file_can_be_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: Block, name: str, text: str, directive: str
+) -> None:
+    """
+    Arrange: a leased range, a mark in it that was refused because the file could not be read, and the file readable
+    again.
+    Act: mark the same name under the same lease.
+    Assert: the mark is stored, and the range can be committed.
     """
     database, location = survey_files(tmp_path, [name], text)
     leased = run_tool(database, lease_range).range
     with monkeypatch.context() as patched:
         block(location / name, patched)
-        with pytest.raises(FileUnreadable) as refused:
+        with pytest.raises(FileUnreadable):
             run_tool(database, mark_range, leased, [directive])
-        [problem] = list_problems(refused.value, {"range": leased}, {})
     if (location / name).parent.is_symlink():
         (location / name).parent.unlink()
         (location / name).parent.mkdir()
@@ -144,7 +168,6 @@ def test_range_of_an_unreadable_file_is_refused_until_it_can_be_read(
 
     result = run_tool(database, mark_range, leased, [directive])
 
-    assert problem.wrong == f"{location / name} {said}"
     assert [each.quotes for each in result] == [[directive.removeprefix("text=")]]
     assert run_tool(database, commit_range, leased).range == leased
 

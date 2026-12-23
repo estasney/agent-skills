@@ -76,16 +76,22 @@ def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonVal
     return asyncio.run(run())
 
 
-@pytest.mark.parametrize(("text", "names"), [("acct = ACCT\n", ["acct", "ACCT"])])
-@pytest.mark.parametrize("terms", [[("ledger", "table of postings"), ("account", "table of accounts")]])
+def parametrize_corrections() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("text", "names", "terms"),
+        [("acct = ACCT\n", ["acct", "ACCT"], [("ledger", "table of postings"), ("account", "table of accounts")])],
+    )
+
+
+@parametrize_corrections()
 def test_a_match_corrected_and_corrected_back_keeps_the_full_history(
     tmp_path: Path, text: str, names: list[str], terms: list[tuple[str, str]]
 ) -> None:
     """
     Arrange: a finished range whose item is matched to the first of two entities.
     Act: revise the match to the second entity, then back to the first.
-    Assert: the mentions end on the first entity, both entities keep the spellings as aliases, the change log has each
-    move under the worker's agent, and a rebuild from it gives the same mentions.
+    Assert: the mentions end on the first entity, both entities keep the spellings as aliases, and the change log has
+    each move under the worker's agent.
     """
     database = survey_text(tmp_path, text)
     first, second = create_entities(database, terms)
@@ -113,8 +119,25 @@ def test_a_match_corrected_and_corrected_back_keeps_the_full_history(
             (first, len(names), 0),
         )
     ]
-    store = open_store(database)
-    rebuild(store)
+
+
+@parametrize_corrections()
+def test_a_rebuild_after_corrections_gives_the_same_mentions(
+    tmp_path: Path, text: str, names: list[str], terms: list[tuple[str, str]]
+) -> None:
+    """
+    Arrange: a finished item whose match was revised to a second entity and back to the first.
+    Act: rebuild the tables from the change log.
+    Assert: the first entity has every mention, and the second has none.
+    """
+    database = survey_text(tmp_path, text)
+    first, second = create_entities(database, terms)
+    item = finish_range(database, names, first)
+    for entity in (second, first):
+        run_tool(database, revise_decisions, [build_match(item, entity)])
+
+    rebuild(open_store(database))
+
     assert (read_quotes(database, first), read_quotes(database, second)) == (names, [])
 
 

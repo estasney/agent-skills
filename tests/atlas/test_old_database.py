@@ -471,52 +471,105 @@ def test_a_database_from_before_similarity_finds_similar_names_on_open(
     assert [each.id for each in call_store(again, search_names, sent, limit_candidates(limit))] == [entity]
 
 
-@pytest.mark.parametrize(
-    ("kept", "edited", "labels", "description", "line", "added", "said"),
-    [
-        (
-            ("b.sql", "a\nsee ledger\n", "text=ledger"),
-            ("a.sql", "see orders\n", "text=orders"),
-            ("ledger", "orders"),
-            "a database table",
-            2,
-            "-- a new comment line\n",
-            "- entities is",
-        )
-    ],
-)
-def test_database_marked_before_lines_keeps_working_after_a_file_changed(
+def create_database_without_lines(
+    folder: Path, kept: tuple[str, str, str], edited: tuple[str, str, str], description: str, added: str
+) -> tuple[Path, Path]:
+    database, location = survey_files(folder, {kept[0]: kept[1], edited[0]: edited[1]})
+    resolve_every_range(database, [kept[2], edited[2]], None, description)
+    drop_lines(database)
+    (location / edited[0]).write_text(added + edited[1], encoding="utf-8")
+    return database, location
+
+
+def parametrize_edited_files() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("kept", "edited", "description", "added"),
+        [
+            (
+                ("b.sql", "a\nsee ledger\n", "text=ledger"),
+                ("a.sql", "see orders\n", "text=orders"),
+                "a database table",
+                "-- a new comment line\n",
+            )
+        ],
+    )
+
+
+@parametrize_edited_files()
+def test_status_answers_for_a_database_marked_before_lines_after_a_file_changed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     kept: tuple[str, str, str],
     edited: tuple[str, str, str],
-    labels: tuple[str, str],
     description: str,
-    line: int,
     added: str,
+) -> None:
+    """
+    Arrange: a database whose annotations have no line, with a resolved mention in each of two files. One file has a
+    new line added since.
+    Act: call status.
+    Assert: it answers.
+    """
+    database, _ = create_database_without_lines(tmp_path, kept, edited, description, added)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+
+    failed, _, _ = call_tool("status", {})
+
+    assert not failed
+
+
+@parametrize_edited_files()
+@pytest.mark.parametrize(("label", "line"), [("ledger", 2)])
+def test_a_mention_in_an_unchanged_file_gets_its_line_after_another_file_changed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kept: tuple[str, str, str],
+    edited: tuple[str, str, str],
+    description: str,
+    added: str,
+    label: str,
+    line: int,
+) -> None:
+    """
+    Arrange: a database whose annotations have no line, with a resolved mention in each of two files. One file has a
+    new line added since.
+    Act: call get_mentions for the entity of the unchanged file.
+    Assert: the mention has its line.
+    """
+    database, _ = create_database_without_lines(tmp_path, kept, edited, description, added)
+    entity = run_tool(database, search_entities, label)[0].id
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+
+    failed, result, _ = call_tool("get_mentions", {"entities": [entity]})
+
+    assert not failed
+    assert [each["line"] for each in TypeAdapter(list[dict[str, JsonValue]]).validate_python(result)] == [line]
+
+
+@parametrize_edited_files()
+@pytest.mark.parametrize(("label", "said"), [("orders", "- entities is")])
+def test_a_mention_without_line_in_a_changed_file_is_refused_with_its_file_and_quote(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kept: tuple[str, str, str],
+    edited: tuple[str, str, str],
+    description: str,
+    added: str,
+    label: str,
     said: str,
 ) -> None:
     """
     Arrange: a database whose annotations have no line, with a resolved mention in each of two files. One file has a
     new line added since.
-    Act: call status, then get_mentions for the entity of each file.
-    Assert: status answers. The mention in the unchanged file has its line. The call for the changed file fails with a
-    plain-language line that names its file and quote.
+    Act: call get_mentions for the entity of the changed file.
+    Assert: the call fails with a plain-language line that names the file and the quote.
     """
-    database, location = survey_files(tmp_path, {kept[0]: kept[1], edited[0]: edited[1]})
-    resolve_every_range(database, [kept[2], edited[2]], None, description)
-    first, second = (next(each.id for each in run_tool(database, search_entities, label)) for label in labels)
-    drop_lines(database)
-    (location / edited[0]).write_text(added + edited[1], encoding="utf-8")
+    database, location = create_database_without_lines(tmp_path, kept, edited, description, added)
+    entity = run_tool(database, search_entities, label)[0].id
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    counted, _, _ = call_tool("status", {})
-    found, result, _ = call_tool("get_mentions", {"entities": [first]})
-    failed, _, message = call_tool("get_mentions", {"entities": [second]})
+    failed, _, message = call_tool("get_mentions", {"entities": [entity]})
 
-    assert not counted
-    assert not found
-    assert [each["line"] for each in TypeAdapter(list[dict[str, JsonValue]]).validate_python(result)] == [line]
     assert failed
     assert said in message
     assert str(location / edited[0]) in message
@@ -598,32 +651,59 @@ def test_a_missing_part_of_an_old_database_is_made(
     assert [[row for row in rows if "alembic" not in str(row)] for rows in found] == before
 
 
-@pytest.mark.parametrize("script", ["old_database.sql", "before_alembic.sql"])
-@pytest.mark.parametrize("step", ["upgrade_tables", "write_contents", "check_foreign_keys"])
-def test_a_migration_that_fails_leaves_the_database_as_it_was(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str, step: str
-) -> None:
-    """
-    Arrange: a database from before Alembic, and one step of its migration that fails after its work.
-    Act: open the database.
-    Assert: the error arrives, and every table and row is as before. The next open succeeds.
-    """
-    database, _ = restore_old_database(tmp_path, get_old_contents(), script)
-    before = dump_database(database)
+def parametrize_failing_steps() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize("step", ["upgrade_tables", "write_contents", "check_foreign_keys"])
+
+
+def fail_after_step(patched: pytest.MonkeyPatch, step: str) -> None:
     original = getattr(preparing, step)
 
     def fail_after(*args: object) -> None:
         original(*args)
         raise OSError
 
-    monkeypatch.setattr(preparing, step, fail_after)
+    patched.setattr(preparing, step, fail_after)
+
+
+@pytest.mark.parametrize("script", ["old_database.sql", "before_alembic.sql"])
+@parametrize_failing_steps()
+def test_a_migration_that_fails_leaves_the_database_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str, step: str
+) -> None:
+    """
+    Arrange: a database from before Alembic, and one step of its migration that fails after its work.
+    Act: open the database.
+    Assert: the error arrives, and every table and row is as before.
+    """
+    database, _ = restore_old_database(tmp_path, get_old_contents(), script)
+    before = dump_database(database)
+    fail_after_step(monkeypatch, step)
 
     with pytest.raises(OSError):
         open_store(database)
 
     assert dump_database(database) == before
-    monkeypatch.undo()
-    assert call_store(open_store(database), require_setting, "projection") == get_projection_version()
+
+
+@pytest.mark.parametrize("script", ["old_database.sql", "before_alembic.sql"])
+@parametrize_failing_steps()
+def test_a_database_opens_after_a_migration_that_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str, step: str
+) -> None:
+    """
+    Arrange: a database from before Alembic, opened once while one step of its migration failed after its work.
+    Act: open the database again.
+    Assert: it is migrated.
+    """
+    database, _ = restore_old_database(tmp_path, get_old_contents(), script)
+    with monkeypatch.context() as patched:
+        fail_after_step(patched, step)
+        with pytest.raises(OSError):
+            open_store(database)
+
+    store = open_store(database)
+
+    assert call_store(store, require_setting, "projection") == get_projection_version()
 
 
 @pytest.mark.parametrize("script", ["before_alembic.sql"])

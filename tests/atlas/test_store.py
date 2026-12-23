@@ -449,22 +449,30 @@ def draw_operations() -> st.SearchStrategy[list[tuple[Operation, int, int, str]]
     )
 
 
+def apply_operations(
+    folder: pytest.TempPathFactory, ops: list[tuple[Operation, int, int, str]]
+) -> tuple[Engine, list[str]]:
+    store = create_generated_store(folder)
+    made: list[str] = []
+    for operation, pick, other, word in ops:
+        with store.begin() as connection:
+            operation(connection, made, pick, other, word, add_reference(connection, word))
+    return store, made
+
+
 @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(draw_operations())
 def test_projections_equal_replay_of_log(
     tmp_path_factory: pytest.TempPathFactory, ops: list[tuple[Operation, int, int, str]]
 ) -> None:
     """
-    Arrange: generated sequences of creates, statement adds, and removals of one or all statements of an entity.
-    Act: apply them, then rebuild the projections from the change log.
-    Assert: the current state and each history step equal a replay of the log, the rebuild equals what was stored,
-    ids are unique, well formed and in order, and sequence numbers per entity count up from 1.
+    Arrange: a new store.
+    Act: apply generated sequences of creates, statement adds, and removals of one or all statements of an entity.
+    Assert: the current state and each history step equal a replay of the log, ids are unique, well formed and in
+    order, and sequence numbers per entity count up from 1.
     """
-    store = create_generated_store(tmp_path_factory)
-    made: list[str] = []
-    for operation, pick, other, word in ops:
-        with store.begin() as connection:
-            operation(connection, made, pick, other, word, add_reference(connection, word))
+    store, made = apply_operations(tmp_path_factory, ops)
+
     state, labels, steps = replay_changes(call_store(store, log.list_changes))
     for entity in call_store(store, list_entities):
         assert {each.id: each for each in call_store(store, list_statements, entity)} == state.get(entity, {})
@@ -473,9 +481,6 @@ def test_projections_equal_replay_of_log(
             (step.seq, step.label, step.statements) for step in call_store(store, read_history, entity)
         ] == steps.get(entity, [])
         assert call_store(store, is_removed, entity) == (labels.get(entity) is None and not state.get(entity))
-    before = read_snapshot(store)
-    rebuild(store)
-    assert read_snapshot(store) == before
     ids = call_store(store, list_entities)
     assert len(ids) == len(set(ids))
     assert all(each[0] in {start.value[0] for start in Start} and each[1:] == str(int(each[1:])) for each in ids)
@@ -485,6 +490,24 @@ def test_projections_equal_replay_of_log(
         [seq for entity, seq in seqs if entity == each] == list(range(1, 1 + sum(1 for e, _ in seqs if e == each)))
         for each in ids
     )
+
+
+@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(draw_operations())
+def test_a_rebuild_equals_what_was_stored(
+    tmp_path_factory: pytest.TempPathFactory, ops: list[tuple[Operation, int, int, str]]
+) -> None:
+    """
+    Arrange: a store after generated sequences of creates, statement adds and removals.
+    Act: rebuild the projections from the change log.
+    Assert: every entity reads as before.
+    """
+    store, _ = apply_operations(tmp_path_factory, ops)
+    before = read_snapshot(store)
+
+    rebuild(store)
+
+    assert read_snapshot(store) == before
 
 
 @pytest.mark.parametrize(("first_path", "second_path"), [("a", "b"), ("same", "same")])
@@ -580,28 +603,26 @@ def build_statement_predicate(base: str, prop: Start) -> URIRef:
     return URIRef(f"{base}prop/statement/{prop.value}")
 
 
+def create_scalar(folder: pytest.TempPathFactory, value: Scalar) -> tuple[Engine, str]:
+    store = create_generated_store(folder)
+    with store.begin() as connection:
+        reference = add_reference(connection, require_setting(connection, "base"))
+        [thing] = apply_edits(connection, build_person(), [Create(claims=[build_claim(Start.PATH, value, reference)])])
+    return store, thing
+
+
 @settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(draw_scalars())
-def test_scalars_survive_store_read_and_export(tmp_path_factory: pytest.TempPathFactory, value: Scalar) -> None:
+def test_scalars_survive_store_and_read(tmp_path_factory: pytest.TempPathFactory, value: Scalar) -> None:
     """
-    Arrange: a generated string, decimal, or dateTime with an offset.
-    Act: store it as a value, read it, and export the store to RDF.
-    Assert: the read gives the same type, value and offset, and the export holds a typed literal with that value.
+    Arrange: a generated string, decimal, or dateTime with an offset, stored as a value.
+    Act: read it.
+    Assert: the read gives the same type, value and offset.
     """
-    store = create_generated_store(tmp_path_factory)
-    with store.begin() as connection:
-        [thing] = apply_edits(
-            connection,
-            build_person(),
-            [
-                Create(
-                    claims=[
-                        build_claim(Start.PATH, value, add_reference(connection, require_setting(connection, "base")))
-                    ]
-                )
-            ],
-        )
+    store, thing = create_scalar(tmp_path_factory, value)
+
     [read] = call_store(store, read_entity, thing).statements
+
     assert read.value == value
     assert type(read.value) is type(value)
     match read.value, value:
@@ -609,7 +630,20 @@ def test_scalars_survive_store_read_and_export(tmp_path_factory: pytest.TempPath
             assert moment.utcoffset() == wanted.utcoffset()
         case _:
             pass
+
+
+@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(draw_scalars())
+def test_scalars_survive_export(tmp_path_factory: pytest.TempPathFactory, value: Scalar) -> None:
+    """
+    Arrange: a generated string, decimal, or dateTime with an offset, stored as a value.
+    Act: export the store to RDF.
+    Assert: the export holds a typed literal with that value.
+    """
+    store, thing = create_scalar(tmp_path_factory, value)
+
     graph = call_store(store, build_graph)
+
     [literal] = list(graph.objects(*build_direct_pair(call_store(store, require_setting, "base"), thing, Start.PATH)))
     match literal, value:
         case Literal(), StringValue(value=text):
@@ -794,17 +828,14 @@ def keep_writing(path: Path, batch: int) -> None:
         write_edits(store, build_person(), [Create(label=str(index)) for index in range(batch)])
 
 
-@pytest.mark.parametrize(
-    ("batch", "kills", "seconds"), [pytest.param(50, 3, 1.5, id="large-batches"), pytest.param(7, 5, 0.8, id="small")]
-)
-def test_killed_writer_leaves_store_consistent(tmp_path: Path, batch: int, kills: int, seconds: float) -> None:
-    """
-    Arrange: a process that writes batches of entities in a loop.
-    Act: kill it with SIGKILL, several times, then open the store.
-    Assert: every entity reads back with its label and history, a rebuild from the log gives the same reads, and only
-    whole batches are stored.
-    """
-    path = tmp_path / "atlas.sqlite3"
+def parametrize_kills() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("batch", "kills", "seconds"),
+        [pytest.param(50, 3, 1.5, id="large-batches"), pytest.param(7, 5, 0.8, id="small")],
+    )
+
+
+def kill_writers(path: Path, batch: int, kills: int, seconds: float) -> None:
     open_store(path)
     for _ in range(kills):
         process = multiprocessing.get_context("spawn").Process(target=keep_writing, args=(path, batch))
@@ -813,13 +844,42 @@ def test_killed_writer_leaves_store_consistent(tmp_path: Path, batch: int, kills
         assert process.pid is not None
         os.kill(process.pid, signal.SIGKILL)
         process.join()
+
+
+@parametrize_kills()
+def test_killed_writer_leaves_whole_batches(tmp_path: Path, batch: int, kills: int, seconds: float) -> None:
+    """
+    Arrange: a process that writes batches of entities in a loop.
+    Act: kill it with SIGKILL, several times, then open the store.
+    Assert: every entity reads back with its label and history, and only whole batches are stored.
+    """
+    path = tmp_path / "atlas.sqlite3"
+
+    kill_writers(path, batch, kills, seconds)
     store = open_store(path)
-    before = read_snapshot(store)
-    assert all(entity.label is not None and len(steps) == 1 for entity, steps in before)
-    rebuild(store)
-    assert read_snapshot(store) == before
+
+    assert all(entity.label is not None and len(steps) == 1 for entity, steps in read_snapshot(store))
     assert len(call_store(store, log.list_changes)) == len(call_store(store, list_entities))
     assert (len(call_store(store, list_entities)) - len(Start)) % batch == 0
+
+
+@parametrize_kills()
+def test_a_rebuild_after_a_killed_writer_gives_the_same_reads(
+    tmp_path: Path, batch: int, kills: int, seconds: float
+) -> None:
+    """
+    Arrange: a store whose writer was killed with SIGKILL several times.
+    Act: rebuild the projections from the change log.
+    Assert: every entity reads as before.
+    """
+    path = tmp_path / "atlas.sqlite3"
+    kill_writers(path, batch, kills, seconds)
+    store = open_store(path)
+    before = read_snapshot(store)
+
+    rebuild(store)
+
+    assert read_snapshot(store) == before
 
 
 @pytest.mark.parametrize(
