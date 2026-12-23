@@ -7,7 +7,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from sqlalchemy import update
 
-from agent_skills_mcp.atlas import log, orm
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.chunks import FileChanged, Stage
 from agent_skills_mcp.atlas.decisions import Decided
 from agent_skills_mcp.atlas.lookup import Mentioned
@@ -26,7 +26,7 @@ from agent_skills_mcp.atlas.vocabulary import Start
 
 from .files import survey_files
 from .ranges import build_match, commit_once, finish_range, lease_every_range, mark_once
-from .reads import require_string
+from .reads import require_string, select_changes
 from .tools import call_store, open_store, run_tool, survey_location
 from .writes import create_entity
 
@@ -63,7 +63,7 @@ def read_hashes(database: Path, file: Path) -> tuple[list[str], list[str]]:
     assert entity is not None
     logged = [
         require_string(each.value)
-        for change in call_store(store, log.list_changes)
+        for change in call_store(store, select_changes)
         if change.entity == entity
         for each in change.body.added
         if each.property == Start.CONTENT_HASH

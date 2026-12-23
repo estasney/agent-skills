@@ -15,7 +15,6 @@ from agent_skills_mcp.atlas.git import GitMissing, GitRefused
 from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import NothingLeft
 from agent_skills_mcp.atlas.listing import ClosedRules, DatabaseLocation, NoLocation
-from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.merging import Barred, Inventoried, MergeRefused, SameEntity
@@ -173,7 +172,7 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
                 name=get_setting_name("database"),
                 sent=format_value(str(path)),
                 wrong=describe_error(error),
-                accepted="this database again after an update of the data-atlas plugin",
+                accepted="a database that this version made, or this one with the version of Data Atlas that wrote it",
             )
         case UnknownEntity() | BuiltIn() | RemovedEntity() | PathNamed() if "entity" in arguments:
             return explain_barred("entity", arguments["entity"], error)
@@ -188,13 +187,6 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
             )
         case SameEntity() | UnknownEntity():
             return build_refusal("entities", arguments, error, read_accepted(("entities",), schema))
-        case NoLine():
-            return build_refusal(
-                "entities",
-                arguments,
-                error,
-                "ids of entities whose mentions all have a line",
-            )
         case NoDatabase(path=path):
             return Problem(
                 name=get_setting_name("database"),

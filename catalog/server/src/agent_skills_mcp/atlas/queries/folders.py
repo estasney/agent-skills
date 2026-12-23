@@ -26,7 +26,7 @@ def build_first_text(subject: ColumnElement[str], prop: Start) -> ScalarSelect[s
     )
 
 
-def build_files_select(source: str) -> Select[str, str | None, str, str | None]:
+def build_files_select(source: str) -> Select[str, str, str | None]:
     below = build_folder_walk(source)
     kind = orm.Current
     is_file = and_(
@@ -38,10 +38,9 @@ def build_files_select(source: str) -> Select[str, str | None, str, str | None]:
     return (
         select(
             below.c.id,
-            Nullable(orm.Label.label),
-            build_first_text(below.c.id, Start.PATH),
+            orm.Label.label,
             Nullable(build_first_text(below.c.id, Start.INVENTORY_REASON)),
         )
         .select_from(CrossJoin(below, kind.__table__, is_file))
-        .outerjoin(orm.Label, orm.Label.entity == below.c.id)
+        .join(orm.Label, orm.Label.entity == below.c.id)
     )

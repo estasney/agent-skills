@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import Connection, delete
 from sqlalchemy.orm import DeclarativeBase
 
-from agent_skills_mcp.atlas import log, orm
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.decisions import Created, New
 from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.ids import ensure_reference
@@ -22,7 +22,7 @@ from agent_skills_mcp.atlas.statements import list_statements
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .files import survey_files
-from .reads import list_rows, read_history
+from .reads import list_rows, read_history, select_changes
 from .tools import call_store, call_tool, open_store, run_tool
 from .writes import apply_edits, rebuild, write_edits
 
@@ -39,7 +39,7 @@ def rebuild_tables(database: Path) -> None:
 
 def list_new_bodies(database: Path, known: int) -> list[tuple[str, Body]]:
     store = open_store(database)
-    return [(each.entity, each.body) for each in call_store(store, log.list_changes)[known:]]
+    return [(each.entity, each.body) for each in call_store(store, select_changes)[known:]]
 
 
 def add_claim(connection: Connection, entity: Create, path: str, material: str) -> Create:
@@ -120,32 +120,32 @@ def test_a_rebuild_after_a_merge_of_many_gives_the_same_tables(
 
 
 @pytest.mark.parametrize(
-    "table",
+    "tables",
     [
-        orm.Current,
-        orm.CurrentReference,
-        orm.History,
-        orm.Label,
-        orm.LabelHistory,
-        orm.Description,
-        orm.DescriptionHistory,
-        orm.Alias,
-        orm.Redirect,
-        orm.EntityMention,
-        orm.Term,
-        orm.TermName,
-        orm.TermWords,
-        orm.TermGrams,
-        orm.TrigramName,
-        orm.Trigram,
+        [orm.CurrentReference, orm.Current],
+        [orm.CurrentReference],
+        [orm.History],
+        [orm.Label],
+        [orm.LabelHistory],
+        [orm.Description],
+        [orm.DescriptionHistory],
+        [orm.Alias],
+        [orm.Redirect],
+        [orm.EntityMention],
+        [orm.Term],
+        [orm.TermName],
+        [orm.TermWords],
+        [orm.TermGrams],
+        [orm.TrigramName],
+        [orm.Trigram],
     ],
 )
 @pytest.mark.parametrize(("names", "description"), [(["ledger", "journal", "postings"], "book named")])
 def test_a_rebuild_fills_each_derived_table(
-    tmp_path: Path, names: list[str], description: str, table: type[DeclarativeBase]
+    tmp_path: Path, names: list[str], description: str, tables: list[type[DeclarativeBase]]
 ) -> None:
     """
-    Arrange: a finished file whose entities are merged, and one derived table that is then emptied.
+    Arrange: a finished file whose entities are merged, and one derived table that is then emptied, after the rows that point at it.
     Act: rebuild the tables from the change log.
     Assert: the emptied table had rows, and every table is as before it was emptied.
     """
@@ -153,13 +153,14 @@ def test_a_rebuild_fills_each_derived_table(
     run_tool(database, merge_entities, ids)
     before = dump_tables(database)
     with open_store(database).begin() as connection:
-        connection.execute(delete(table))
+        for table in tables:
+            connection.execute(delete(table))
     emptied = dump_tables(database)
 
     rebuild_tables(database)
 
-    assert before[table.__tablename__]
-    assert emptied[table.__tablename__] == []
+    assert all(before[table.__tablename__] for table in tables)
+    assert not any(emptied[table.__tablename__] for table in tables)
     assert dump_tables(database) == before
 
 
@@ -358,7 +359,7 @@ def test_merge_logs_one_change_per_merged_id_then_the_gain_then_the_descriptions
     database = tmp_path / "atlas.sqlite3"
     ids = write_edits(open_store(database, base="urn:test:"), build_server_agent(), entities)
     store = open_store(database)
-    known = len(call_store(store, log.list_changes))
+    known = len(call_store(store, select_changes))
 
     run_tool(database, merge_entities, ids)
 

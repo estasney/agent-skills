@@ -4,7 +4,6 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue
 
-from agent_skills_mcp.atlas import log
 from agent_skills_mcp.atlas.inventory import Reason
 from agent_skills_mcp.atlas.listing import ClosedRules
 from agent_skills_mcp.atlas.mcp import count_ranges, lease_range, tag_inventory
@@ -12,8 +11,7 @@ from agent_skills_mcp.atlas.tagging import Checked, NotSurveyed, Tag
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .files import run_git, write_files
-from .old import get_old_contents, restore_old_database
-from .reads import read_inventory
+from .reads import read_inventory, select_changes
 from .tools import call_store, call_tool, open_store, run_tool, survey_location
 
 type Close = Callable[[Path], Callable[[], None]]
@@ -239,7 +237,7 @@ def test_closed_rules_at_the_location_or_above_it_refuse_the_survey(
         survey_location(database, str(location / inner))
 
     assert refused.value.paths == [location / ".gitignore"]
-    assert len(call_store(open_store(database), log.list_changes)) == len(Start)
+    assert len(call_store(open_store(database), select_changes)) == len(Start)
 
 
 def write_rules_link(rules: Path) -> None:
@@ -287,22 +285,16 @@ def survey_new_files(folder: Path) -> tuple[Path, Path, str]:
     return database, location, "b.sql"
 
 
-def restore_older_files(folder: Path) -> tuple[Path, Path, str]:
-    database, location = restore_old_database(folder, get_old_contents())
-    return database, location, "b.sql"
-
-
-@pytest.mark.parametrize("prepare", [survey_new_files, restore_older_files])
 @pytest.mark.parametrize("new", ["new.txt"])
 def test_a_known_file_that_is_closed_keeps_its_entry_and_a_new_one_gets_none(
-    user_path: Path, close_path: Close, prepare: Callable[[Path], tuple[Path, Path, str]], new: str
+    user_path: Path, close_path: Close, new: str
 ) -> None:
     """
     Arrange: a surveyed location, one of whose files is closed, with a new file that is closed too.
     Act: survey the location again.
     Assert: both files are named and not listed. The inventory still has the known file and does not have the new one.
     """
-    database, location, known = prepare(user_path)
+    database, location, known = survey_new_files(user_path)
     before = read_inventory(database, location)
     write_files(location, {new: new})
     close_path(location / known)
@@ -315,16 +307,13 @@ def test_a_known_file_that_is_closed_keeps_its_entry_and_a_new_one_gets_none(
     assert read_inventory(database, location) == before
 
 
-@pytest.mark.parametrize("prepare", [survey_new_files, restore_older_files])
-def test_a_file_that_is_opened_again_is_asked_for(
-    user_path: Path, close_path: Close, prepare: Callable[[Path], tuple[Path, Path, str]]
-) -> None:
+def test_a_file_that_is_opened_again_is_asked_for(user_path: Path, close_path: Close) -> None:
     """
     Arrange: a survey that named a closed file, and the file opened after it.
     Act: survey the location again.
     Assert: nothing is named any more, and inventory_tag names nothing.
     """
-    database, location, known = prepare(user_path)
+    database, location, known = survey_new_files(user_path)
     write_files(location, {known: "other text"})
     open_again = close_path(location / known)
     named = survey_location(database, str(location)).unopened
@@ -543,7 +532,7 @@ def test_a_closed_repository_at_the_location_or_above_it_refuses_the_survey(
         survey_location(database, str(location / inner))
 
     assert refused.value.paths == [location / ".git"]
-    assert len(call_store(open_store(database), log.list_changes)) == len(Start)
+    assert len(call_store(open_store(database), select_changes)) == len(Start)
 
 
 @pytest.mark.parametrize("closed", [".git", ".git/objects", ".git/refs"])

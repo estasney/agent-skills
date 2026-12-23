@@ -11,7 +11,7 @@ from rdflib import RDF, Literal, URIRef
 from sqlalchemy import select
 from time_machine import Traveller
 
-from agent_skills_mcp.atlas import log, orm
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.chunks import RangeDone, Stage
 from agent_skills_mcp.atlas.committing import Undecided
 from agent_skills_mcp.atlas.deciding import DecisionsRefused, MarkOpen, Repeated, UnknownItem
@@ -21,7 +21,6 @@ from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, RemovedEntity
 from agent_skills_mcp.atlas.export import build_graph, build_web_annotation_namespace
 from agent_skills_mcp.atlas.ids import UnknownEntity, ensure_reference
 from agent_skills_mcp.atlas.leasing import Leased, NothingLeft
-from agent_skills_mcp.atlas.log import list_changes
 from agent_skills_mcp.atlas.marking import Item, MarkClosed
 from agent_skills_mcp.atlas.mcp import (
     commit_range,
@@ -39,7 +38,7 @@ from agent_skills_mcp.atlas.vocabulary import Start
 
 from .files import survey_files
 from .ranges import build_match
-from .reads import find_candidates
+from .reads import find_candidates, select_changes
 from .tools import build_environment_server, call_store, open_store, run_tool
 from .writes import create_entity, write_edits, write_merge
 
@@ -73,7 +72,7 @@ def read_mentions(database: Path, entity: str) -> list[str]:
 
 
 def count_changes(database: Path, entity: str) -> int:
-    return len([each for each in call_store(open_store(database), list_changes) if each.entity == entity])
+    return len([each for each in call_store(open_store(database), select_changes) if each.entity == entity])
 
 
 @pytest.mark.parametrize(
@@ -314,7 +313,7 @@ def list_removed_aliases(database: Path, entity: str) -> list[str]:
     store = open_store(database)
     return [
         alias
-        for each in call_store(store, log.list_changes)
+        for each in call_store(store, select_changes)
         if each.entity == entity
         for alias in each.body.aliases_removed
     ]
@@ -938,7 +937,7 @@ def test_a_match_on_a_removed_entity_is_refused(
 
 
 def read_agents(database: Path, entity: str) -> list[Agent]:
-    return [each.agent for each in call_store(open_store(database), list_changes) if each.entity == entity]
+    return [each.agent for each in call_store(open_store(database), select_changes) if each.entity == entity]
 
 
 @pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])

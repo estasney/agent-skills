@@ -10,7 +10,6 @@ from rdflib import Literal, URIRef
 from rdflib.namespace import OWL, RDFS, SKOS
 from sqlalchemy import Engine
 
-from agent_skills_mcp.atlas import log
 from agent_skills_mcp.atlas.editing import Create, Terms
 from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, Redirected
 from agent_skills_mcp.atlas.export import build_graph, build_schema_org_namespace
@@ -26,7 +25,7 @@ from agent_skills_mcp.atlas.terms import list_aliases, read_description, read_la
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .files import create_location
-from .reads import list_rows, read_entity, read_history, read_inventory
+from .reads import list_rows, read_entity, read_history, read_inventory, select_changes
 from .tools import call_store, call_tool, find_database, limit_candidates, open_store, run_tool, survey_location
 from .writes import apply_edits, build_person, create_entity, create_store, rebuild, write_edits, write_merge
 
@@ -126,11 +125,11 @@ def test_create_with_same_label_and_description_refused(
     """
     store = create_store(tmp_path)
     first = create_entity(store, build_person(), label, description, [])
-    before = call_store(store, log.list_changes)
+    before = call_store(store, select_changes)
     with pytest.raises(Duplicate) as refused:
         write_edits(store, build_person(), [Create(label=again_label, description=again_description)])
     assert refused.value.entity == first
-    assert call_store(store, log.list_changes) == before
+    assert call_store(store, select_changes) == before
 
 
 @pytest.mark.parametrize(
@@ -763,12 +762,12 @@ def test_merge_with_built_in_refused(tmp_path: Path, built_in: str, label: str, 
     """
     store = create_store(tmp_path)
     entity = create_entity(store, build_person(), label, description, [])
-    before = call_store(store, log.list_changes)
+    before = call_store(store, select_changes)
     with pytest.raises(MergeRefused) as refused:
         run_tool(find_database(store), merge_entities, [built_in, entity])
     [(index, why)] = refused.value.failures.items()
     assert (index, type(why), why.entity) == (0, BuiltIn, built_in)
-    assert call_store(store, log.list_changes) == before
+    assert call_store(store, select_changes) == before
 
 
 @pytest.mark.parametrize(
@@ -803,13 +802,13 @@ def test_merge_with_inventory_entity_refused(
         if second is None
         else call_store(store, find_subjects, Start.PATH, StringValue(value=second))[0]
     )
-    before = call_store(store, log.list_changes)
+    before = call_store(store, select_changes)
     with pytest.raises(MergeRefused) as refused:
         run_tool(find_database(store), merge_entities, [one, other])
     assert [(type(why), why.entity) for why in refused.value.failures.values()] == [
         (Inventoried, each) for each in ([one] if second is None else [one, other])
     ]
-    assert call_store(store, log.list_changes) == before
+    assert call_store(store, select_changes) == before
 
 
 @pytest.mark.parametrize(("unknown", "said"), [("Q999", "- entities is")])

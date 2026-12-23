@@ -405,8 +405,8 @@ def test_a_bad_database_setting_is_one_plain_line(
 @pytest.mark.parametrize(
     "line",
     [
-        '- atlas_database is "<other>". <other> is a SQLite database of another program. It has no '
-        "application id. It has no Data Atlas base setting. Its tables and indexes are notes. Use <accepted>."
+        '- atlas_database is "<other>". <other> does not have the application id of Data Atlas, which is 1145132108. '
+        "It has no application id. Its tables and indexes are notes. Use <accepted>."
     ],
 )
 @pytest.mark.parametrize(("tool", "arguments"), [("inventory_list", {"location": "<location>"}), ("status", {})])
@@ -450,9 +450,9 @@ def test_a_database_of_another_program_is_one_plain_line(
         pytest.param(UnknownStatement("Q5", ["S9"]), "Q5 has no statements ['S9']", id="unknown-statement"),
         pytest.param(UnknownEntity("Q999"), "Q999 is not an entity in the database", id="unknown-entity"),
         pytest.param(
-            ForeignDatabase(Path("/x.db"), DatabaseSigns(stamp=7, names=frozenset(), atlas_base=False)),
-            "/x.db is a SQLite database of another program. Its application id is 7 and the Data Atlas id is "
-            "1145132108. It has no Data Atlas base setting. It has no tables or indexes",
+            ForeignDatabase(Path("/x.db"), DatabaseSigns(stamp=7, names=frozenset())),
+            "/x.db does not have the application id of Data Atlas, which is 1145132108. Its application id is 7. "
+            "It has no tables or indexes",
             id="stamped-empty-database",
         ),
         pytest.param(

@@ -19,7 +19,6 @@ from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
 
 from ..replies import join_text
-from .old import get_old_contents, restore_old_database
 from .tools import open_store
 
 
@@ -50,6 +49,21 @@ def make_newer_database(path: Path) -> None:
     run_statements(path, "UPDATE alembic_version SET version_num = '9999'")
 
 
+def make_older_database(path: Path) -> None:
+    open_store(path)
+    run_statements(path, "UPDATE alembic_version SET version_num = '0002'")
+
+
+def make_database_without_revision(path: Path) -> None:
+    open_store(path)
+    run_statements(path, "DROP TABLE alembic_version")
+
+
+def make_database_without_stamp(path: Path) -> None:
+    open_store(path)
+    run_statements(path, "PRAGMA application_id = 0")
+
+
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
 @pytest.mark.parametrize(
     ("make", "refusal"),
@@ -59,13 +73,16 @@ def make_newer_database(path: Path) -> None:
         (make_file_without_tables, NoDatabase),
         (make_foreign_database, ForeignDatabase),
         (make_newer_database, UnknownRevision),
+        (make_older_database, UnknownRevision),
+        (make_database_without_revision, UnknownRevision),
+        (make_database_without_stamp, ForeignDatabase),
     ],
 )
 def test_a_database_that_is_not_ready_gives_no_engine(
     tmp_path: Path, name: str, make: Callable[[Path], None], refusal: type[Exception]
 ) -> None:
     """
-    Arrange: a path with no database, an empty one, one of another program or one of a newer version.
+    Arrange: a path with no database, an empty one, one of another program or one of another version.
     Act: get the engine from the settings.
     Assert: it is refused, and the bytes at the path are as before.
     """
@@ -231,7 +248,7 @@ def test_a_server_without_git_says_that_git_is_missing(
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
-@pytest.mark.parametrize("step", ["create_tables", "write_contents", "check_foreign_keys"])
+@pytest.mark.parametrize("step", ["write_stamp", "create_tables", "create_atlas"])
 def test_an_interrupted_creation_can_be_run_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, step: str
 ) -> None:
@@ -257,14 +274,20 @@ def test_an_interrupted_creation_can_be_run_again(
 @pytest.mark.parametrize("tools", [("atlas_status", "get_settings")])
 @pytest.mark.parametrize("seconds", [10])
 def test_a_waiting_update_does_not_stop_another_call(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tools: tuple[str, str], seconds: float
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    release_revision: Callable[..., Path],
+    tools: tuple[str, str],
+    seconds: float,
 ) -> None:
     """
-    Arrange: a server, and an open of the database that waits.
+    Arrange: a server of a later version, and an update of the database that waits.
     Act: call a tool that needs the database, and another tool.
     Assert: the other tool answers while the first one waits.
     """
-    database, _ = restore_old_database(tmp_path, get_old_contents())
+    database = tmp_path / "atlas.sqlite3"
+    open_store(database)
+    release_revision()
     waiting, release = threading.Event(), threading.Event()
 
     def hold(connection: Connection) -> None:

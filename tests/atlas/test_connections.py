@@ -65,23 +65,22 @@ def test_a_call_on_a_locked_database_ends_with_the_words_of_sqlite(
 
 
 @pytest.mark.parametrize(("name", "table", "column"), [("other.sqlite3", "setting", "body")])
-@pytest.mark.parametrize(
-    "said", ["Error calling tool 'status': {database} cannot be used. no such column: setting.name"]
-)
-def test_a_foreign_table_with_a_name_of_ours_ends_with_the_words_of_sqlite(
+@pytest.mark.parametrize("said", ["{database} does not have the application id of Data Atlas"])
+def test_a_foreign_table_with_a_name_of_ours_does_not_make_a_database_ours(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, table: str, column: str, said: str
 ) -> None:
     """
     Arrange: a database of another program that has a table named setting with other columns.
     Act: call a tool on it through the MCP server.
-    Assert: the reply is an error with the path and no SQL.
+    Assert: the reply is an error that says that the file is not a Data Atlas database.
     """
     Table(table, MetaData(), Column(column, Text)).create(build_engine(tmp_path / name, "rwc", 60))
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(tmp_path / name))
 
     failed, _, message = call_tool("status", {})
 
-    assert (failed, message) == (True, said.format(database=tmp_path / name))
+    assert failed
+    assert said.format(database=tmp_path / name) in message
 
 
 @pytest.mark.parametrize("contents", [{"f.txt": "see ledger\n"}])
@@ -95,6 +94,7 @@ def test_a_reading_tool_answers_while_another_call_writes(tmp_path: Path, conten
     before = run_tool(database, count_ranges)
 
     with open_store(database).connect() as other, other.begin() as held:
+        other.execute(delete(orm.CurrentReference))
         other.execute(delete(orm.Current))
         during = run_tool(database, count_ranges)
         held.commit()

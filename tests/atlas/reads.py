@@ -6,7 +6,7 @@ import pytest
 from pydantic import AwareDatetime
 from sqlalchemy import Connection, and_, select
 
-from agent_skills_mcp.atlas import log, orm, search
+from agent_skills_mcp.atlas import orm, search
 from agent_skills_mcp.atlas.chunks import RangeId, Stage
 from agent_skills_mcp.atlas.entities import is_removed
 from agent_skills_mcp.atlas.ids import check_entity
@@ -246,9 +246,19 @@ def list_rows(connection: Connection) -> dict[str, list[tuple[object, ...]]]:
     }
 
 
+def select_changes(connection: Connection) -> list[Change]:
+    return [
+        Change(number=number, entity=entity, seq=seq, agent=agent, at=datetime.fromisoformat(at), body=body)
+        for number, entity, seq, agent, at, body in connection.execute(
+            select(
+                orm.Change.number, orm.Change.entity, orm.Change.seq, orm.Change.agent, orm.Change.at, orm.Change.body
+            ).order_by(orm.Change.number)
+        )
+    ]
+
+
 def list_changes(database: Path) -> list[Change]:
-    store = open_store(database)
-    return call_store(store, log.list_changes)
+    return call_store(open_store(database), select_changes)
 
 
 def require_string(value: Value) -> str:
