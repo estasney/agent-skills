@@ -148,13 +148,13 @@ def find_matches(text: str, wanted: Directive) -> list[Position]:
     return [
         Position(start=start, end=stop)
         for start in find_occurrences(text, wanted.start)
-        if text.endswith(wanted.prefix or "", 0, start)
+        if wanted.prefix is None or text.endswith(wanted.prefix, 0, start)
         for stop in [
             next(
                 (
                     each
                     for each in find_ends(text, wanted.end, start + len(wanted.start))
-                    if text.startswith(wanted.suffix or "", each)
+                    if wanted.suffix is None or text.startswith(wanted.suffix, each)
                 ),
                 None,
             )

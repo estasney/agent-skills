@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 from fastmcp import Client
-from mcp.types import ContentBlock, TextContent
 from pydantic import JsonValue, TypeAdapter
 
 from agent_skills_mcp.atlas.directives import BadDirective, Directive, parse_directive
@@ -22,17 +21,7 @@ from agent_skills_mcp.uv_commands import build_sync_command
 from skillbuild.build import build_catalog
 from skillbuild.catalog import load_harnesses
 from skillbuild.render import create_environment, render_hooks
-
-
-def join_text(content: list[ContentBlock]) -> str:
-    texts: list[str] = []
-    for block in content:
-        match block:
-            case TextContent(text=text):
-                texts.append(text)
-            case _:
-                pass
-    return " ".join(texts)
+from tests.replies import join_text
 
 
 @pytest.fixture(name="built", scope="module")

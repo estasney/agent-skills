@@ -115,7 +115,9 @@ class Log:
             "INSERT INTO change (entity, seq, agent, at, body) VALUES (?, ?, ?, ?, ?)",
             (entity, seq, agent.model_dump_json(), at.isoformat(), body.model_dump_json()),
         )
-        self.hand_out(Change(number=cursor.lastrowid or 0, entity=entity, seq=seq, agent=agent, at=at, body=body))
+        self.hand_out(
+            Change(number=require_number(cursor.lastrowid), entity=entity, seq=seq, agent=agent, at=at, body=body)
+        )
 
     def list_changes(self) -> list[Change]:
         return [

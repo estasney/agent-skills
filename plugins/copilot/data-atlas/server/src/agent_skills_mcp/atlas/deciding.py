@@ -110,11 +110,11 @@ class Decider:
     def resolve(self, settings: RangeSettings, leased: str, decisions: list[Decision]) -> Resolved:
         now = self.chunks.read_clock()
         found = self.chunks.read_lease(leased, now)
-        if self.chunks.is_resolve_committed(found.chunk):
+        if self.chunks.is_resolve_committed(found.passage.chunk):
             raise RangeDone(leased, (Stage.RESOLVE,))
-        if not self.chunks.is_mark_committed(found.chunk):
+        if not self.chunks.is_mark_committed(found.passage.chunk):
             raise MarkOpen(leased)
-        known = {f"M{each.number}": each for each in self.marks.read_chunk_items(found.chunk)}
+        known = {f"M{each.number}": each for each in self.marks.read_chunk_items(found.passage.chunk)}
         made = self.apply_decisions(decisions, lambda name: find_marked(known, name, leased))
         self.decisions.save_decisions(found.lease, [(known[each.item].number, each.entity) for each in made])
         self.chunks.renew_lease(found.lease, now, settings.lease_seconds)

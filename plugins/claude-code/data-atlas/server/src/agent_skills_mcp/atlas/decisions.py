@@ -93,4 +93,6 @@ class DecisionStore:
             require_number(found)
             for (found,) in fetch_rows(self.connection, "SELECT item FROM decision WHERE lease = ?", now.lease)
         }
-        return [f"M{each.number}" for each in self.marks.read_chunk_items(now.chunk) if each.number not in decided]
+        return [
+            f"M{each.number}" for each in self.marks.read_chunk_items(now.passage.chunk) if each.number not in decided
+        ]

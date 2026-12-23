@@ -23,14 +23,6 @@ agents:
 user_config:
   manifest_field: userConfig
   reference: '${user_config.{key}}'
-result_limits:
-  - unit: tokens
-    variable: MAX_MCP_OUTPUT_TOKENS
-    default: 25000
-    source: code.claude.com/docs/en/mcp#mcp-output-limits-and-warnings
-  - unit: characters
-    default: 50000
-    source: code.claude.com/docs/en/mcp#mcp-output-limits-and-warnings
 variables:
   plugin_root: '${CLAUDE_PLUGIN_ROOT}'
   skill_dir_note: null

@@ -14,7 +14,6 @@ def build_vexicon_paths(settings: ServerSettings) -> VexiconPaths:
 
 
 def find_hub_cache(env: Mapping[str, str]) -> Path:
-    # huggingface_hub reads the variables in this order.
     if cache := env.get("HF_HUB_CACHE"):
         return Path(cache).expanduser()
     if home := env.get("HF_HOME"):

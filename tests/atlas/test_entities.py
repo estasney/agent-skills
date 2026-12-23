@@ -23,6 +23,7 @@ from agent_skills_mcp.atlas.records import Agent, Claim, EntityValue, StringValu
 from agent_skills_mcp.atlas.search import Candidate
 from agent_skills_mcp.atlas.terms import Duplicate
 from agent_skills_mcp.atlas.vocabulary import Start
+from tests.replies import join_text
 
 from .commands import build_environment_server, limit_candidates, open_store, read_entities, read_inventory, survey
 from .reads import apply_edits, read_entity, read_history, rebuild, write_edits
@@ -398,8 +399,9 @@ def test_merge_keeps_lower_id_and_moves_terms(
     [found] = read_entities(store.database.path, [gone])
     assert (found.id, found.redirected_from) == (kept, gone)
     assert all(
-        gone not in [each.id for each in store.search.find_candidates(name or "", limit_candidates(20))]
+        gone not in [each.id for each in store.search.find_candidates(name, limit_candidates(20))]
         for name in gone_names
+        if name is not None
     )
     before = [
         (
@@ -898,7 +900,7 @@ def test_get_entities_unknown_id_plain_error(
     async def call_tool() -> tuple[bool, str]:
         async with Client(build_environment_server()) as client:
             result = await client.call_tool("get_entities", {"entities": [unknown]}, raise_on_error=False)
-            return result.is_error, " ".join(getattr(each, "text", "") for each in result.content)
+            return result.is_error, join_text(result.content)
 
     failed, message = asyncio.run(call_tool())
     assert failed

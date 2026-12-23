@@ -11,6 +11,7 @@ from agent_skills_mcp.atlas.decisions import Created, Decided, Decision, Match, 
 from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.records import Change, build_server_agent, build_worker_agent
 from agent_skills_mcp.problems import format_value
+from tests.replies import join_text
 
 from .commands import (
     build_environment_server,
@@ -76,7 +77,7 @@ def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonVal
     async def run() -> tuple[bool, JsonValue, str]:
         async with Client(build_environment_server()) as client:
             result = await client.call_tool(name, arguments, raise_on_error=False)
-            said = "\n".join(getattr(each, "text", "") for each in result.content)
+            said = join_text(result.content)
             return result.is_error, result.structured_content, said
 
     return asyncio.run(run())

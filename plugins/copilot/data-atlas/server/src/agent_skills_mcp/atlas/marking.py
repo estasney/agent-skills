@@ -27,11 +27,13 @@ class Marker:
     def mark(self, settings: RangeSearchSettings, leased: str, directives: list[str]) -> list[Item]:
         now = self.chunks.read_clock()
         found = self.chunks.read_lease(leased, now)
-        if self.chunks.is_mark_committed(found.chunk):
+        if self.chunks.is_mark_committed(found.passage.chunk):
             raise MarkClosed(leased)
         names = {
-            self.marks.store_mark(found, found.chunk.start + each.start, found.chunk.start + each.end): None
-            for each in find_positions(found.text, directives)
+            self.marks.store_mark(
+                found, found.passage.chunk.start + each.start, found.passage.chunk.start + each.end
+            ): None
+            for each in find_positions(found.passage.text, directives)
         }
         self.chunks.renew_lease(found.lease, now, settings.lease_seconds)
         return [self.read_item(found.lease, name, settings) for name in names]
