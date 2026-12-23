@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from agent_skills_mcp.atlas.chunks import ChunkStore, Passage, RangeId, Stage, build_passage, split_text
 from agent_skills_mcp.atlas.finding import CurrentFile, RangeFinder
 from agent_skills_mcp.atlas.marking import Item, Marker
@@ -25,8 +27,7 @@ class Leaser:
         self.marks = marks
         self.marker = marker
 
-    def lease_range(self, settings: RangeSearchSettings) -> Leased:
-        now = self.chunks.read_clock()
+    def lease_range(self, settings: RangeSearchSettings, now: datetime) -> Leased:
         found = self.prepare_passage(settings.range_max, now)
         if found is None:
             raise NothingLeft
@@ -39,7 +40,7 @@ class Leaser:
             items=[self.marker.build_item(each, settings) for each in self.marks.read_chunk_items(found.chunk)],
         )
 
-    def prepare_passage(self, size: int, now: float) -> Passage | None:
+    def prepare_passage(self, size: int, now: datetime) -> Passage | None:
         for stage in (Stage.RESOLVE, Stage.MARK):
             if found := self.finder.find_passage(self.chunks.list_chunks(stage, now)):
                 return found

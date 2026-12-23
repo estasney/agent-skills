@@ -1,6 +1,7 @@
 import asyncio
 import unicodedata
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -24,8 +25,8 @@ from agent_skills_mcp.atlas.search import Candidate
 from agent_skills_mcp.atlas.vocabulary import Start
 from tests.replies import join_text
 
-from .commands import build_environment_server, limit_candidates, open_store, read_entities, read_inventory, survey
-from .reads import apply_edits, read_entity, read_history, rebuild, write_edits, write_merge
+from .reads import apply_edits, read_entity, read_history, read_inventory, rebuild, write_edits, write_merge
+from .tools import build_environment_server, build_tools, limit_candidates, open_store
 
 
 def build_person() -> Agent:
@@ -395,7 +396,7 @@ def test_merge_keeps_lower_id_and_moves_terms(
         [],
         [],
     )
-    [found] = read_entities(store.database.path, [gone])
+    [found] = build_tools(store.database.path).get_entities([gone])
     assert (found.id, found.redirected_from) == (kept, gone)
     assert all(
         gone not in [each.id for each in store.search.find_candidates(name, limit_candidates(20))]
@@ -435,14 +436,14 @@ def test_redirects_chain_to_live_entity(tmp_path: Path, label: str, description:
     ids = [create_entity(store, f"{label} {index}", f"{description} {index}", []) for index in range(count)]
     for index in reversed(range(1, count)):
         write_merge(store, build_person(), frozenset({ids[index - 1], ids[index]}))
-    assert [(each.id, each.redirected_from) for each in read_entities(store.database.path, ids)] == [
+    assert [(each.id, each.redirected_from) for each in build_tools(store.database.path).get_entities(ids)] == [
         (ids[0], None),
         *[(ids[0], each) for each in ids[1:]],
     ]
     with pytest.raises(Redirected) as edited:
         write_edits(store, build_person(), [Terms(entity=ids[-1], description=description)])
     with pytest.raises(SameEntity) as merged:
-        store.merger.merge_all([ids[0], ids[-1]])
+        store.merger.merge_all([ids[0], ids[-1]], datetime.now(UTC))
     assert edited.value.target == merged.value.entity == ids[0]
 
 
@@ -479,7 +480,7 @@ def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: s
     store = create_store(tmp_path)
     entity = create_entity(store, label, description, [])
     with pytest.raises(UnknownEntity, match=unknown):
-        read_entities(store.database.path, [entity, unknown])
+        build_tools(store.database.path).get_entities([entity, unknown])
 
 
 @pytest.mark.parametrize(
@@ -704,7 +705,7 @@ def test_inventoried_file_found_by_its_name(
         (folder / path).parent.mkdir(parents=True, exist_ok=True)
         (folder / path).write_text(content)
     database = tmp_path / "atlas.sqlite3"
-    survey(database, folder)
+    build_tools(database).list_inventory(str(folder))
     store = open_store(database)
     found = store.search.find_candidates(name, limit_candidates(limit))[: len(expected)]
     assert [each.label for each in found] == [str(folder.resolve() / path) for path in expected]
@@ -743,7 +744,7 @@ def test_nested_surveys_reuse_one_entity_per_path(
     database = tmp_path / "atlas.sqlite3"
     order = [folder / inner, folder] if first == "inner" else [folder, folder / inner]
     for location in order:
-        survey(database, location)
+        build_tools(database).list_inventory(str(location))
     store = open_store(database)
     label = str(folder.resolve() / entry)
     assert [each.label for each in store.search.find_candidates(label, limit_candidates(limit))].count(label) == 1
@@ -867,7 +868,7 @@ def test_merge_with_built_in_refused(tmp_path: Path, built_in: str, label: str, 
     entity = create_entity(store, label, description, [])
     before = store.log.list_changes()
     with pytest.raises(MergeRefused) as refused:
-        store.merger.merge_all([built_in, entity])
+        store.merger.merge_all([built_in, entity], datetime.now(UTC))
     [(index, why)] = refused.value.failures.items()
     assert (index, type(why), why.entity) == (0, BuiltIn, built_in)
     assert store.log.list_changes() == before
@@ -901,7 +902,7 @@ def test_merge_with_inventory_entity_refused(
         (folder / path).parent.mkdir(parents=True, exist_ok=True)
         (folder / path).write_text(content)
     database = tmp_path / "atlas.sqlite3"
-    survey(database, folder)
+    build_tools(database).list_inventory(str(folder))
     store = open_store(database)
     [one] = store.statements.find_subjects(Start.PATH, StringValue(value=first))
     other = (
@@ -911,7 +912,7 @@ def test_merge_with_inventory_entity_refused(
     )
     before = store.log.list_changes()
     with pytest.raises(MergeRefused) as refused:
-        store.merger.merge_all([one, other])
+        store.merger.merge_all([one, other], datetime.now(UTC))
     assert [(type(why), why.entity) for why in refused.value.failures.values()] == [
         (Inventoried, each) for each in ([one] if second is None else [one, other])
     ]

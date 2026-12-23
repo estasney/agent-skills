@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -7,16 +8,18 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import FunctionTool, ToolResult
 from pydantic import Field, JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas import commands
 from agent_skills_mcp.atlas.chunks import RangeId
 from agent_skills_mcp.atlas.committing import Committed
+from agent_skills_mcp.atlas.correcting import check_revision
 from agent_skills_mcp.atlas.counting import Counts
 from agent_skills_mcp.atlas.decisions import Decided, Decision, Resolved
 from agent_skills_mcp.atlas.inventory import Row
 from agent_skills_mcp.atlas.leasing import Leased
-from agent_skills_mcp.atlas.lookup import Found, Mentioned
+from agent_skills_mcp.atlas.listing import list_entries, resolve_location
+from agent_skills_mcp.atlas.lookup import Found, Mentioned, require_lines
 from agent_skills_mcp.atlas.marking import Item
 from agent_skills_mcp.atlas.names import Text
+from agent_skills_mcp.atlas.opening import open_atlas, open_existing_atlas, read_atlas, write_atlas
 from agent_skills_mcp.atlas.records import EntityId, ItemId
 from agent_skills_mcp.atlas.refusals import list_problems
 from agent_skills_mcp.atlas.search import Hit
@@ -24,6 +27,7 @@ from agent_skills_mcp.atlas.settings import RangeSearchSettings
 from agent_skills_mcp.atlas.tagging import Checked, Tag
 from agent_skills_mcp.atlas.tools import ToolText, describe_parameters, read_tool_texts
 from agent_skills_mcp.atlas.trimming import Lean
+from agent_skills_mcp.atlas.upgrading import fill_lines
 from agent_skills_mcp.problems import Problems
 from agent_skills_mcp.schema import compact_schema
 
@@ -41,44 +45,71 @@ class AtlasTool(FunctionTool):
 
 
 class AtlasTools:
-    def __init__(self, read_settings: Callable[[], RangeSearchSettings]) -> None:
+    def __init__(self, read_settings: Callable[[], RangeSearchSettings], read_time: Callable[[], datetime]) -> None:
         self.read_settings = read_settings
+        self.read_time = read_time
 
     def list_inventory(self, location: str) -> list[Row]:
-        return commands.survey(self.read_settings(), Path(location))
+        settings = self.read_settings()
+        root = resolve_location(Path(location))
+        if not settings.database.exists():
+            list_entries(root, settings.database)
+        with write_atlas(open_atlas(settings, self.read_time)) as atlas:
+            return atlas.surveyor.survey(root, settings.database, self.read_time())
 
     def tag_inventory(self, location: str, tags: list[Tag]) -> Checked:
-        return commands.tag(self.read_settings(), Path(location), tags)
+        settings = self.read_settings()
+        root = resolve_location(Path(location))
+        with write_atlas(open_atlas(settings, self.read_time)) as atlas:
+            return atlas.tagger.tag(root, tags, self.read_time())
 
     def lease_range(self) -> Leased:
-        return commands.lease_range(self.read_settings())
+        settings = self.read_settings()
+        with write_atlas(open_existing_atlas(settings, self.read_time)) as atlas:
+            return atlas.leaser.lease_range(settings, self.read_time())
 
     def mark_range(self, range: RangeId, directives: list[str]) -> list[Item]:
-        return commands.mark(self.read_settings(), range, directives)
+        settings = self.read_settings()
+        with write_atlas(open_existing_atlas(settings, self.read_time)) as atlas:
+            return atlas.marker.mark(settings, range, directives, self.read_time())
 
     def commit_range(self, range: RangeId) -> Committed:
-        return commands.commit(self.read_settings(), range)
+        settings = self.read_settings()
+        with write_atlas(open_existing_atlas(settings, self.read_time)) as atlas:
+            return atlas.committer.commit(settings, range, self.read_time())
 
     def resolve_range(self, range: RangeId, decisions: list[Decision]) -> Resolved:
-        return commands.resolve(self.read_settings(), range, decisions)
+        settings = self.read_settings()
+        with write_atlas(open_existing_atlas(settings, self.read_time)) as atlas:
+            return atlas.decider.resolve(settings, range, decisions, self.read_time())
 
     def revise_decisions(self, decisions: list[Decision]) -> list[Decided]:
-        return commands.revise(self.read_settings(), decisions)
+        with write_atlas(open_existing_atlas(self.read_settings(), self.read_time)) as atlas:
+            return atlas.decider.revise(decisions, self.read_time())
 
     def count_ranges(self) -> Counts:
-        return commands.count_ranges(self.read_settings())
+        settings = self.read_settings()
+        with read_atlas(open_existing_atlas(settings, self.read_time)) as atlas:
+            return atlas.counter.count_ranges(settings, self.read_time())
 
     def get_entities(self, entities: list[EntityId]) -> list[Found]:
-        return commands.read_entities(self.read_settings(), entities)
+        with read_atlas(open_existing_atlas(self.read_settings(), self.read_time)) as atlas:
+            return [atlas.lookup.read_entity(entity) for entity in entities]
 
     def search_entities(self, search: Text) -> list[Hit]:
-        return commands.search(self.read_settings(), search)
+        settings = self.read_settings()
+        with read_atlas(open_existing_atlas(settings, self.read_time)) as atlas:
+            return atlas.search.search(search, settings)
 
     def get_mentions(self, entities: list[EntityId]) -> list[Mentioned]:
-        return commands.find_mentions(self.read_settings(), entities)
+        with write_atlas(open_existing_atlas(self.read_settings(), self.read_time)) as atlas:
+            fill_lines(atlas, entities)
+            found = [each for entity in dict.fromkeys(entities) for each in atlas.lookup.find_mentions(entity)]
+        return require_lines(found)
 
     def merge_entities(self, entities: Annotated[list[ItemId], Field(min_length=2)]) -> Found:
-        return commands.merge(self.read_settings(), entities)
+        with write_atlas(open_existing_atlas(self.read_settings(), self.read_time)) as atlas:
+            return atlas.lookup.read_entity(atlas.merger.merge_all(entities, self.read_time()))
 
     def edit_entity(
         self,
@@ -87,7 +118,11 @@ class AtlasTools:
         description: Text | None = None,
         aliases: list[Text] | None = None,
     ) -> Found:
-        return commands.edit(self.read_settings(), entity, label, description, aliases)
+        settings = self.read_settings()
+        check_revision(label, description, aliases)
+        with write_atlas(open_existing_atlas(settings, self.read_time)) as atlas:
+            atlas.corrector.edit(entity, label, description, aliases, self.read_time())
+            return atlas.lookup.read_entity(entity)
 
 
 def build_tool(name: str, function: Callable[..., object], text: ToolText) -> FunctionTool:
@@ -96,10 +131,10 @@ def build_tool(name: str, function: Callable[..., object], text: ToolText) -> Fu
     return made.model_copy(update={"parameters": describe_parameters(schema, text.parameters)})
 
 
-def build_atlas_server(read_settings: Callable[[], RangeSearchSettings]) -> FastMCP:
+def build_atlas_server(read_settings: Callable[[], RangeSearchSettings], read_time: Callable[[], datetime]) -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
     texts = read_tool_texts()
-    tools = AtlasTools(read_settings)
+    tools = AtlasTools(read_settings, read_time)
     for name, function in (
         ("inventory_list", tools.list_inventory),
         ("inventory_tag", tools.tag_inventory),

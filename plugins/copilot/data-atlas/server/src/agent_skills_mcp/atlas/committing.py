@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from agent_skills_mcp.atlas.chunks import ChunkStore, RangeDone, RangeId, Stage
 from agent_skills_mcp.atlas.decisions import DecisionStore
 from agent_skills_mcp.atlas.finding import RangeFinder
@@ -23,8 +25,7 @@ class Committer:
         self.chunks = chunks
         self.decisions = decisions
 
-    def commit(self, settings: RangeSettings, leased: str) -> Committed:
-        now = self.chunks.read_clock()
+    def commit(self, settings: RangeSettings, leased: str, now: datetime) -> Committed:
         held = self.finder.read_held(leased, now)
         match self.chunks.read_stage(held.passage.chunk):
             case Stage.DONE:

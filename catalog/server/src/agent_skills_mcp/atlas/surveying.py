@@ -1,4 +1,5 @@
 import hashlib
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from agent_skills_mcp.atlas.editing import Create, Editor, Edits, Terms, Update
@@ -82,39 +83,41 @@ class Surveyor:
         self.reader = reader
         self.listings = listings
 
-    def survey(self, root: Path, database: Path) -> list[Row]:
+    def survey(self, root: Path, database: Path, now: datetime) -> list[Row]:
         listed = list_entries(root, database)
         contents = {entry: read_content(root / entry) for entry in listed}
         run = self.ids.ensure_reference(build_server_agent(), root.as_uri())
         match listed:
             case ["."]:
-                surveyed = self.survey_file(root, contents["."], run)
+                surveyed = self.survey_file(root, contents["."], run, now)
             case _:
-                surveyed = self.survey_folder(root, contents, run)
+                surveyed = self.survey_folder(root, contents, run, now)
         self.reader.record_text(root, surveyed.files)
         self.listings.record_listing(root, listed)
         blank = self.places.list_untagged(surveyed.source)
         return [Row(entry=entry) for entry in listed if entry in blank]
 
-    def survey_file(self, root: Path, data: bytes, run: str) -> Surveyed:
+    def survey_file(self, root: Path, data: bytes, run: str, now: datetime) -> Surveyed:
         file = self.place_entry(
             root,
             Start.FILE,
             add_content_hash(build_entry_claims(".", run, Start.FILE), data, run),
             [build_location_claim(root, run)],
+            now,
         )
         return Surveyed(source=file, files=[SurveyedFile(entity=file, entry=".", data=data)])
 
-    def survey_folder(self, root: Path, contents: dict[str, bytes], run: str) -> Surveyed:
-        folders = self.place_folders(root, list(contents), run)
-        return Surveyed(source=folders[PurePosixPath(".")], files=self.place_files(root, contents, folders, run))
+    def survey_folder(self, root: Path, contents: dict[str, bytes], run: str, now: datetime) -> Surveyed:
+        folders = self.place_folders(root, list(contents), run, now)
+        return Surveyed(source=folders[PurePosixPath(".")], files=self.place_files(root, contents, folders, run, now))
 
-    def place_folders(self, root: Path, listed: list[str], run: str) -> dict[PurePosixPath, EntityId]:
+    def place_folders(self, root: Path, listed: list[str], run: str, now: datetime) -> dict[PurePosixPath, EntityId]:
         source = self.place_entry(
             root,
             Start.DIRECTORY,
             [build_claim(Start.INSTANCE_OF, build_kind_value(Start.DIRECTORY), run)],
             [build_location_claim(root, run)],
+            now,
         )
         placed = {PurePosixPath("."): source}
         for folder in list_directories(listed):
@@ -123,11 +126,12 @@ class Surveyor:
                 Start.DIRECTORY,
                 build_entry_claims(str(folder), run, Start.DIRECTORY),
                 [build_part_of_claim(placed[folder.parent], run)],
+                now,
             )
         return placed
 
     def place_files(
-        self, root: Path, contents: dict[str, bytes], folders: dict[PurePosixPath, EntityId], run: str
+        self, root: Path, contents: dict[str, bytes], folders: dict[PurePosixPath, EntityId], run: str, now: datetime
     ) -> list[SurveyedFile]:
         return [
             SurveyedFile(
@@ -136,6 +140,7 @@ class Surveyor:
                     Start.FILE,
                     add_content_hash(build_entry_claims(entry, run, Start.FILE), data, run),
                     [build_part_of_claim(folders[PurePosixPath(entry).parent], run)],
+                    now,
                 ),
                 entry=entry,
                 data=data,
@@ -143,9 +148,11 @@ class Surveyor:
             for entry, data in contents.items()
         ]
 
-    def place_entry(self, path: Path, start: Start, made: list[Claim], always: list[Claim]) -> EntityId:
+    def place_entry(self, path: Path, start: Start, made: list[Claim], always: list[Claim], now: datetime) -> EntityId:
         known = self.places.find_inventoried(str(path))
-        first, *_ = self.editor.apply(build_server_agent(), self.build_entry_edits(known, path, start, made, always))
+        first, *_ = self.editor.apply(
+            build_server_agent(), self.build_entry_edits(known, path, start, made, always), now
+        )
         return first
 
     def build_entry_edits(

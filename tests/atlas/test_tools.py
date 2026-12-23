@@ -5,7 +5,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from agent_skills_mcp.atlas.tools import read_tool_texts
 
-from .commands import build_environment_server
+from .tools import build_environment_server
 
 
 def list_properties(schema: JsonValue) -> list[tuple[str, JsonValue]]:

@@ -20,7 +20,8 @@ from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.problems import Problem
 from tests.replies import join_text
 
-from .commands import build_environment_server, lease_range, list_items, read_inventory, survey
+from .reads import list_items, read_inventory
+from .tools import build_environment_server, build_tools
 
 
 def fill_template(template: JsonValue, values: dict[str, JsonValue]) -> JsonValue:
@@ -59,9 +60,9 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
     location.mkdir()
     (location / name).write_text(text)
     (tmp_path / "elsewhere").mkdir()
-    survey(database, location)
+    build_tools(database).list_inventory(str(location))
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
-    got: Leased = lease_range(database)
+    got: Leased = build_tools(database).lease_range()
     return {
         "<location>": str(location),
         "<database>": str(database),

@@ -9,8 +9,8 @@ from agent_skills_mcp.atlas.records import build_server_agent
 from agent_skills_mcp.atlas.search import Search
 from agent_skills_mcp.atlas.terms import TermStore
 
-from .commands import count_ranges, lease_range, merge, open_store, read_entities, search, survey
 from .reads import write_edits
+from .tools import build_tools, open_store
 
 
 def create_entities(database: Path, names: list[tuple[str, str]]) -> list[str]:
@@ -49,10 +49,15 @@ def test_entity_merged_during_a_read_is_answered_as_it_was(
     """
     database = tmp_path / "atlas.sqlite3"
     kept, gone = create_entities(database, names)
-    run_once_after(monkeypatch, TermStore, TermStore.follow_redirects.__name__, lambda: merge(database, [kept, gone]))
+    run_once_after(
+        monkeypatch,
+        TermStore,
+        TermStore.follow_redirects.__name__,
+        lambda: build_tools(database).merge_entities([kept, gone]),
+    )
 
-    [result] = read_entities(database, [gone])
-    [after] = read_entities(database, [gone])
+    [result] = build_tools(database).get_entities([gone])
+    [after] = build_tools(database).get_entities([gone])
 
     assert (result.id, result.label, result.description) == (gone, *names[1])
     assert (after.id, after.redirected_from) == (kept, gone)
@@ -69,9 +74,11 @@ def test_entity_merged_during_a_search_is_answered_as_it_was(
     """
     database = tmp_path / "atlas.sqlite3"
     kept, gone = create_entities(database, names)
-    run_once_after(monkeypatch, Search, Search.find_exact.__name__, lambda: merge(database, [kept, gone]))
+    run_once_after(
+        monkeypatch, Search, Search.find_exact.__name__, lambda: build_tools(database).merge_entities([kept, gone])
+    )
 
-    [result] = search(database, names[1][0])
+    [result] = build_tools(database).search_entities(names[1][0])
 
     assert (result.id, result.label, result.description) == (gone, *names[1])
 
@@ -88,11 +95,13 @@ def test_range_leased_during_status_is_counted_as_it_was(
     database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
     location.mkdir()
     (location / name).write_text(text, encoding="utf-8")
-    survey(database, location)
-    run_once_after(monkeypatch, ChunkStore, ChunkStore.list_cut_versions.__name__, lambda: lease_range(database))
+    build_tools(database).list_inventory(str(location))
+    run_once_after(
+        monkeypatch, ChunkStore, ChunkStore.list_cut_versions.__name__, lambda: build_tools(database).lease_range()
+    )
 
-    result = count_ranges(database)
-    after = count_ranges(database)
+    result = build_tools(database).count_ranges()
+    after = build_tools(database).count_ranges()
 
     assert (result.not_leased, result.held) == (1, 0)
     assert (after.not_leased, after.held) == (0, 1)

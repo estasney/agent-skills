@@ -1,3 +1,4 @@
+from datetime import datetime
 from pathlib import Path
 
 from agent_skills_mcp.atlas.chunks import (
@@ -56,10 +57,10 @@ class RangeFinder:
                     continue
         return None
 
-    def read_held(self, leased: str, now: float) -> Held:
+    def read_held(self, leased: str, now: datetime) -> Held:
         lease = self.chunks.read_lease(leased)
-        if lease.until <= now:
-            raise LeaseEnded(leased, now - lease.until)
+        if lease.until <= now.timestamp():
+            raise LeaseEnded(leased, now.timestamp() - lease.until)
         match self.reader.read_current_file(lease.chunk.file, lease.chunk.version):
             case (Path() as path, str(whole)):
                 return Held(lease=lease.number, passage=build_passage(lease.chunk, path, whole))

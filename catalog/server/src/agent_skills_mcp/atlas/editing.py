@@ -1,11 +1,12 @@
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Literal
 
 from pydantic import Field
 
 from agent_skills_mcp.atlas.entities import Entities
 from agent_skills_mcp.atlas.ids import IdStore
-from agent_skills_mcp.atlas.log import Log, read_current_time
+from agent_skills_mcp.atlas.log import Log
 from agent_skills_mcp.atlas.mentions import MentionStore
 from agent_skills_mcp.atlas.names import Text
 from agent_skills_mcp.atlas.records import Agent, Body, Claim, Closed, EntityId, EntityValue, Statement
@@ -136,8 +137,7 @@ class Editor:
         self.mentions = mentions
         self.entities = entities
 
-    def apply(self, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
-        at = read_current_time()
+    def apply(self, agent: Agent, edits: Sequence[Edits], now: datetime) -> list[EntityId]:
         touched: list[EntityId] = []
         for edit in edits:
             self.check_edit(edit)
@@ -146,7 +146,7 @@ class Editor:
             statements = self.write_statements(entity, change.add)
             body = self.build_body(edit, statements, change.remove)
             if has_changes(body):
-                self.log.record_change(agent, at, entity, body)
+                self.log.record_change(agent, now, entity, body)
             touched.append(entity)
         return touched
 

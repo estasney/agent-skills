@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import datetime
 
 from agent_skills_mcp.atlas.chunks import ChunkStore, split_text
 from agent_skills_mcp.atlas.places import Places
@@ -23,8 +24,7 @@ class RangeCounter:
         self.reader = reader
         self.chunks = chunks
 
-    def count_ranges(self, settings: RangeSettings) -> Counts:
-        now = self.chunks.read_clock()
+    def count_ranges(self, settings: RangeSettings, now: datetime) -> Counts:
         cut = self.chunks.list_cut_versions()
         total = Counter[str]()
         for file, version in self.places.list_file_versions():
@@ -32,7 +32,7 @@ class RangeCounter:
         return Counts(**{name: total[name] for name in Counts.model_fields})
 
     def count_file(
-        self, file: EntityId, version: str, cut: set[tuple[EntityId, str]], size: int, now: float
+        self, file: EntityId, version: str, cut: set[tuple[EntityId, str]], size: int, now: datetime
     ) -> Counter[str]:
         match self.reader.read_current_file(file, version):
             case (_, State.MISSING):

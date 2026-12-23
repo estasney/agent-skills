@@ -1,6 +1,6 @@
 import sqlite3
-import time
 from collections import Counter
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Literal
@@ -99,10 +99,6 @@ def build_passage(chunk: Chunk, path: Path, whole: str) -> Passage:
     )
 
 
-def read_time() -> float:
-    return time.time()
-
-
 def split_text(whole: str, size: int) -> list[tuple[int, int]]:
     found: list[tuple[int, int]] = []
     at = 0
@@ -153,9 +149,6 @@ class ChunkStore:
     ) STRICT;
     """
 
-    def read_clock(self) -> float:
-        return read_time()
-
     def add_chunks(self, file: EntityId, version: str, spans: list[tuple[int, int]]) -> list[Chunk]:
         return [
             Chunk(
@@ -173,7 +166,7 @@ class ChunkStore:
             for start, stop in spans
         ]
 
-    def list_chunks(self, stage: OpenStage, now: float) -> list[Chunk]:
+    def list_chunks(self, stage: OpenStage, now: datetime) -> list[Chunk]:
         return [
             parse_chunk(found)
             for found in fetch_rows(
@@ -185,7 +178,7 @@ class ChunkStore:
                 "AND NOT EXISTS (SELECT 1 FROM lease l WHERE l.chunk = c.id AND l.held_until > ?) "
                 "ORDER BY CAST(substr(c.file, 2) AS INTEGER), c.start",
                 stage,
-                now,
+                now.timestamp(),
             )
         ]
 
@@ -195,7 +188,7 @@ class ChunkStore:
             for file, version in fetch_rows(self.connection, "SELECT DISTINCT file, version FROM chunk")
         }
 
-    def count_chunks(self, file: EntityId, version: str, now: float) -> Counter[str]:
+    def count_chunks(self, file: EntityId, version: str, now: datetime) -> Counter[str]:
         return Counter(
             {
                 require_text(state): require_number(count)
@@ -207,7 +200,7 @@ class ChunkStore:
                     "WHEN EXISTS (SELECT 1 FROM stage_commit s WHERE s.chunk = c.id AND s.stage = 'mark') "
                     "THEN 'waiting_for_resolve' ELSE 'not_leased' END AS state, count(*) "
                     "FROM chunk c WHERE c.file = ? AND c.version = ? GROUP BY state",
-                    now,
+                    now.timestamp(),
                     file,
                     version,
                 )

@@ -46,7 +46,6 @@ from agent_skills_mcp.atlas.settings import BadRuntimeSettings, DatabaseSettings
 from agent_skills_mcp.atlas.tagging import Tag
 from agent_skills_mcp.atlas.vocabulary import Start, is_in_scope
 
-from .commands import open_store, survey, tag
 from .reads import (
     Entity,
     Ref,
@@ -59,6 +58,7 @@ from .reads import (
     rebuild,
     write_edits,
 )
+from .tools import build_tools, open_store
 
 type Scalar = StringValue | DecimalValue | DateTimeValue
 type Value = EntityValue | Scalar
@@ -766,8 +766,8 @@ def test_export_shape(tmp_path: Path, files: dict[str, str], entry: str, reason:
     and material, and no ranks.
     """
     database, repo = write_repository(tmp_path, files)
-    survey(database, repo)
-    tag(database, repo, [Tag(entry=entry, reason=reason)])
+    build_tools(database).list_inventory(str(repo))
+    build_tools(database).tag_inventory(str(repo), [Tag(entry=entry, reason=reason)])
     store = open_store(database)
     graph = store.exporter.build_graph()
     base = store.settings.require_setting("base")
@@ -849,7 +849,7 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         written[name] = data
-    survey(database, repo)
+    build_tools(database).list_inventory(str(repo))
     store = open_store(database)
     [source] = store.statements.find_subjects(Start.LOCATION, StringValue(value=repo.resolve().as_uri()))
 
@@ -963,11 +963,11 @@ def test_parallel_surveys_of_one_location_make_one_entity_per_path(
     """
     database, repo = write_repository(tmp_path, surveyed)
     if surveyed:
-        survey(database, repo)
+        build_tools(database).list_inventory(str(repo))
     write_repository(tmp_path, added)
 
     with ProcessPoolExecutor(max_workers=processes, mp_context=get_spawn_context()) as workers:
-        outcomes = list(workers.map(survey, [database] * processes, [repo] * processes))
+        outcomes = list(workers.map(build_tools(database).list_inventory, [str(repo)] * processes))
 
     store = open_store(database)
     assert outcomes == [[Row(entry=entry) for entry in sorted({**surveyed, **added})]] * processes
@@ -1007,7 +1007,7 @@ def test_export_command_writes_turtle(
     Assert: it writes Turtle that holds the same triples as the export.
     """
     database, repo = write_repository(tmp_path, files)
-    survey(database, repo)
+    build_tools(database).list_inventory(str(repo))
     done = subprocess.run(
         [sys.executable, *command],
         capture_output=True,
@@ -1072,8 +1072,8 @@ def test_tag_reference_names_the_model(
     file.
     """
     database, repo = write_repository(tmp_path, files)
-    survey(database, repo)
-    tag(database, repo, [Tag(entry=entry, reason=reason)])
+    build_tools(database).list_inventory(str(repo))
+    build_tools(database).tag_inventory(str(repo), [Tag(entry=entry, reason=reason)])
     references = open_store(database).ids.list_references()
     assert [(each.agent, each.material) for each in references] == [
         (build_server_agent(), repo.resolve().as_uri()),

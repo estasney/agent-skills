@@ -1,15 +1,16 @@
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from pydantic import AwareDatetime
 
 from agent_skills_mcp.atlas.atlas import Atlas
 from agent_skills_mcp.atlas.chunks import RangeId
-from agent_skills_mcp.atlas.commands import open_atlas, open_existing_atlas, read_atlas
 from agent_skills_mcp.atlas.editing import Edits
 from agent_skills_mcp.atlas.inventory import Reason, Row
 from agent_skills_mcp.atlas.listing import resolve_location
+from agent_skills_mcp.atlas.opening import open_atlas, open_existing_atlas, read_atlas
 from agent_skills_mcp.atlas.records import (
     Agent,
     Closed,
@@ -22,7 +23,7 @@ from agent_skills_mcp.atlas.records import (
 )
 from agent_skills_mcp.atlas.rows import fetch_rows, require_number, require_text
 from agent_skills_mcp.atlas.search import Candidate
-from agent_skills_mcp.atlas.settings import DatabaseSettings, StoredSearchSettings
+from agent_skills_mcp.atlas.settings import DatabaseSettings, SearchSettings, load_settings
 from agent_skills_mcp.atlas.tagging import NotSurveyed
 from agent_skills_mcp.atlas.upgrading import replay_changes
 from agent_skills_mcp.atlas.vocabulary import Start
@@ -204,8 +205,8 @@ class Kept(Closed):
     mentions: list[Mention]
 
 
-def read_items(settings: DatabaseSettings) -> list[Kept]:
-    with read_atlas(open_existing_atlas(settings)) as atlas:
+def list_items(database: Path) -> list[Kept]:
+    with read_atlas(open_existing_atlas(DatabaseSettings(database=database), partial(datetime.now, UTC))) as atlas:
         found = fetch_rows(
             atlas.database.connection,
             "SELECT i.id, i.range, i.name, a.file, a.version, a.start, a.stop, a.exact FROM item i "
@@ -230,9 +231,9 @@ def read_items(settings: DatabaseSettings) -> list[Kept]:
     return list(kept.values())
 
 
-def read_inventory(settings: DatabaseSettings, location: Path) -> list[Row]:
+def read_inventory(database: Path, location: Path) -> list[Row]:
     root = resolve_location(location)
-    with read_atlas(open_atlas(settings)) as atlas:
+    with read_atlas(open_atlas(DatabaseSettings(database=database), partial(datetime.now, UTC))) as atlas:
         source = atlas.places.find_source(root)
         if source is None:
             raise NotSurveyed(root)
@@ -242,13 +243,13 @@ def read_inventory(settings: DatabaseSettings, location: Path) -> list[Row]:
         ]
 
 
-def read_candidates(settings: StoredSearchSettings, name: str) -> list[Candidate]:
-    with read_atlas(open_existing_atlas(settings)) as atlas:
-        return atlas.search.find_candidates(name, settings)
+def find_candidates(database: Path, name: str) -> list[Candidate]:
+    with read_atlas(open_existing_atlas(DatabaseSettings(database=database), partial(datetime.now, UTC))) as atlas:
+        return atlas.search.find_candidates(name, load_settings(SearchSettings))
 
 
 def apply_edits(atlas: Atlas, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
-    return atlas.editor.apply(agent, list(edits))
+    return atlas.editor.apply(agent, edits, datetime.now(UTC))
 
 
 def write_edits(atlas: Atlas, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
@@ -258,7 +259,7 @@ def write_edits(atlas: Atlas, agent: Agent, edits: Sequence[Edits]) -> list[Enti
 
 def write_merge(atlas: Atlas, agent: Agent, entities: frozenset[EntityId]) -> EntityId:
     with atlas.database.open_transaction():
-        return atlas.merger.merge(agent, entities)
+        return atlas.merger.merge(agent, entities, datetime.now(UTC))
 
 
 def rebuild(atlas: Atlas) -> None:

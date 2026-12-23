@@ -8,7 +8,7 @@ from agent_skills_mcp.atlas.counting import Counts
 from agent_skills_mcp.atlas.leasing import NothingLeft
 from agent_skills_mcp.atlas.refusals import list_problems
 
-from .commands import commit, count_ranges, lease_range, mark, survey
+from .tools import build_tools
 
 type Block = Callable[[Path, pytest.MonkeyPatch], None]
 
@@ -46,14 +46,14 @@ def survey_files(folder: Path, names: list[str], text: str) -> tuple[Path, Path]
     for name in names:
         (location / name).parent.mkdir(parents=True, exist_ok=True)
         (location / name).write_text(text, encoding="utf-8")
-    survey(database, location)
+    build_tools(database).list_inventory(str(location))
     return database, location
 
 
-def build_counts(not_leased: int, held: int, unreadable: int) -> Counts:
+def build_counts(not_leased: int, unreadable: int) -> Counts:
     return Counts(
         not_leased=not_leased,
-        held=held,
+        held=0,
         waiting_for_resolve=0,
         done=0,
         files_changed=0,
@@ -64,25 +64,56 @@ def build_counts(not_leased: int, held: int, unreadable: int) -> Counts:
 
 @pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
 @pytest.mark.parametrize(("names", "blocked", "text"), [(["a/f.txt", "b/g.txt"], "a/f.txt", "see ledger\n")])
-def test_one_unreadable_file_stops_no_other_file(
+def test_status_counts_an_unreadable_file_and_the_others(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: Block, names: list[str], blocked: str, text: str
 ) -> None:
     """
     Arrange: two surveyed files, one of which cannot be read any more.
-    Act: count the ranges, lease one and lease again.
-    Assert: status counts the file as unreadable, the lease is on the other file, and then nothing is left.
+    Act: count the ranges.
+    Assert: the unreadable file and the range of the other file each count once.
     """
     database, location = survey_files(tmp_path, names, text)
     block(location / blocked, monkeypatch)
 
-    before = count_ranges(database)
-    leased = lease_range(database)
+    result = build_tools(database).count_ranges()
 
-    assert before == build_counts(1, 0, 1)
-    assert leased.path == str(location / names[1])
-    assert count_ranges(database) == build_counts(0, 1, 1)
+    assert result == build_counts(1, 1)
+
+
+@pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
+@pytest.mark.parametrize(("names", "blocked", "text"), [(["a/f.txt", "b/g.txt"], "a/f.txt", "see ledger\n")])
+def test_an_unreadable_file_is_passed_over_by_a_lease(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: Block, names: list[str], blocked: str, text: str
+) -> None:
+    """
+    Arrange: two surveyed files, one of which cannot be read any more.
+    Act: lease a range.
+    Assert: the lease is on the other file.
+    """
+    database, location = survey_files(tmp_path, names, text)
+    block(location / blocked, monkeypatch)
+
+    result = build_tools(database).lease_range()
+
+    assert result.path == str(location / names[1])
+
+
+@pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
+@pytest.mark.parametrize(("names", "blocked", "text"), [(["a/f.txt", "b/g.txt"], "a/f.txt", "see ledger\n")])
+def test_only_an_unreadable_file_left_is_nothing_to_lease(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: Block, names: list[str], blocked: str, text: str
+) -> None:
+    """
+    Arrange: two surveyed files, one leased and the other one unreadable.
+    Act: lease a range.
+    Assert: nothing is left to lease.
+    """
+    database, location = survey_files(tmp_path, names, text)
+    block(location / blocked, monkeypatch)
+    build_tools(database).lease_range()
+
     with pytest.raises(NothingLeft):
-        lease_range(database)
+        build_tools(database).lease_range()
 
 
 @pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
@@ -99,22 +130,22 @@ def test_range_of_an_unreadable_file_is_refused_until_it_can_be_read(
     Assert: the call is refused with a line that names the file. The same call works after the file can be read again.
     """
     database, location = survey_files(tmp_path, [name], text)
-    leased = lease_range(database).range
+    leased = build_tools(database).lease_range().range
     with monkeypatch.context() as patched:
         block(location / name, patched)
         with pytest.raises(FileUnreadable) as refused:
-            mark(database, leased, [directive])
+            build_tools(database).mark_range(leased, [directive])
         [problem] = list_problems(refused.value, {"range": leased}, {})
     if (location / name).parent.is_symlink():
         (location / name).parent.unlink()
         (location / name).parent.mkdir()
         (location / name).write_text(text, encoding="utf-8")
 
-    result = mark(database, leased, [directive])
+    result = build_tools(database).mark_range(leased, [directive])
 
     assert problem.wrong == f"{location / name} {said}"
     assert [each.quotes for each in result] == [[directive.removeprefix("text=")]]
-    assert commit(database, leased).range == leased
+    assert build_tools(database).commit_range(leased).range == leased
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError, NotADirectoryError])
@@ -134,6 +165,6 @@ def test_file_that_goes_before_it_is_read_is_missing(
 
     monkeypatch.setattr(Path, "read_bytes", lose)
 
-    result = count_ranges(database)
+    result = build_tools(database).count_ranges()
 
     assert (result.files_missing, result.files_unreadable) == (1, 0)

@@ -15,18 +15,8 @@ from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.records import build_server_agent
 from tests.replies import join_text
 
-from .commands import (
-    build_environment_server,
-    commit,
-    find_mentions,
-    lease_range,
-    mark,
-    open_store,
-    resolve,
-    search,
-    survey,
-)
 from .reads import write_edits, write_merge
+from .tools import build_environment_server, build_tools, open_store
 
 
 def create_database(folder: Path) -> Path:
@@ -60,7 +50,7 @@ def survey_files(tmp_path: Path, contents: dict[str, str]) -> tuple[Path, Path]:
     for name, data in contents.items():
         (location / name).parent.mkdir(parents=True, exist_ok=True)
         (location / name).write_text(data, encoding="utf-8")
-    survey(database, location)
+    build_tools(database).list_inventory(str(location))
     return database, location
 
 
@@ -68,15 +58,17 @@ def lease_every_range(database: Path) -> list[Leased]:
     found: list[Leased] = []
     while True:
         try:
-            found.append(lease_range(database))
+            found.append(build_tools(database).lease_range())
         except NothingLeft:
             return found
 
 
 def resolve_every_range(database: Path, directives: list[str], label: str | None, description: str) -> None:
     for leased in lease_every_range(database):
-        found = mark(database, leased.range, [each for each in directives if each.split("=")[1] in leased.text])
-        commit(database, leased.range)
+        found = build_tools(database).mark_range(
+            leased.range, [each for each in directives if each.split("=")[1] in leased.text]
+        )
+        build_tools(database).commit_range(leased.range)
         decisions: list[Matched | Created] = []
         for item in found:
             name = label or item.quotes[0]
@@ -85,8 +77,8 @@ def resolve_every_range(database: Path, directives: list[str], label: str | None
                     decisions.append(Matched(match=Match(item=item.id, entity=entity)))
                 case _:
                     decisions.append(Created(create=New(item=item.id, label=name, description=description)))
-        resolve(database, leased.range, decisions)
-        commit(database, leased.range)
+        build_tools(database).resolve_range(leased.range, decisions)
+        build_tools(database).commit_range(leased.range)
 
 
 def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
@@ -217,7 +209,7 @@ def test_search_falls_back_when_nothing_matches_exactly(
     for each in entities:
         create_entity(database, *each)
 
-    result = search(database, sent)
+    result = build_tools(database).search_entities(sent)
 
     assert [(each.id, each.match) for each in result] == expected
 
@@ -231,7 +223,7 @@ def test_search_leaves_out_built_in_classes_and_properties(tmp_path: Path, sent:
     """
     database = create_database(tmp_path)
 
-    result = search(database, sent)
+    result = build_tools(database).search_entities(sent)
 
     assert result == []
 
@@ -249,7 +241,7 @@ def test_search_gives_every_exact_match_past_the_limit(
     ids = [create_entity(database, label, f"{description} {index}", []) for index in range(count)]
     monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
-    result = search(database, label)
+    result = build_tools(database).search_entities(label)
 
     assert [each.id for each in result] == ids
 
@@ -270,7 +262,7 @@ def test_search_fallback_is_limited(
         create_entity(database, label, f"{description} {index}", [])
     monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
-    result = search(database, sent)
+    result = build_tools(database).search_entities(sent)
 
     assert len(result) == limit
 
@@ -332,7 +324,7 @@ def test_get_mentions_gives_item_absolute_file_line_and_quote(
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, location = survey_files(tmp_path, contents)
     resolve_every_range(database, directives, label, description)
-    [entity] = [each.id for each in search(database, label)]
+    [entity] = [each.id for each in build_tools(database).search_entities(label)]
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, result, _ = call_tool("get_mentions", {"entities": [entity]})
@@ -374,9 +366,9 @@ def test_get_mentions_cites_the_absolute_path_after_nested_surveys(
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(data, encoding="utf-8")
     for location in locations:
-        survey(database, tmp_path / location)
+        build_tools(database).list_inventory(str(tmp_path / location))
     resolve_every_range(database, [directive], label, description)
-    [entity] = [each.id for each in search(database, label)]
+    [entity] = [each.id for each in build_tools(database).search_entities(label)]
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, result, _ = call_tool("get_mentions", {"entities": [entity]})
@@ -403,10 +395,10 @@ def test_get_mentions_follows_a_merge(
     database, _ = survey_files(tmp_path, {file: text})
     resolve_every_range(database, [directive], label, descriptions[0])
     kept = create_entity(database, label, descriptions[1], [])
-    [first] = [each.id for each in search(database, label) if each.description == descriptions[0]]
+    [first] = [each.id for each in build_tools(database).search_entities(label) if each.description == descriptions[0]]
     merge_entities(database, first, kept)
 
-    result = find_mentions(database, [kept])
+    result = build_tools(database).get_mentions([kept])
 
     assert [(each.entity, each.redirected_from, each.quote) for each in result] == [
         (first, kept, directive.removeprefix("text="))
@@ -431,7 +423,7 @@ def test_get_mentions_unknown_id_refused(
     assert said in message
     assert unknown in message
     with pytest.raises(UnknownEntity):
-        find_mentions(database, [unknown])
+        build_tools(database).get_mentions([unknown])
 
 
 def drop_lines(database: Path) -> None:
@@ -460,10 +452,10 @@ def test_database_marked_before_lines_gains_them(
     """
     database, _ = survey_files(tmp_path, contents)
     resolve_every_range(database, [directive], label, description)
-    [entity] = [each.id for each in search(database, label)]
+    [entity] = [each.id for each in build_tools(database).search_entities(label)]
     drop_lines(database)
 
-    result = find_mentions(database, [entity])
+    result = build_tools(database).get_mentions([entity])
 
     assert [each.line for each in result] == [line]
 
@@ -502,7 +494,7 @@ def test_database_marked_before_lines_keeps_working_after_a_file_changed(
     """
     database, location = survey_files(tmp_path, {kept[0]: kept[1], edited[0]: edited[1]})
     resolve_every_range(database, [kept[2], edited[2]], None, description)
-    first, second = (next(each.id for each in search(database, label)) for label in labels)
+    first, second = (next(each.id for each in build_tools(database).search_entities(label)) for label in labels)
     drop_lines(database)
     (location / edited[0]).write_text(added + edited[1], encoding="utf-8")
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
@@ -535,13 +527,13 @@ def test_mention_without_line_gains_it_when_the_file_is_restored(
     """
     database, location = survey_files(tmp_path, {name: content})
     resolve_every_range(database, [directive], None, description)
-    [entity] = [each.id for each in search(database, directive.removeprefix("text="))]
+    [entity] = [each.id for each in build_tools(database).search_entities(directive.removeprefix("text="))]
     drop_lines(database)
     (location / name).write_text(added + content, encoding="utf-8")
     with pytest.raises(NoLine):
-        find_mentions(database, [entity])
+        build_tools(database).get_mentions([entity])
     (location / name).write_text(content, encoding="utf-8")
 
-    result = find_mentions(database, [entity])
+    result = build_tools(database).get_mentions([entity])
 
     assert [each.line for each in result] == [line]

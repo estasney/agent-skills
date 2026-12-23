@@ -11,19 +11,8 @@ from agent_skills_mcp.atlas.records import Body, Claim, StringValue, build_serve
 from agent_skills_mcp.atlas.vocabulary import Start
 from tests.replies import join_text
 
-from .commands import (
-    build_environment_server,
-    commit,
-    find_mentions,
-    lease_range,
-    mark,
-    merge,
-    open_store,
-    read_entities,
-    resolve,
-    survey,
-)
-from .reads import read_history, rebuild, write_edits
+from .reads import apply_edits, read_history, rebuild, write_edits
+from .tools import build_environment_server, build_tools, open_store
 
 
 def create_entities(database: Path, edits: list[Create]) -> list[str]:
@@ -68,19 +57,18 @@ def create_mentioned_entities(folder: Path, names: list[str], description: str) 
     database, location = folder / "atlas.sqlite3", folder / "repo"
     location.mkdir()
     (location / "names.txt").write_text(" ".join(names), encoding="utf-8")
-    survey(database, location)
-    leased = lease_range(database)
-    items = mark(database, leased.range, [f"text={name}" for name in names])
-    commit(database, leased.range)
-    decided = resolve(
-        database,
+    build_tools(database).list_inventory(str(location))
+    leased = build_tools(database).lease_range()
+    items = build_tools(database).mark_range(leased.range, [f"text={name}" for name in names])
+    build_tools(database).commit_range(leased.range)
+    decided = build_tools(database).resolve_range(
         leased.range,
         [
             Created(create=New(item=item.id, label=name, description=f"{description} {name}"))
             for item, name in zip(items, names, strict=True)
         ],
     )
-    commit(database, leased.range)
+    build_tools(database).commit_range(leased.range)
     return database, [each.entity for each in decided.decided]
 
 
@@ -112,12 +100,12 @@ def test_merge_moves_everything_to_the_lowest_id(
     """
     database, ids = create_mentioned_entities(tmp_path, names, description)
 
-    result = merge(database, [ids[index] for index in picked])
+    result = build_tools(database).merge_entities([ids[index] for index in picked])
 
     assert (result.id, result.label, result.description) == (ids[0], names[0], f"{description} {names[0]}")
     assert result.aliases == sorted(names[1:])
-    assert sorted(each.quote for each in find_mentions(database, [ids[0]])) == sorted(names)
-    assert [(each.id, each.redirected_from) for each in read_entities(database, ids[1:])] == [
+    assert sorted(each.quote for each in build_tools(database).get_mentions([ids[0]])) == sorted(names)
+    assert [(each.id, each.redirected_from) for each in build_tools(database).get_entities(ids[1:])] == [
         (ids[0], each) for each in ids[1:]
     ]
     store = open_store(database)
@@ -140,7 +128,7 @@ def test_merge_keeps_the_lowest_number(tmp_path: Path, count: int, sent: list[st
     database = tmp_path / "atlas.sqlite3"
     create_entities(database, [Create(label=f"{index}", description=f"{index}") for index in range(count)])
 
-    assert merge(database, sent).id == kept
+    assert build_tools(database).merge_entities(sent).id == kept
 
 
 @pytest.mark.parametrize(
@@ -181,7 +169,7 @@ def test_merge_fills_a_missing_label_and_description(
     database = tmp_path / "atlas.sqlite3"
     ids = create_entities(database, entities)
 
-    result = merge(database, ids)
+    result = build_tools(database).merge_entities(ids)
 
     assert (result.id, result.label, result.description, result.aliases) == (ids[0], label, description, aliases)
 
@@ -208,7 +196,7 @@ def test_merge_checks_only_the_final_label_and_description(
     database = tmp_path / "atlas.sqlite3"
     ids = create_entities(database, [*entities, other])
 
-    result = merge(database, ids)
+    result = build_tools(database).merge_entities(ids)
 
     assert (result.id, result.label, result.description) == (ids[0], other.label, other.description)
 
@@ -246,7 +234,7 @@ def test_merge_joins_the_references_of_an_equal_statement(
             add_claim(store, entity, path, material)
             for entity, path, material in zip(entities, paths, materials, strict=True)
         ]
-        ids = store.editor.apply(build_server_agent(), edits)
+        ids = apply_edits(store, build_server_agent(), edits)
     expected = {
         path: frozenset(
             reference
@@ -259,7 +247,7 @@ def test_merge_joins_the_references_of_an_equal_statement(
     }
     store.database.close()
 
-    merge(database, ids)
+    build_tools(database).merge_entities(ids)
 
     store = open_store(database)
     found = store.statements.list_statements(ids[0])
@@ -280,15 +268,15 @@ def test_a_kept_entity_merged_again_leads_every_id_to_the_last_one(
     Assert: every id leads to the oldest, which has every mention, before and after the rebuild.
     """
     database, ids = create_mentioned_entities(tmp_path, names, description)
-    merged = merge(database, ids[1:])
+    merged = build_tools(database).merge_entities(ids[1:])
 
-    merge(database, [merged.id, ids[0]])
+    build_tools(database).merge_entities([merged.id, ids[0]])
 
-    before = read_entities(database, ids)
+    before = build_tools(database).get_entities(ids)
     rebuild_tables(database)
     assert {each.id for each in before} == {ids[0]}
-    assert read_entities(database, ids) == before
-    assert sorted(each.quote for each in find_mentions(database, [ids[0]])) == sorted(names)
+    assert build_tools(database).get_entities(ids) == before
+    assert sorted(each.quote for each in build_tools(database).get_mentions([ids[0]])) == sorted(names)
 
 
 @pytest.mark.parametrize(
@@ -325,7 +313,7 @@ def test_merge_logs_one_change_per_merged_id_then_the_gain_then_the_descriptions
     known = len(store.log.list_changes())
     store.database.close()
 
-    merge(database, ids)
+    build_tools(database).merge_entities(ids)
 
     assert list_new_bodies(database, known) == [(ids[index], body) for index, body in expected]
 
@@ -364,7 +352,7 @@ def test_a_refused_merge_names_each_bad_id_and_changes_no_table(
     database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
     location.mkdir()
     (location / name).write_text(name, encoding="utf-8")
-    survey(database, location)
+    build_tools(database).list_inventory(str(location))
     create_entities(database, entities)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     before = dump_tables(database)

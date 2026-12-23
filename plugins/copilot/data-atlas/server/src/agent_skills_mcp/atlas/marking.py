@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from agent_skills_mcp.atlas.chunks import ChunkStore, Stage
 from agent_skills_mcp.atlas.directives import find_positions
 from agent_skills_mcp.atlas.finding import RangeFinder
@@ -26,8 +28,7 @@ class Marker:
         self.marks = marks
         self.search = search
 
-    def mark(self, settings: RangeSearchSettings, leased: str, directives: list[str]) -> list[Item]:
-        now = self.chunks.read_clock()
+    def mark(self, settings: RangeSearchSettings, leased: str, directives: list[str], now: datetime) -> list[Item]:
         found = self.finder.read_held(leased, now)
         if self.chunks.read_stage(found.passage.chunk) != Stage.MARK:
             raise MarkClosed(leased)

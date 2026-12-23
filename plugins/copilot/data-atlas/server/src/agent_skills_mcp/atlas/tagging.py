@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 from agent_skills_mcp.atlas.editing import Editor, Update
@@ -55,17 +56,17 @@ class Tagger:
         self.editor = editor
         self.listings = listings
 
-    def tag(self, root: Path, tags: list[Tag]) -> Checked:
+    def tag(self, root: Path, tags: list[Tag], now: datetime) -> Checked:
         source = self.places.find_source(root)
         if source is None:
             raise NotSurveyed(root)
         listed = {entry: entity for entity, entry, _ in self.places.list_files(source)}
         blank = self.places.list_untagged(source)
         chosen = choose_tags(tags, blank)
-        self.write_tags(root, listed, chosen)
+        self.write_tags(root, listed, chosen, now)
         return build_checked(tags, chosen, blank, self.listings.read_latest_listing(root))
 
-    def write_tags(self, root: Path, listed: dict[str, EntityId], chosen: list[Tag]) -> None:
+    def write_tags(self, root: Path, listed: dict[str, EntityId], chosen: list[Tag], now: datetime) -> None:
         model = build_worker_agent()
         self.editor.apply(
             model,
@@ -82,4 +83,5 @@ class Tagger:
                 )
                 for each in chosen
             ],
+            now,
         )

@@ -7,8 +7,8 @@ import pytest
 from agent_skills_mcp.atlas.counting import Counts
 from agent_skills_mcp.atlas.lookup import NoLine
 
-from .commands import count_ranges, find_mentions, open_store, read_entities, search
 from .test_unreadable import block_read
+from .tools import build_tools, open_store
 
 
 def restore_old_database(folder: Path, contents: dict[str, bytes]) -> tuple[Path, Path]:
@@ -49,7 +49,7 @@ def test_marks_of_an_old_database_gain_their_lines(
     for each in statements:
         run_statement(database, each)
 
-    result = find_mentions(database, entities)
+    result = build_tools(database).get_mentions(entities)
 
     assert [(each.entity, each.item, each.line, each.quote) for each in result] == expected
 
@@ -70,7 +70,7 @@ def test_refused_mentions_keep_the_lines_that_were_filled(
     database, _ = restore_old_database(tmp_path, {**contents, changed: added + contents[changed]})
 
     with pytest.raises(NoLine) as refused:
-        find_mentions(database, entities)
+        build_tools(database).get_mentions(entities)
 
     assert [entity for entity, _, _ in refused.value.missing] == [entities[0]]
     assert run_statement(database, "SELECT exact, line FROM annotation ORDER BY id") == filled
@@ -85,7 +85,7 @@ def test_status_reads_an_old_database_without_filling_lines(tmp_path: Path, done
     """
     database, _ = restore_old_database(tmp_path, get_old_contents())
 
-    result = count_ranges(database)
+    result = build_tools(database).count_ranges()
 
     assert (result.done, result.not_leased, result.files_changed, result.files_missing) == (done, 0, 0, 0)
     assert {line for (line,) in run_statement(database, statement)} == {None}
@@ -110,11 +110,11 @@ def test_undecided_file_counts_as_missing_only_when_it_is_gone(
     """
     database, location = restore_old_database(tmp_path, get_old_contents())
     run_statement(database, forget)
-    count_ranges(database)
+    build_tools(database).count_ranges()
     for name in deleted:
         (location / name).unlink()
 
-    result = count_ranges(database)
+    result = build_tools(database).count_ranges()
 
     assert result.files_missing == expected
     assert run_statement(database, "SELECT count(*) FROM listed_text") == [(0,)]
@@ -134,26 +134,39 @@ def test_old_database_keeps_what_it_recorded(tmp_path: Path, label: str, entity:
     database, _ = restore_old_database(tmp_path, get_old_contents())
     before = [run_statement(database, each) for each in statements]
 
-    result = search(database, label)
+    result = build_tools(database).search_entities(label)
 
     assert [each.id for each in result] == [entity]
     assert [run_statement(database, each) for each in statements] == before
-    assert [each.label for each in read_entities(database, [entity])] == [label]
+    assert [each.label for each in build_tools(database).get_entities([entity])] == [label]
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
-def test_new_database_answers_before_any_range_is_leased(tmp_path: Path, name: str) -> None:
+def test_new_database_counts_no_ranges(tmp_path: Path, name: str) -> None:
     """
     Arrange: a database that holds only its start terms.
-    Act: count its ranges and export it.
-    Assert: every count is zero, and the export has triples.
+    Act: count its ranges.
+    Assert: every count is zero.
+    """
+    open_store(tmp_path / name).database.close()
+
+    result = build_tools(tmp_path / name).count_ranges()
+
+    assert result == Counts(**dict.fromkeys(Counts.model_fields, 0))
+
+
+@pytest.mark.parametrize("name", ["atlas.sqlite3"])
+def test_new_database_can_be_exported(tmp_path: Path, name: str) -> None:
+    """
+    Arrange: a database that holds only its start terms.
+    Act: export it.
+    Assert: the export has triples.
     """
     store = open_store(tmp_path / name)
 
-    counted = count_ranges(tmp_path / name)
     graph = store.exporter.build_graph()
 
-    assert counted == Counts(**dict.fromkeys(Counts.model_fields, 0))
+    store.database.close()
     assert len(graph) > 0
 
 
@@ -176,7 +189,7 @@ def test_unreadable_file_keeps_no_other_line_from_being_filled(
     block_read(location / blocked, monkeypatch)
 
     with pytest.raises(NoLine) as refused:
-        find_mentions(database, entities)
+        build_tools(database).get_mentions(entities)
 
     assert [file for _, file, _ in refused.value.missing] == [str(location / blocked)]
     assert run_statement(database, "SELECT exact, line FROM annotation ORDER BY id") == filled

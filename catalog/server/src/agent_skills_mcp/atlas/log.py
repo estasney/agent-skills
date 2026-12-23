@@ -1,14 +1,10 @@
 import sqlite3
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Protocol
 
 from agent_skills_mcp.atlas.records import Agent, Body, Change, EntityId
 from agent_skills_mcp.atlas.rows import fetch_rows, require_number, require_text
-
-
-def read_current_time() -> datetime:
-    return datetime.now(UTC)
 
 
 class Projection(Protocol):
@@ -44,17 +40,17 @@ class Log:
         BEGIN SELECT RAISE(ABORT, 'the change log is append-only'); END;
     """
 
-    def record_change(self, agent: Agent, at: datetime, entity: EntityId, body: Body) -> None:
+    def record_change(self, agent: Agent, now: datetime, entity: EntityId, body: Body) -> None:
         seq = (
             require_number(fetch_rows(self.connection, "SELECT count(*) FROM change WHERE entity = ?", entity)[0][0])
             + 1
         )
         cursor = self.connection.execute(
             "INSERT INTO change (entity, seq, agent, at, body) VALUES (?, ?, ?, ?, ?)",
-            (entity, seq, agent.model_dump_json(), at.isoformat(), body.model_dump_json()),
+            (entity, seq, agent.model_dump_json(), now.isoformat(), body.model_dump_json()),
         )
         self.hand_out(
-            Change(number=require_number(cursor.lastrowid), entity=entity, seq=seq, agent=agent, at=at, body=body)
+            Change(number=require_number(cursor.lastrowid), entity=entity, seq=seq, agent=agent, at=now, body=body)
         )
 
     def list_changes(self) -> list[Change]:

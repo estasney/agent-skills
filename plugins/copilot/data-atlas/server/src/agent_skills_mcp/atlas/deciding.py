@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from datetime import datetime
 
 from agent_skills_mcp.atlas.chunks import ChunkStore, RangeDone, Stage
 from agent_skills_mcp.atlas.database import Database
@@ -128,8 +129,7 @@ class Decider:
         self.editor = editor
         self.decisions = decisions
 
-    def resolve(self, settings: RangeSettings, leased: str, decisions: list[Decision]) -> Resolved:
-        now = self.chunks.read_clock()
+    def resolve(self, settings: RangeSettings, leased: str, decisions: list[Decision], now: datetime) -> Resolved:
         found = self.finder.read_held(leased, now)
         match self.chunks.read_stage(found.passage.chunk):
             case Stage.DONE:
@@ -139,26 +139,28 @@ class Decider:
             case Stage.RESOLVE:
                 pass
         known = {each.id: each for each in self.marks.read_chunk_items(found.passage.chunk)}
-        made = self.apply_decisions(decisions, lambda name: find_marked(known, name, leased))
+        made = self.apply_decisions(decisions, lambda name: find_marked(known, name, leased), now)
         self.decisions.save_decisions(found.lease, [(known[each.item].number, each.entity) for each in made])
         self.chunks.renew_lease(found.lease, settings.compute_lease_end(now))
         return Resolved(decided=made, undecided=self.decisions.list_undecided(found))
 
-    def revise(self, decisions: list[Decision]) -> list[Decided]:
-        return self.apply_decisions(decisions, self.marks.read_finished_item)
+    def revise(self, decisions: list[Decision], now: datetime) -> list[Decided]:
+        return self.apply_decisions(decisions, self.marks.read_finished_item, now)
 
-    def apply_decision(self, marked: Marked, decision: Decision) -> Decided:
+    def apply_decision(self, marked: Marked, decision: Decision, now: datetime) -> Decided:
         holders = self.mentions.find_holders(marked.annotations)
         match decision:
             case Matched(match=Match(entity=entity)):
                 target = self.entities.require_changeable(entity)
-                self.editor.apply(build_worker_agent(), build_match_edits(marked, target, holders))
+                self.editor.apply(build_worker_agent(), build_match_edits(marked, target, holders), now)
                 return Decided(item=marked.id, entity=target, redirected_from=None if target == entity else entity)
             case Created(create=new):
-                touched = self.editor.apply(build_worker_agent(), build_create_edits(marked, new, holders))
+                touched = self.editor.apply(build_worker_agent(), build_create_edits(marked, new, holders), now)
                 return Decided(item=marked.id, entity=touched[-1])
 
-    def apply_decisions(self, decisions: list[Decision], marked: Callable[[str], Marked]) -> list[Decided]:
+    def apply_decisions(
+        self, decisions: list[Decision], marked: Callable[[str], Marked], now: datetime
+    ) -> list[Decided]:
         sent = [get_item(each) for each in decisions]
         failures: dict[int, Refusal] = {}
         made: list[Decided] = []
@@ -166,7 +168,7 @@ class Decider:
         for index, (name, decision) in enumerate(zip(sent, decisions, strict=True)):
             try:
                 with self.database.open_savepoint():
-                    done = self.apply_decision(marked(refuse_repeat(sent, name)), decision)
+                    done = self.apply_decision(marked(refuse_repeat(sent, name)), decision, now)
                 made.append(done)
                 match decision:
                     case Created():

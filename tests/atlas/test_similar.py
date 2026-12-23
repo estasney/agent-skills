@@ -12,8 +12,8 @@ from agent_skills_mcp.atlas.refusals import explain_settings
 from agent_skills_mcp.atlas.rows import fetch_rows
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, SearchSettings, get_variable_name, load_settings
 
-from .commands import limit_candidates, open_store, search
 from .reads import rebuild, write_edits, write_merge
+from .tools import build_tools, limit_candidates, open_store
 
 
 def create_store(folder: Path) -> Atlas:
@@ -265,7 +265,7 @@ def test_a_bad_threshold_is_refused(
     monkeypatch.setenv(name, value)
 
     with pytest.raises(BadRuntimeSettings) as error:
-        search(store.database.path, sent)
+        build_tools(store.database.path).search_entities(sent)
 
     [problem] = explain_settings(error.value, get_variable_name)
     assert (problem.name, problem.accepted) == (name, accepted)

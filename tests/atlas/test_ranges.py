@@ -1,6 +1,7 @@
 import asyncio
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from itertools import permutations
 from pathlib import Path
 from urllib.parse import quote
@@ -19,22 +20,8 @@ from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.refusals import explain_settings
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, get_variable_name
 
-from .commands import build_environment_server, commit, count_ranges, lease_range, list_items, mark, survey
-
-
-class Clock:
-    def __init__(self, now: float) -> None:
-        self.now = now
-
-    def __call__(self) -> float:
-        return self.now
-
-
-@pytest.fixture(name="clock")
-def create_clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
-    fake = Clock(1000.0)
-    monkeypatch.setattr("agent_skills_mcp.atlas.chunks.read_time", fake)
-    return fake
+from .reads import list_items
+from .tools import Clock, build_environment_server, build_tools
 
 
 def write_files(root: Path, contents: dict[str, bytes]) -> Path:
@@ -47,7 +34,7 @@ def write_files(root: Path, contents: dict[str, bytes]) -> Path:
 def survey_files(tmp_path: Path, contents: dict[str, bytes]) -> tuple[Path, Path]:
     database = tmp_path / "atlas.sqlite3"
     location = write_files(tmp_path / "repo", contents)
-    survey(database, location)
+    build_tools(database).list_inventory(str(location))
     return database, location
 
 
@@ -59,7 +46,7 @@ def lease_every_range(database: Path) -> list[Leased]:
     found: list[Leased] = []
     while True:
         try:
-            found.append(lease_range(database))
+            found.append(build_tools(database).lease_range())
         except NothingLeft:
             return found
 
@@ -168,10 +155,10 @@ def test_a_held_range_is_not_leased_again(
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    lease_range(database)
+    build_tools(database, clock).lease_range()
 
     with pytest.raises(NothingLeft):
-        lease_range(database)
+        build_tools(database, clock).lease_range()
 
 
 @pytest.mark.parametrize("text", ["alpha\n"])
@@ -187,10 +174,10 @@ def test_a_range_whose_lease_ended_is_leased_again_with_a_new_id(
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    first = lease_range(database)
-    clock.now += later
+    first = build_tools(database, clock).lease_range()
+    clock.now += timedelta(seconds=later)
 
-    result = lease_range(database)
+    result = build_tools(database, clock).lease_range()
 
     assert (result.text, result.path, result.stage) == (first.text, first.path, Stage.MARK)
     assert result.range != first.range
@@ -219,15 +206,15 @@ def test_a_call_with_an_ended_lease_is_refused(
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_range(database)
-    clock.now += later
+    leased = build_tools(database, clock).lease_range()
+    clock.now += timedelta(seconds=later)
 
     with pytest.raises(LeaseEnded):
         match call:
             case "mark":
-                mark(database, leased.range, [directive])
+                build_tools(database, clock).mark_range(leased.range, [directive])
             case _:
-                commit(database, leased.range)
+                build_tools(database, clock).commit_range(leased.range)
     assert count_annotations(database) == 0
 
 
@@ -252,12 +239,12 @@ def test_each_successful_call_renews_the_lease(
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_range(database)
-    clock.now += step
-    mark(database, leased.range, [directive])
-    clock.now += step
+    leased = build_tools(database, clock).lease_range()
+    clock.now += timedelta(seconds=step)
+    build_tools(database, clock).mark_range(leased.range, [directive])
+    clock.now += timedelta(seconds=step)
 
-    result = commit(database, leased.range)
+    result = build_tools(database, clock).commit_range(leased.range)
 
     assert result.stage == Stage.RESOLVE
 
@@ -283,14 +270,14 @@ def test_a_refused_call_does_not_renew_the_lease(
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_range(database)
-    clock.now += step
+    leased = build_tools(database, clock).lease_range()
+    clock.now += timedelta(seconds=step)
     with pytest.raises(Refused):
-        mark(database, leased.range, [directive])
-    clock.now += step
+        build_tools(database, clock).mark_range(leased.range, [directive])
+    clock.now += timedelta(seconds=step)
 
     with pytest.raises(LeaseEnded):
-        commit(database, leased.range)
+        build_tools(database, clock).commit_range(leased.range)
 
 
 @pytest.mark.parametrize("text", ["alpha beta\n"])
@@ -307,15 +294,15 @@ def test_a_call_after_the_file_changed_is_refused(
     Assert: the call is refused because the file changed.
     """
     database, location = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_range(database)
+    leased = build_tools(database).lease_range()
     (location / file).write_bytes(after)
 
     with pytest.raises(FileChanged):
         match call:
             case "mark":
-                mark(database, leased.range, [directive])
+                build_tools(database).mark_range(leased.range, [directive])
             case _:
-                commit(database, leased.range)
+                build_tools(database).commit_range(leased.range)
 
 
 @pytest.mark.parametrize("text", ["alpha beta\n"])
@@ -328,11 +315,11 @@ def test_a_call_after_the_file_was_removed_is_refused(tmp_path: Path, text: str,
     Assert: the call is refused because the file is missing.
     """
     database, location = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_range(database)
+    leased = build_tools(database).lease_range()
     (location / file).unlink()
 
     with pytest.raises(FileMissing):
-        mark(database, leased.range, [directive])
+        build_tools(database).mark_range(leased.range, [directive])
 
 
 @pytest.mark.parametrize("unknown", ["R1", "R42"])
@@ -347,7 +334,7 @@ def test_a_range_never_leased_is_refused(tmp_path: Path, unknown: str, file: str
     database, _ = survey_files(tmp_path, {file: data})
 
     with pytest.raises(UnknownRange):
-        commit(database, unknown)
+        build_tools(database).commit_range(unknown)
 
 
 @pytest.mark.parametrize(
@@ -383,9 +370,9 @@ def test_mark_replies_one_item_per_name(
     Assert: the reply has one M item per normalized name, each with the set of its quotes.
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_range(database)
+    leased = build_tools(database).lease_range()
 
-    result = mark(database, leased.range, directives)
+    result = build_tools(database).mark_range(leased.range, directives)
 
     assert [each.quotes for each in result] == expected
     assert len({each.id for each in result}) == len(expected)
@@ -403,7 +390,7 @@ def test_mark_gives_candidates_from_the_store(tmp_path: Path, name: str, text: s
     database, location = survey_files(tmp_path, {notes: text.encode(), name: data})
     leased = next(each for each in lease_every_range(database) if each.path.endswith(notes))
 
-    [result] = mark(database, leased.range, [f"text={encode_term(name)}"])
+    [result] = build_tools(database).mark_range(leased.range, [f"text={encode_term(name)}"])
 
     assert str(location / name) in [each.label for each in result.candidates]
 
@@ -418,9 +405,9 @@ def test_a_position_is_stored_once(tmp_path: Path, text: str, directive: str, ti
     Assert: one annotation is stored, and every reply gives the same M item.
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_range(database)
+    leased = build_tools(database).lease_range()
 
-    result = {mark(database, leased.range, [directive])[0].id for _ in range(times)}
+    result = {build_tools(database).mark_range(leased.range, [directive])[0].id for _ in range(times)}
 
     assert len(result) == 1
     assert count_annotations(database) == 1
@@ -435,11 +422,11 @@ def test_marks_become_items_only_at_commit(tmp_path: Path, text: str, directive:
     Assert: there is no item before the commit, and one item with the quote after it.
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_range(database)
-    mark(database, leased.range, [directive])
+    leased = build_tools(database).lease_range()
+    build_tools(database).mark_range(leased.range, [directive])
 
     before = list_items(database)
-    commit(database, leased.range)
+    build_tools(database).commit_range(leased.range)
     after = list_items(database)
 
     assert before == []
@@ -459,13 +446,13 @@ def test_a_range_redone_after_its_lease_ended_keeps_only_the_committed_marks(
     Assert: the items are the marks of the committing lease only.
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    first = lease_range(database)
-    mark(database, first.range, [dropped])
-    clock.now += later
-    second = lease_range(database)
+    first = build_tools(database, clock).lease_range()
+    build_tools(database, clock).mark_range(first.range, [dropped])
+    clock.now += timedelta(seconds=later)
+    second = build_tools(database, clock).lease_range()
 
-    mark(database, second.range, [redone])
-    commit(database, second.range)
+    build_tools(database, clock).mark_range(second.range, [redone])
+    build_tools(database, clock).commit_range(second.range)
 
     assert [(kept.range, kept.name) for kept in list_items(database)] == [(second.range, redone.removeprefix("text="))]
 
@@ -480,11 +467,11 @@ def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, directive: s
     Assert: the call is refused because the mark stage is closed.
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_range(database)
-    commit(database, leased.range)
+    leased = build_tools(database).lease_range()
+    build_tools(database).commit_range(leased.range)
 
     with pytest.raises(MarkClosed):
-        mark(database, leased.range, [directive])
+        build_tools(database).mark_range(leased.range, [directive])
 
 
 @pytest.mark.parametrize("text", ["ab\ncd\nef\n"])
@@ -520,13 +507,13 @@ def test_status_counts_ranges_through_the_mark_stage(
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, _ = survey_files(tmp_path, {file: text.encode()})
 
-    fresh = count_ranges(database)
-    leased = lease_range(database)
-    holding = count_ranges(database)
-    commit(database, leased.range)
-    committed = count_ranges(database)
-    clock.now += later
-    ended = count_ranges(database)
+    fresh = build_tools(database, clock).count_ranges()
+    leased = build_tools(database, clock).lease_range()
+    holding = build_tools(database, clock).count_ranges()
+    build_tools(database, clock).commit_range(leased.range)
+    committed = build_tools(database, clock).count_ranges()
+    clock.now += timedelta(seconds=later)
+    ended = build_tools(database, clock).count_ranges()
 
     assert [fresh, holding, committed, ended] == expected
 
@@ -547,7 +534,7 @@ def test_status_counts_files_changed_or_missing(
     (location / rewritten).write_bytes(data)
     (location / removed).unlink()
 
-    result = count_ranges(database)
+    result = build_tools(database).count_ranges()
 
     assert result == expected
 
@@ -581,7 +568,7 @@ def test_nested_surveys_lease_every_range(
     database = tmp_path / "atlas.sqlite3"
     root = write_files(tmp_path, contents)
     for location in locations:
-        survey(database, root / location)
+        build_tools(database).list_inventory(str(root / location))
 
     leases = lease_every_range(database)
 
@@ -603,9 +590,9 @@ def test_nested_surveys_count_no_file_as_missing(
     database = tmp_path / "atlas.sqlite3"
     root = write_files(tmp_path, contents)
     for location in locations:
-        survey(database, root / location)
+        build_tools(database).list_inventory(str(root / location))
 
-    result = count_ranges(database)
+    result = build_tools(database).count_ranges()
 
     assert result == build_counts(len(contents), 0, 0, 0, 0)
 
@@ -636,9 +623,9 @@ def test_a_second_survey_gives_ranges_to_new_text_files(
     before = lease_every_range(database)
     write_files(location, added)
 
-    survey(database, location)
+    build_tools(database).list_inventory(str(location))
 
-    assert count_ranges(database) == build_counts(len(texts), len(before), 0, 0, 0)
+    assert build_tools(database).count_ranges() == build_counts(len(texts), len(before), 0, 0, 0)
     assert [each.text for each in lease_every_range(database)] == texts
 
 
@@ -665,7 +652,7 @@ def test_a_bad_limit_is_refused(
     monkeypatch.setenv(name, value)
 
     with pytest.raises(BadRuntimeSettings) as refused:
-        lease_range(database)
+        build_tools(database).lease_range()
 
     assert [each.name for each in explain_settings(refused.value, get_variable_name)] == [name]
 
@@ -674,12 +661,14 @@ def run_worker(database: Path) -> list[str]:
     done: list[str] = []
     while True:
         try:
-            leased = lease_range(database)
+            leased = build_tools(database).lease_range()
         except NothingLeft:
             return done
         word = leased.text.split()[0]
-        mark(database, leased.range, [f"text={encode_term(word)}"] if leased.text.count(word) == 1 else [])
-        commit(database, leased.range)
+        build_tools(database).mark_range(
+            leased.range, [f"text={encode_term(word)}"] if leased.text.count(word) == 1 else []
+        )
+        build_tools(database).commit_range(leased.range)
         done.append(leased.text)
 
 
@@ -696,7 +685,7 @@ def test_parallel_workers_each_take_a_range_once(
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     contents = {f"f{file}.txt": "".join(f"w{file}x{line}\n" for line in range(lines)).encode() for file in range(files)}
     database, _ = survey_files(tmp_path, contents)
-    total = count_ranges(database).not_leased
+    total = build_tools(database).count_ranges().not_leased
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         result = [text for done in pool.map(run_worker, [database] * workers) for text in done]
@@ -705,7 +694,7 @@ def test_parallel_workers_each_take_a_range_once(
     assert sorted("".join(result).splitlines()) == sorted(
         line for data in contents.values() for line in data.decode().splitlines()
     )
-    assert count_ranges(database) == build_counts(0, total, 0, 0, 0)
+    assert build_tools(database).count_ranges() == build_counts(0, total, 0, 0, 0)
 
 
 async def run_mcp_round(directives: list[str]) -> tuple[JsonValue, JsonValue, JsonValue]:
@@ -781,7 +770,7 @@ def test_a_symbolic_link_is_not_leased(tmp_path: Path, target: str, link: str, d
     location = write_files(tmp_path / "repo", {target: data})
     (location / link).symlink_to(location / target)
     database = tmp_path / "atlas.sqlite3"
-    survey(database, location)
+    build_tools(database).list_inventory(str(location))
 
     result = [each.path for each in lease_every_range(database)]
 
@@ -798,12 +787,12 @@ def test_parallel_marks_on_one_range_lose_no_writes(tmp_path: Path, words: int, 
     """
     text = " ".join(f"w{word}y" for word in range(words)) + "\n"
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_range(database)
+    leased = build_tools(database).lease_range()
     sent = [f"text=w{word}y" for word in range(words)]
 
     with ThreadPoolExecutor(max_workers=threads) as pool:
-        list(pool.map(mark, [database] * len(sent), [leased.range] * len(sent), [[one] for one in sent]))
-    commit(database, leased.range)
+        list(pool.map(build_tools(database).mark_range, [leased.range] * len(sent), [[one] for one in sent]))
+    build_tools(database).commit_range(leased.range)
 
     assert sorted((kept.name, len(kept.mentions)) for kept in list_items(database)) == sorted(
         (one.removeprefix("text="), 1) for one in sent
@@ -819,11 +808,11 @@ def test_one_occurrence_is_one_mention(tmp_path: Path, text: str, names: list[st
     Assert: the call is refused, and one annotation is stored.
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_range(database)
-    mark(database, leased.range, names)
+    leased = build_tools(database).lease_range()
+    build_tools(database).mark_range(leased.range, names)
 
     with pytest.raises(Refused):
-        mark(database, leased.range, [edged])
+        build_tools(database).mark_range(leased.range, [edged])
 
     assert count_annotations(database) == len(names)
 
@@ -837,9 +826,9 @@ def test_a_name_inside_another_is_its_own_mention(tmp_path: Path, text: str, nes
     Assert: each is its own item.
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_range(database)
+    leased = build_tools(database).lease_range()
 
-    result = mark(database, leased.range, nested)
+    result = build_tools(database).mark_range(leased.range, nested)
 
     assert len(result) == len(nested)
 
@@ -856,6 +845,6 @@ def test_a_database_without_the_text_table_still_leases(tmp_path: Path, file: st
         connection.execute(f"DROP TABLE {table}")
     connection.close()
 
-    result = lease_range(database)
+    result = build_tools(database).lease_range()
 
     assert result.text == text

@@ -1,3 +1,4 @@
+from datetime import datetime
 from pathlib import Path
 
 from pydantic import Field, PositiveFloat, PositiveInt, ValidationError, field_validator
@@ -48,8 +49,8 @@ class RangeSettings(RuntimeSettings):
     range_max: PositiveInt
     lease_seconds: PositiveFloat
 
-    def compute_lease_end(self, now: float) -> float:
-        return now + self.lease_seconds
+    def compute_lease_end(self, now: datetime) -> float:
+        return now.timestamp() + self.lease_seconds
 
 
 class SearchSettings(RuntimeSettings):
@@ -57,15 +58,7 @@ class SearchSettings(RuntimeSettings):
     candidate_limit: PositiveInt = 10
 
 
-class StoredRangeSettings(DatabaseSettings, RangeSettings):
-    pass
-
-
-class StoredSearchSettings(DatabaseSettings, SearchSettings):
-    pass
-
-
-class RangeSearchSettings(StoredRangeSettings, StoredSearchSettings):
+class RangeSearchSettings(DatabaseSettings, RangeSettings, SearchSettings):
     pass
 
 

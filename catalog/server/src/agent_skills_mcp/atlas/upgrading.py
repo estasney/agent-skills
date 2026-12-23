@@ -1,5 +1,6 @@
 import sqlite3
 import uuid
+from datetime import datetime
 
 from agent_skills_mcp.atlas.atlas import Atlas
 from agent_skills_mcp.atlas.database import require_owner
@@ -18,35 +19,37 @@ def get_projection_version() -> str:
     return "terms-5"
 
 
-def claim_database(atlas: Atlas, base: str | None) -> None:
+def claim_database(atlas: Atlas, base: str | None, now: datetime) -> None:
     match require_owner(atlas.database.path, atlas.database.connection):
         case Owner.EMPTY:
             write_stamp(atlas.database.connection)
-            create_atlas(atlas, base or f"{get_default_base()}{uuid.uuid4()}:")
+            create_atlas(atlas, base or f"{get_default_base()}{uuid.uuid4()}:", now)
         case Owner.UNSTAMPED:
             write_stamp(atlas.database.connection)
-            upgrade_atlas(atlas)
+            upgrade_atlas(atlas, now)
         case _:
-            upgrade_atlas(atlas)
+            upgrade_atlas(atlas, now)
 
 
-def create_atlas(atlas: Atlas, base: str) -> None:
+def create_atlas(atlas: Atlas, base: str, now: datetime) -> None:
     create_tables(atlas)
     atlas.settings.save_setting("base", base)
     atlas.editor.apply(
-        build_server_agent(), [Create(prefix=get_prefix(start), label=label) for start, label in list_start_terms()]
+        build_server_agent(),
+        [Create(prefix=get_prefix(start), label=label) for start, label in list_start_terms()],
+        now,
     )
     atlas.settings.save_setting("projection", get_projection_version())
 
 
-def upgrade_atlas(atlas: Atlas) -> None:
+def upgrade_atlas(atlas: Atlas, now: datetime) -> None:
     if atlas.settings.read_setting("projection") == get_projection_version():
         create_tables(atlas)
         add_line_column(atlas.database.connection)
         return
     replay_changes(atlas)
     add_line_column(atlas.database.connection)
-    name_inventory(atlas)
+    name_inventory(atlas, now)
     atlas.settings.save_setting("projection", get_projection_version())
 
 
@@ -80,7 +83,7 @@ def replay_changes(atlas: Atlas) -> None:
         atlas.log.hand_out(change)
 
 
-def name_inventory(atlas: Atlas) -> None:
+def name_inventory(atlas: Atlas, now: datetime) -> None:
     for entity in atlas.ids.list_entities():
         if atlas.terms.read_label(entity) is not None or not atlas.places.is_inventoried(entity):
             continue
@@ -90,7 +93,7 @@ def name_inventory(atlas: Atlas) -> None:
             case path:
                 terms = Terms(entity=entity, **build_inventory_terms(path, atlas.places.read_kind(entity)))
                 try:
-                    atlas.editor.apply(build_server_agent(), [terms])
+                    atlas.editor.apply(build_server_agent(), [terms], now)
                 except Duplicate:
                     continue
 
