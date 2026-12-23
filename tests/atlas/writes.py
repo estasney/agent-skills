@@ -4,7 +4,7 @@ from pathlib import Path
 
 from sqlalchemy import Column, Connection, Engine, MetaData, Table, Text
 
-from agent_skills_mcp.atlas import editing
+from agent_skills_mcp.atlas import drafting, ids
 from agent_skills_mcp.atlas.db import build_engine
 from agent_skills_mcp.atlas.editing import Create, Edits
 from agent_skills_mcp.atlas.merging import merge_targets
@@ -23,7 +23,11 @@ def create_store(folder: Path) -> Engine:
 
 
 def apply_edits(connection: Connection, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
-    return editing.apply_edits(connection, agent, edits, datetime.now(UTC))
+    return drafting.apply_edits(connection, agent, edits, datetime.now(UTC))
+
+
+def ensure_reference(connection: Connection, agent: Agent, material: str) -> str:
+    return ids.ensure_references(connection, agent, [material])[material]
 
 
 def write_edits(store: Engine, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:

@@ -12,9 +12,10 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import URL, Connection, Delete, Engine, Insert, NullPool, Update, create_engine, event
+from sqlalchemy import URL, Connection, Delete, Engine, Insert, NullPool, Update, create_engine, event, func, select
 from sqlalchemy.engine.interfaces import DBAPIConnection, ExceptionContext
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.pool import ConnectionPoolEntry
 
 from agent_skills_mcp.atlas.orm import Base
@@ -85,6 +86,10 @@ def execute_each(
 ) -> None:
     if rows:
         connection.execute(statement, rows)
+
+
+def read_next_number(connection: Connection, column: InstrumentedAttribute[int]) -> int:
+    return connection.execute(select(func.coalesce(func.max(column), 0) + 1)).scalar_one()
 
 
 def enable_write_ahead(engine: Engine, timeout_seconds: float, retry_seconds: float) -> None:

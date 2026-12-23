@@ -19,7 +19,7 @@ from agent_skills_mcp.atlas.decisions import Created, Decision, New
 from agent_skills_mcp.atlas.editing import Create, Update
 from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, RemovedEntity
 from agent_skills_mcp.atlas.export import build_graph, build_web_annotation_namespace
-from agent_skills_mcp.atlas.ids import UnknownEntity, ensure_reference
+from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import Leased, NothingLeft
 from agent_skills_mcp.atlas.log import list_changes
 from agent_skills_mcp.atlas.marking import Item, MarkClosed
@@ -34,14 +34,13 @@ from agent_skills_mcp.atlas.mcp import (
 )
 from agent_skills_mcp.atlas.records import Agent, Claim, StringValue, build_server_agent, build_worker_agent
 from agent_skills_mcp.atlas.setting_store import require_setting
-from agent_skills_mcp.atlas.statements import list_statements
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .files import survey_files
 from .ranges import build_match
-from .reads import find_candidates
+from .reads import find_candidates, list_statements
 from .tools import build_environment_server, call_store, open_store, run_tool
-from .writes import create_entity, write_edits, write_merge
+from .writes import create_entity, ensure_reference, write_edits, write_merge
 
 
 def mark_text(tmp_path: Path, text: str, directives: list[str]) -> tuple[Path, Leased, list[str]]:

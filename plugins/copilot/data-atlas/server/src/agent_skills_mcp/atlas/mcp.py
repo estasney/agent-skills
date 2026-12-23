@@ -20,7 +20,7 @@ from agent_skills_mcp.atlas.decisions import Decided, Decision, Resolved
 from agent_skills_mcp.atlas.deps import CallSettings, ReadingEngine, WritingEngine, build_atlas_lifespan
 from agent_skills_mcp.atlas.leasing import Leased, lease_next_range
 from agent_skills_mcp.atlas.listing import resolve_location
-from agent_skills_mcp.atlas.lookup import Found, Mentioned, find_mentions, read_entity, require_lines
+from agent_skills_mcp.atlas.lookup import Found, Mentioned, find_mentions, read_entities, require_lines
 from agent_skills_mcp.atlas.marking import Item, mark_directives
 from agent_skills_mcp.atlas.marks import read_finished_item
 from agent_skills_mcp.atlas.merging import merge_targets, require_targets
@@ -140,7 +140,7 @@ def get_entities(
     engine: Engine = ReadingEngine,
 ) -> list[Found]:
     with engine.begin() as connection:
-        return [read_entity(connection, entity) for entity in entities]
+        return read_entities(connection, entities)
 
 
 def search_entities(
@@ -168,7 +168,9 @@ def merge_entities(
 ) -> Found:
     with engine.begin() as connection:
         targets = require_targets(connection, entities)
-        return read_entity(connection, merge_targets(connection, build_worker_agent(), targets, datetime.now(UTC)))
+        kept = merge_targets(connection, build_worker_agent(), targets, datetime.now(UTC))
+        [found] = read_entities(connection, [kept])
+    return found
 
 
 def edit_entity(
@@ -181,7 +183,8 @@ def edit_entity(
     check_revision(label, description, aliases)
     with engine.begin() as connection:
         revise_entity(connection, entity, label, description, aliases, datetime.now(UTC))
-        return read_entity(connection, entity)
+        [found] = read_entities(connection, [entity])
+    return found
 
 
 def build_tool(name: str, function: Callable[..., object], text: ToolText) -> FunctionTool:

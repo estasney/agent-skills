@@ -36,8 +36,9 @@ def mark_directives(
         for each in find_positions(found.passage.text, directives)
     }
     renew_lease(connection, found.lease, settings.compute_lease_end(now))
-    return [build_item(connection, read_item(connection, number), settings) for number in numbers]
+    return build_items(connection, [read_item(connection, number) for number in numbers], settings)
 
 
-def build_item(connection: Connection, marked: Marked, settings: SearchSettings) -> Item:
-    return Item(id=marked.id, quotes=marked.quotes, candidates=find_candidates(connection, marked.name, settings))
+def build_items(connection: Connection, marked: list[Marked], settings: SearchSettings) -> list[Item]:
+    candidates = find_candidates(connection, {each.name for each in marked}, settings)
+    return [Item(id=each.id, quotes=each.quotes, candidates=candidates[each.name]) for each in marked]

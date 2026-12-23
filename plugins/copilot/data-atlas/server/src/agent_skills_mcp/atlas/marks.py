@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from typing import Annotated
 
 from pydantic import StringConstraints
@@ -9,6 +10,7 @@ from agent_skills_mcp.atlas.chunks import Chunk, Held, Stage
 from agent_skills_mcp.atlas.db import execute_each
 from agent_skills_mcp.atlas.names import normalize
 from agent_skills_mcp.atlas.queries.ordering import build_number_order
+from agent_skills_mcp.atlas.queries.sets import build_set
 from agent_skills_mcp.atlas.records import Closed, EntityId
 
 ItemRef = Annotated[str, StringConstraints(pattern=r"^M[1-9][0-9]*$")]
@@ -67,14 +69,15 @@ def format_item_id(number: int) -> ItemRef:
     return f"M{number}"
 
 
-def list_unlined(connection: Connection, entity: EntityId) -> list[Unlined]:
+def list_unlined(connection: Connection, entities: Collection[EntityId]) -> list[Unlined]:
     return [
         Unlined(annotation=annotation, file=file, version=version, start=start)
         for annotation, file, version, start in connection.execute(
             select(orm.Annotation.id, orm.Annotation.file, orm.Annotation.version, orm.Annotation.start)
             .join(orm.EntityMention, orm.EntityMention.annotation == orm.Annotation.id)
-            .where(orm.EntityMention.entity == entity, orm.Annotation.line.is_(None))
-            .order_by(orm.Annotation.id)
+            .where(orm.EntityMention.entity.in_(build_set("entities", str)), orm.Annotation.line.is_(None))
+            .order_by(orm.Annotation.id),
+            {"entities": list(entities)},
         )
     ]
 

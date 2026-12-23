@@ -87,7 +87,7 @@ def test_range_leased_during_status_is_counted_as_it_was(
     Assert: the lease is not blocked, the range counts once as not leased, and the next status counts it as held.
     """
     database, _ = survey_files(tmp_path, {name: text})
-    run_once_after(monkeypatch, counting, chunks.list_cut_versions.__name__, lambda: run_tool(database, lease_range))
+    run_once_after(monkeypatch, counting, chunks.count_chunks.__name__, lambda: run_tool(database, lease_range))
 
     result = run_tool(database, count_ranges)
     after = run_tool(database, count_ranges)

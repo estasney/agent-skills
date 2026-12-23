@@ -23,6 +23,7 @@ class Base(DeclarativeBase):
     type_annotation_map: ClassVar = {
         str: Text,
         float: REAL,
+        list[str]: JSONSQLAdapter(list[str]),
         records.Agent: JSONSQLAdapter(records.Agent),
         records.Body: JSONSQLAdapter(records.Body),
         records.Statement: JSONSQLAdapter(records.Statement),
@@ -229,7 +230,7 @@ class LatestListing(Base):
     __tablename__ = "latest_listing"
 
     location: Mapped[str] = mapped_column(primary_key=True)
-    entries: Mapped[str] = mapped_column()
+    entries: Mapped[list[str]] = mapped_column()
 
 
 class Unopened(Base):

@@ -4,17 +4,18 @@ from datetime import datetime
 from sqlalchemy import Connection, delete
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.editing import Create, Terms, apply_edits
+from agent_skills_mcp.atlas.drafting import apply_edits
+from agent_skills_mcp.atlas.editing import Create, Terms
 from agent_skills_mcp.atlas.entities import Duplicate
-from agent_skills_mcp.atlas.ids import list_entities
-from agent_skills_mcp.atlas.log import apply_change, list_changes
+from agent_skills_mcp.atlas.log import apply_changes, list_changes
 from agent_skills_mcp.atlas.marks import Unlined, list_unlined, save_lines
 from agent_skills_mcp.atlas.ownership import get_default_base
-from agent_skills_mcp.atlas.places import build_inventory_terms, find_path, is_inventoried, read_kind
-from agent_skills_mcp.atlas.reading import find_line_number, read_current_file
+from agent_skills_mcp.atlas.places import build_inventory_terms, find_paths, list_unlabeled, read_kind
+from agent_skills_mcp.atlas.reading import find_line_number, list_stored_files, read_current_file
 from agent_skills_mcp.atlas.records import EntityId, build_server_agent
 from agent_skills_mcp.atlas.setting_store import read_setting, save_setting
-from agent_skills_mcp.atlas.terms import follow_redirects, read_label
+from agent_skills_mcp.atlas.statements import list_statements
+from agent_skills_mcp.atlas.terms import follow_redirects
 from agent_skills_mcp.atlas.vocabulary import get_prefix, list_start_terms
 
 
@@ -61,33 +62,33 @@ def rebuild_projections(connection: Connection) -> None:
         orm.Trigram,
     ):
         connection.execute(delete(table))
-    for change in list_changes(connection):
-        apply_change(connection, change)
+    apply_changes(connection, list_changes(connection))
 
 
 def name_inventory(connection: Connection, now: datetime) -> None:
-    for entity in list_entities(connection):
-        if read_label(connection, entity) is not None or not is_inventoried(connection, entity):
+    unlabeled = list_unlabeled(connection)
+    paths = find_paths(connection, unlabeled)
+    statements = list_statements(connection, unlabeled)
+    for entity in unlabeled:
+        if entity not in paths:
             continue
-        match find_path(connection, entity):
-            case None:
-                continue
-            case path:
-                terms = Terms(entity=entity, **build_inventory_terms(path, read_kind(connection, entity)))
-                try:
-                    apply_edits(connection, build_server_agent(), [terms], now)
-                except Duplicate:
-                    continue
+        terms = Terms(entity=entity, **build_inventory_terms(paths[entity], read_kind(statements[entity])))
+        try:
+            apply_edits(connection, build_server_agent(), [terms], now)
+        except Duplicate:
+            continue
 
 
 def fill_lines(connection: Connection, entities: list[EntityId]) -> None:
     unlined: dict[tuple[EntityId, str], list[Unlined]] = {}
-    for entity in entities:
-        for each in list_unlined(connection, follow_redirects(connection, entity)):
-            unlined.setdefault((each.file, each.version), []).append(each)
-    for (file, version), marks in unlined.items():
-        match read_current_file(connection, file, version):
-            case (_, str(whole)):
-                save_lines(connection, {each.annotation: find_line_number(whole, each.start) for each in marks})
+    for each in list_unlined(connection, follow_redirects(connection, entities).values()):
+        unlined.setdefault((each.file, each.version), []).append(each)
+    lines: dict[int, int] = {}
+    for file in list_stored_files(connection, unlined):
+        match read_current_file(file):
+            case str(whole):
+                marks = unlined[file.entity, file.version]
+                lines |= {each.annotation: find_line_number(whole, each.start) for each in marks}
             case _:
                 continue
+    save_lines(connection, lines)

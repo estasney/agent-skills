@@ -23,14 +23,13 @@ from agent_skills_mcp.atlas.mcp import (
     mark_range,
     tag_inventory,
 )
-from agent_skills_mcp.atlas.places import find_inventoried
 from agent_skills_mcp.atlas.records import EntityValue, Statement, build_server_agent
 from agent_skills_mcp.atlas.tagging import Checked, Tag
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .files import survey_files, write_files
 from .ranges import finish_range
-from .reads import Step, read_history
+from .reads import Step, find_inventoried, read_history
 from .tools import call_store, open_store, run_tool, survey_location, watch_write_lock
 from .writes import create_entity, drop_tables
 

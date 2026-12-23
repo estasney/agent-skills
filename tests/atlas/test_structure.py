@@ -18,9 +18,9 @@ from agent_skills_mcp.atlas.queries.folders import build_files_select
 from agent_skills_mcp.atlas.queries.trigrams import build_similar_select
 from agent_skills_mcp.atlas.records import build_server_agent
 from agent_skills_mcp.atlas.setting_store import require_setting
-from agent_skills_mcp.atlas.terms import read_label
 from agent_skills_mcp.atlas.vocabulary import Start
 
+from .reads import read_label
 from .tools import call_store, call_tool, open_store
 from .writes import write_edits
 
@@ -427,6 +427,8 @@ def test_a_database_of_a_newer_version_is_refused_and_unchanged(
                 "SEARCH current USING INDEX current_value (property=? AND value_type=? AND value=?)",
                 "SCAN below",
                 "SEARCH current USING INDEX current_subject (subject=? AND property=?)",
+                "SEARCH current_1 USING INDEX current_subject (subject=? AND property=?)",
+                "SEARCH current_2 USING INDEX current_subject (subject=? AND property=?)",
             ],
             id="files-below-a-folder",
         ),
@@ -447,12 +449,13 @@ def test_the_long_selects_use_the_indexes(
 ) -> None:
     """
     Arrange: a new database.
-    Act: ask SQLite how it runs the walk through folders and the search for similar names.
+    Act: ask SQLite how it runs the walk through folders and the search for similar names, with bound values.
     Assert: each step that reads a stored table uses its index, in the order that was measured to be fast.
     """
     open_store(tmp_path / name)
-    text = str(select.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
+    compiled = select.compile(dialect=sqlite.dialect())
+    values = tuple(compiled.params[each] for each in compiled.positiontup or [])
 
-    plan = [str(detail) for *_, detail in read_rows(tmp_path / name, f"EXPLAIN QUERY PLAN {text}")]
+    plan = [str(detail) for *_, detail in read_rows(tmp_path / name, f"EXPLAIN QUERY PLAN {compiled}", *values)]
 
     assert [step for step in plan if step in expected] == expected

@@ -13,22 +13,21 @@ from agent_skills_mcp.atlas.counting import Counts
 from agent_skills_mcp.atlas.db import BrokenKey, build_engine
 from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.export import build_graph
-from agent_skills_mcp.atlas.ids import ensure_reference
 from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.mcp import count_ranges, get_entities, get_mentions, lease_range, search_entities
 from agent_skills_mcp.atlas.records import Claim, EntityValue, StringValue, build_server_agent
-from agent_skills_mcp.atlas.search import find_candidates, search_names
+from agent_skills_mcp.atlas.search import search_names
 from agent_skills_mcp.atlas.setting_store import require_setting
 from agent_skills_mcp.atlas.settings import DatabaseSettings
-from agent_skills_mcp.atlas.terms import list_aliases, read_description, read_label
 from agent_skills_mcp.atlas.upgrading import get_projection_version
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .files import block_read, survey_files
 from .old import get_old_contents, restore_old_database, run_statement
 from .ranges import resolve_every_range
+from .reads import list_aliases, read_description, read_label, search_candidates
 from .tools import call_store, call_tool, find_database, limit_candidates, open_store, run_tool, watch_write_lock
-from .writes import apply_edits, build_person, create_entity, create_store
+from .writes import apply_edits, build_person, create_entity, create_store, ensure_reference
 
 
 def run_script(database: Path, statements: list[str]) -> None:
@@ -229,7 +228,7 @@ def test_older_database_gains_terms_on_open(
         ],
     )
     again = open_store(find_database(store))
-    assert [each.id for each in call_store(again, find_candidates, label, limit_candidates(limit))] == [entity]
+    assert [each.id for each in call_store(again, search_candidates, label, limit_candidates(limit))] == [entity]
     assert call_store(again, read_description, entity) == description
 
 

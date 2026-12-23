@@ -3,10 +3,10 @@ from datetime import datetime
 
 from sqlalchemy import Connection
 
-from agent_skills_mcp.atlas.chunks import count_chunks, list_cut_versions, split_text
+from agent_skills_mcp.atlas.chunks import count_chunks, split_text
 from agent_skills_mcp.atlas.places import list_file_versions
-from agent_skills_mcp.atlas.reading import State, read_current_file
-from agent_skills_mcp.atlas.records import Closed, EntityId
+from agent_skills_mcp.atlas.reading import State, StoredFile, list_stored_files, read_current_file
+from agent_skills_mcp.atlas.records import Closed
 from agent_skills_mcp.atlas.settings import RangeSettings
 
 
@@ -21,26 +21,24 @@ class Counts(Closed):
 
 
 def count_all_ranges(connection: Connection, settings: RangeSettings, now: datetime) -> Counts:
-    cut = list_cut_versions(connection)
+    counted = count_chunks(connection, now)
     total = Counter[str]()
-    for file, version in list_file_versions(connection):
-        total += count_file_ranges(connection, file, version, cut, settings.range_max, now)
+    for file in list_stored_files(connection, list_file_versions(connection)):
+        total += count_file_ranges(file, counted.get((file.entity, file.version)), settings.range_max)
     return Counts(**{name: total[name] for name in Counts.model_fields})
 
 
-def count_file_ranges(
-    connection: Connection, file: EntityId, version: str, cut: set[tuple[EntityId, str]], size: int, now: datetime
-) -> Counter[str]:
-    match read_current_file(connection, file, version):
-        case (_, State.MISSING):
+def count_file_ranges(file: StoredFile, counted: Counter[str] | None, size: int) -> Counter[str]:
+    match read_current_file(file), counted:
+        case State.MISSING, _:
             return Counter(files_missing=1)
-        case (_, State.UNREADABLE):
+        case State.UNREADABLE, _:
             return Counter(files_unreadable=1)
-        case (_, State.CHANGED):
+        case State.CHANGED, _:
             return Counter(files_changed=1)
-        case (_, str(whole)) if (file, version) not in cut:
+        case str(whole), None:
             return Counter(not_leased=len(split_text(whole, size)))
-        case (_, str()):
-            return count_chunks(connection, file, version, now)
+        case str(), Counter() as found:
+            return found
         case _:
             return Counter()

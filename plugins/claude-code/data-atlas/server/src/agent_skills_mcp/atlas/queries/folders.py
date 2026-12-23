@@ -19,7 +19,7 @@ def build_first_text(subject: ColumnElement[str], prop: Start) -> ScalarSelect[s
     found = aliased(orm.Current)
     return (
         select(found.value)
-        .where(found.subject == subject, found.property == prop.value, found.value_type == "string")
+        .where(found.subject == subject, found.property == prop.value, prevent_index_use(found.value_type) == "string")
         .order_by(build_number_order(found.statement))
         .limit(1)
         .scalar_subquery()

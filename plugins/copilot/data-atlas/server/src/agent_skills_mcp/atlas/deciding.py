@@ -16,7 +16,8 @@ from agent_skills_mcp.atlas.decisions import (
     list_undecided,
     save_decisions,
 )
-from agent_skills_mcp.atlas.editing import Create, Edits, Mentions, apply_edits
+from agent_skills_mcp.atlas.drafting import apply_edits
+from agent_skills_mcp.atlas.editing import Create, Edits, Mentions
 from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, RemovedEntity, require_changeable
 from agent_skills_mcp.atlas.finding import read_held_range
 from agent_skills_mcp.atlas.ids import UnknownEntity

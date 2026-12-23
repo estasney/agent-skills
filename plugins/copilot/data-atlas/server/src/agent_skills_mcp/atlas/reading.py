@@ -1,15 +1,17 @@
 import hashlib
 import os
 import stat
+from collections.abc import Collection
 from enum import Enum
 from functools import cache
 from pathlib import Path
 
-from sqlalchemy import Connection, Select, bindparam, insert, select
+from sqlalchemy import Connection, Select, insert, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import execute_each
-from agent_skills_mcp.atlas.places import find_path
+from agent_skills_mcp.atlas.places import find_paths
+from agent_skills_mcp.atlas.queries.sets import build_set
 from agent_skills_mcp.atlas.records import Closed, EntityId
 
 
@@ -83,41 +85,51 @@ def record_text(connection: Connection, root: Path, files: list[SurveyedFile]) -
     )
 
 
+class StoredFile(Closed):
+    entity: EntityId
+    version: str
+    path: Path | None
+    listed: bool | None
+
+
 @cache
-def build_listed_select() -> Select[int]:
-    return select(orm.ListedText.text).where(
-        orm.ListedText.file == bindparam("file"), orm.ListedText.version == bindparam("version")
+def build_listed_select() -> Select[str, str, int]:
+    return select(orm.ListedText.file, orm.ListedText.version, orm.ListedText.text).where(
+        orm.ListedText.file.in_(build_set("files", str))
     )
 
 
-def was_listed_as_text(connection: Connection, file: EntityId, version: str) -> bool | None:
-    match connection.scalar(build_listed_select(), {"file": file, "version": version}):
-        case None:
-            return None
-        case found:
-            return bool(found)
+def list_stored_files(connection: Connection, versions: Collection[tuple[EntityId, str]]) -> list[StoredFile]:
+    files = list({file for file, _ in versions})
+    paths = find_paths(connection, files)
+    listed = {
+        (file, version): bool(text)
+        for file, version, text in connection.execute(build_listed_select(), {"files": files})
+    }
+    return [
+        StoredFile(entity=file, version=version, path=paths.get(file), listed=listed.get((file, version)))
+        for file, version in versions
+    ]
 
 
-def read_current_file(connection: Connection, file: EntityId, version: str) -> tuple[Path | None, str | State]:
-    path = find_path(connection, file)
-    listed = was_listed_as_text(connection, file, version)
-    if listed is False:
-        return path, State.NOT_TEXT
-    if path is None:
-        return path, State.MISSING
+def read_current_file(file: StoredFile) -> str | State:
+    if file.listed is False:
+        return State.NOT_TEXT
+    if file.path is None:
+        return State.MISSING
     try:
-        mode = path.lstat().st_mode
+        mode = file.path.lstat().st_mode
         if stat.S_ISLNK(mode):
-            return path, State.NOT_TEXT if listed is None else State.CHANGED
+            return State.NOT_TEXT if file.listed is None else State.CHANGED
         if not stat.S_ISREG(mode):
-            return path, State.CHANGED
-        found = path.read_bytes()
+            return State.CHANGED
+        found = file.path.read_bytes()
     except (FileNotFoundError, NotADirectoryError):
-        return path, State.MISSING
+        return State.MISSING
     except OSError:
-        return path, State.UNREADABLE
-    if hashlib.sha256(found).hexdigest() != version:
-        return path, State.CHANGED
-    if listed is None and not is_utf8(found):
-        return path, State.NOT_TEXT
-    return path, found.decode("utf-8")
+        return State.UNREADABLE
+    if hashlib.sha256(found).hexdigest() != file.version:
+        return State.CHANGED
+    if file.listed is None and not is_utf8(found):
+        return State.NOT_TEXT
+    return found.decode("utf-8")

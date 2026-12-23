@@ -22,6 +22,7 @@ from sqlalchemy import (
 )
 
 from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.db import execute_each, read_next_number
 from agent_skills_mcp.atlas.queries.ordering import build_number_order
 from agent_skills_mcp.atlas.reading import find_line_number
 from agent_skills_mcp.atlas.records import Closed, EntityId
@@ -129,19 +130,12 @@ def split_text(whole: str, size: int) -> list[tuple[int, int]]:
 
 
 def add_chunks(connection: Connection, file: EntityId, version: str, spans: list[tuple[int, int]]) -> list[Chunk]:
-    return [
-        Chunk(
-            id=connection.execute(
-                insert(orm.Chunk).returning(orm.Chunk.id),
-                {"file": file, "version": version, "start": start, "stop": stop},
-            ).scalar_one(),
-            file=file,
-            version=version,
-            start=start,
-            stop=stop,
-        )
-        for start, stop in spans
+    chunks = [
+        Chunk(id=number, file=file, version=version, start=start, stop=stop)
+        for number, (start, stop) in enumerate(spans, read_next_number(connection, orm.Chunk.id))
     ]
+    execute_each(connection, insert(orm.Chunk), [each.model_dump() for each in chunks])
+    return chunks
 
 
 def build_held_condition() -> ColumnElement[bool]:
@@ -174,24 +168,23 @@ def list_cut_versions(connection: Connection) -> set[tuple[EntityId, str]]:
 
 
 @cache
-def build_states_select() -> Select[str, int]:
+def build_states_select() -> Select[str, str, str, int]:
     state = case(
         (build_committed_condition(Stage.RESOLVE), "done"),
         (build_held_condition(), "held"),
         (build_committed_condition(Stage.MARK), "waiting_for_resolve"),
         else_="not_leased",
     ).label("state")
-    return (
-        select(state, func.count())
-        .select_from(orm.Chunk)
-        .where(orm.Chunk.file == bindparam("file"), orm.Chunk.version == bindparam("version"))
-        .group_by(state)
+    return select(orm.Chunk.file, orm.Chunk.version, state, func.count()).group_by(
+        orm.Chunk.file, orm.Chunk.version, state
     )
 
 
-def count_chunks(connection: Connection, file: EntityId, version: str, now: datetime) -> Counter[str]:
-    found = connection.execute(build_states_select(), {"file": file, "version": version, "now": now.timestamp()})
-    return Counter(dict(found.all()))
+def count_chunks(connection: Connection, now: datetime) -> dict[tuple[EntityId, str], Counter[str]]:
+    counted: dict[tuple[EntityId, str], Counter[str]] = {}
+    for file, version, state, count in connection.execute(build_states_select(), {"now": now.timestamp()}):
+        counted.setdefault((file, version), Counter())[state] = count
+    return counted
 
 
 def add_lease(connection: Connection, chunk: Chunk, until: float) -> int:

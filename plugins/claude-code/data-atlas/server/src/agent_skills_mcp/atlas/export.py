@@ -6,6 +6,7 @@ from rdflib.namespace import OWL, PROV, SKOS
 from sqlalchemy import Connection
 
 from agent_skills_mcp.atlas.entities import is_removed
+from agent_skills_mcp.atlas.holding import Holding, read_holdings
 from agent_skills_mcp.atlas.ids import Reference, list_entities, list_references
 from agent_skills_mcp.atlas.marks import AnnotatedMention, list_annotated
 from agent_skills_mcp.atlas.records import (
@@ -17,8 +18,7 @@ from agent_skills_mcp.atlas.records import (
     StringValue,
 )
 from agent_skills_mcp.atlas.setting_store import require_setting
-from agent_skills_mcp.atlas.statements import list_statements
-from agent_skills_mcp.atlas.terms import list_aliases, list_redirects, read_description, read_label
+from agent_skills_mcp.atlas.terms import list_redirects
 
 
 def build_wikibase_namespace() -> Namespace:
@@ -134,15 +134,13 @@ def add_reference(graph: Graph, spaces: Spaces, reference: Reference) -> None:
     graph.add((agent_node, RDFS.label, Literal(reference.agent.name)))
 
 
-def add_terms(connection: Connection, graph: Graph, spaces: Spaces, entity: EntityId) -> None:
-    subject = spaces.node[entity]
-    label = read_label(connection, entity)
-    if label is not None:
-        graph.add((subject, RDFS.label, Literal(label)))
-    description = read_description(connection, entity)
-    if description is not None:
-        graph.add((subject, build_schema_org_namespace().description, Literal(description)))
-    for alias in list_aliases(connection, entity):
+def add_terms(graph: Graph, spaces: Spaces, holding: Holding) -> None:
+    subject = spaces.node[holding.entity]
+    if holding.label is not None:
+        graph.add((subject, RDFS.label, Literal(holding.label)))
+    if holding.description is not None:
+        graph.add((subject, build_schema_org_namespace().description, Literal(holding.description)))
+    for alias in holding.aliases:
         graph.add((subject, SKOS.altLabel, Literal(alias)))
 
 
@@ -151,12 +149,12 @@ def build_graph(connection: Connection) -> Graph:
     graph = Graph()
     bind_prefixes(graph, spaces)
     used: set[str] = set()
-    for entity in list_entities(connection):
-        if is_removed(connection, entity):
+    for holding in read_holdings(connection, list_entities(connection)).values():
+        if is_removed(holding):
             continue
-        add_kind(graph, spaces, entity)
-        add_terms(connection, graph, spaces, entity)
-        for statement in list_statements(connection, entity):
+        add_kind(graph, spaces, holding.entity)
+        add_terms(graph, spaces, holding)
+        for statement in holding.statements:
             add_statement(graph, spaces, statement)
             used |= statement.references
     for entity, target in list_redirects(connection):
