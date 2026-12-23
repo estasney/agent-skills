@@ -43,7 +43,9 @@ def build_unmentioned_select() -> Select[str]:
 
 def find_findable(connection: Connection, entities: Collection[EntityId]) -> set[EntityId]:
     in_scope = {each for each in entities if is_in_scope(each)}
-    return in_scope.difference(connection.scalars(build_unmentioned_select(), {"entities": list(in_scope)}))
+    if not in_scope:
+        return in_scope
+    return in_scope.difference(connection.scalars(build_unmentioned_select(), {"entities": list(in_scope)}).all())
 
 
 def find_candidates(
@@ -102,7 +104,7 @@ def find_matching(
             select(table.entity, table.key)
             .where(column(table.__tablename__).op("MATCH")(build_any_query(words)))
             .order_by(table.rank)
-        )
+        ).all()
     )
 
 

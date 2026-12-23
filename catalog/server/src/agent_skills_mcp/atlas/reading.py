@@ -92,7 +92,7 @@ class StoredFile(Closed):
 def list_current_files(connection: Connection) -> list[StoredFile]:
     return [
         StoredFile(entity=entity, version=version, path=Path(label), listed_as_text=bool(text))
-        for entity, version, label, text, _ in connection.execute(build_current_files_select())
+        for entity, version, label, text, _ in connection.execute(build_current_files_select()).all()
     ]
 
 

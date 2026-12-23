@@ -75,10 +75,10 @@ def find_inventoried(connection: Connection, paths: Collection[str]) -> dict[str
 
 
 def list_files(connection: Connection, source: str) -> list[tuple[EntityId, str, str | None]]:
-    top = read_path(connection, source)
+    depth = len(read_path(connection, source).parts)
     found = [
-        (entity, Path(label).relative_to(top).as_posix(), reason)
-        for entity, label, reason in connection.execute(build_files_select(source))
+        (entity, "/".join(Path(label).parts[depth:]) or ".", reason)
+        for entity, label, reason in connection.execute(build_files_select(source)).all()
     ]
     return sorted(found, key=lambda each: each[1])
 
