@@ -1,3 +1,4 @@
+import sqlite3
 import threading
 import time
 from collections.abc import Generator, Mapping, Sequence
@@ -92,10 +93,12 @@ def enable_write_ahead(engine: Engine, timeout_seconds: float, retry_seconds: fl
         while True:
             try:
                 connection.exec_driver_sql("PRAGMA journal_mode=WAL")
-            except DatabaseFailure:
-                if time.monotonic() > deadline:
-                    raise
-                time.sleep(retry_seconds)
+            except DatabaseFailure as error:
+                match error.reason:
+                    case sqlite3.OperationalError() if time.monotonic() <= deadline:
+                        time.sleep(retry_seconds)
+                    case _:
+                        raise
             else:
                 return
 

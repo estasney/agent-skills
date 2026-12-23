@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 from fastmcp import Client
-from sqlalchemy import Connection
+from sqlalchemy import Connection, event
 
 from agent_skills_mcp.atlas import opening
-from agent_skills_mcp.atlas.db import DatabaseFailure, adapt_uri, upgrade_tables
+from agent_skills_mcp.atlas.db import DatabaseFailure, adapt_uri, build_engine, enable_write_ahead, upgrade_tables
 from agent_skills_mcp.atlas.opening import NoDatabase, UnknownRevision, create_database
 from agent_skills_mcp.atlas.ownership import ForeignDatabase
 from agent_skills_mcp.atlas.settings import DatabaseSettings
@@ -285,3 +285,30 @@ def test_a_waiting_update_does_not_stop_another_call(
             return answered_first, result.is_error
 
     assert asyncio.run(call_both()) == (False, False)
+
+
+@pytest.mark.parametrize(("name", "timeout", "retry"), [("atlas.sqlite3", 0.05, 0.01)])
+@pytest.mark.parametrize(
+    ("reason", "tried"), [(sqlite3.DatabaseError("damaged"), "once"), (sqlite3.OperationalError("locked"), "again")]
+)
+def test_only_a_lock_is_tried_again(
+    tmp_path: Path, name: str, timeout: float, retry: float, reason: sqlite3.Error, tried: str
+) -> None:
+    """
+    Arrange: an engine on which every statement fails for one reason.
+    Act: turn on write-ahead logging.
+    Assert: the failure arrives. Only a lock was tried more than once.
+    """
+    engine = build_engine(tmp_path / name, "rwc", timeout)
+    tries: list[object] = []
+
+    def fail(*sent: object) -> None:
+        tries.append(sent)
+        raise DatabaseFailure(name, reason)
+
+    event.listen(engine, "before_cursor_execute", fail)
+
+    with pytest.raises(DatabaseFailure):
+        enable_write_ahead(engine, timeout, retry)
+
+    assert ("once" if len(tries) == 1 else "again") == tried
