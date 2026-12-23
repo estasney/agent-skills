@@ -2,6 +2,18 @@
 # requires-python = ">=3.12"
 # dependencies = ["sqlalchemy>=2.1"]
 # ///
+"""Flatten JetBrains IDE database introspection metadata into a SQLite file for querying.
+
+JetBrains IDEs (DataGrip, IntelliJ IDEA Ultimate, PyCharm Professional, ...) store what they
+introspect from each data source as a flat "dbm" XML model: one element per database object,
+linked to its parent by id. This script loads those models, the data source definitions, and
+the stored source text of views and routines into SQLite.
+
+Usage:
+    uv run jb_db_parser.py locate
+    uv run jb_db_parser.py build <PATH> [<PATH> ...] [--out FILE]
+    uv run jb_db_parser.py schema <DB>
+"""
 
 from __future__ import annotations
 
@@ -53,10 +65,13 @@ from sqlalchemy.schema import CreateTable, CreateView
 
 
 class Base(DeclarativeBase):
+    # STRICT tables accept only INTEGER, REAL, TEXT, BLOB and ANY column types.
     type_annotation_map: ClassVar[dict[type[str], type[Text]]] = {str: Text}
 
 
 class DataSource(Base):
+    """One configured connection: its definition and the model file introspected from it."""
+
     __tablename__ = "data_sources"
     __table_args__ = ({"sqlite_strict": True},)
 
@@ -76,6 +91,8 @@ class DataSource(Base):
 
 
 class Prop(Base):
+    """One property of an object: a childless child element or an extra attribute."""
+
     __tablename__ = "props"
     __table_args__ = ({"sqlite_strict": True},)
 
@@ -91,6 +108,8 @@ class Prop(Base):
 
 
 class DbObject(Base):
+    """One element of a dbm model: database, schema, table, column, key, ..."""
+
     __tablename__ = "objects"
     __table_args__ = (
         UniqueConstraint("data_source_id", "model_id"),
@@ -115,10 +134,12 @@ class DbObject(Base):
         cascade="all, delete-orphan",
         back_populates="owner",
     )
-    values: AssociationProxy[dict[str, str | None]] = association_proxy("props", "value", creator=Prop.of)
+    values: AssociationProxy[dict[str, str]] = association_proxy("props", "value", creator=Prop.of)
 
 
 class SourceText(Base):
+    """Stored source text of a view, routine or trigger from a storage_v2 directory."""
+
     __tablename__ = "sources"
     __table_args__ = ({"sqlite_strict": True},)
 
@@ -133,14 +154,17 @@ class SourceText(Base):
 
 
 def flag(value: SQLColumnExpression[str | None]) -> ColumnElement[bool]:
+    """A dbm boolean property: present as '1' when true, absent when false."""
     return func.coalesce(value, "0") == "1"
 
 
 def name_list(value: SQLColumnExpression[str | None]) -> ColumnElement[str | None]:
+    """ColNames and RefColNames separate names with a newline."""
     return func.replace(value, "\n", ", ")
 
 
 def register_views(metadata: MetaData) -> list[CreateView]:
+    """Attach the convenience views to the metadata, so that create_all emits them after the tables."""
     comment = aliased(Prop, name="comment_prop")
     relations = CreateView(
         select(
@@ -271,7 +295,7 @@ class ParsedObject:
     parent_model_id: str | None
     kind: str
     name: str | None
-    props: dict[str, str | None] = field(default_factory=dict)
+    props: dict[str, str] = field(default_factory=dict)
 
 
 def local_tag(tag: str) -> str:
@@ -301,6 +325,7 @@ def parse_xml(path: Path) -> ET.Element | None:
 
 
 def discover(roots: list[Path]) -> tuple[list[Path], list[Path], list[Path]]:
+    """Return (definition files, model files, storage directories) found under the roots."""
     files = [
         found
         for root in roots
@@ -314,6 +339,12 @@ def discover(roots: list[Path]) -> tuple[list[Path], list[Path], list[Path]]:
 
 
 def walk_model(model: ET.Element) -> Iterator[ParsedObject]:
+    """Yield every object in a database-model element.
+
+    An object is an element with an id or a name attribute. Childless elements without
+    either are properties of the enclosing object. The parent attribute links an object
+    to its parent, and nesting is the fallback when it is absent.
+    """
     synthetic = 0
 
     def visit(element: ET.Element, enclosing: str | None) -> Iterator[ParsedObject]:
@@ -321,14 +352,14 @@ def walk_model(model: ET.Element) -> Iterator[ParsedObject]:
         for child in element:
             match child.get("id"), child.get("name"), len(child):
                 case None, None, 0:
-                    continue
+                    continue  # a property: read by its owner
                 case None, _, _:
                     synthetic += 1
                     model_id = f"_{synthetic}"
                 case found_id, _, _:
                     model_id = found_id
             props = {key: value for key, value in child.attrib.items() if key not in ("id", "parent", "name")} | {
-                local_tag(prop.tag): prop.text
+                local_tag(prop.tag): (prop.text or "")
                 for prop in child
                 if prop.get("id") is None and prop.get("name") is None and len(prop) == 0
             }
@@ -345,6 +376,12 @@ def walk_model(model: ET.Element) -> Iterator[ParsedObject]:
 
 
 class Loader:
+    """Collects data sources by key and the rows for their objects, properties and source text.
+
+    Ids are assigned here so that the rows go to the database as ORM bulk inserts. The unit
+    of work would otherwise sort a self-referential object tree row by row.
+    """
+
     def __init__(self) -> None:
         self.sources: dict[str, DataSource] = {}
         self.object_rows: list[dict[str, object]] = []
@@ -438,6 +475,7 @@ class Loader:
                 ),
                 None,
             )
+            # File stems look like "<name>.<hash>": drop the hash when no .meta names the object.
             name = meta_name or (file.stem.rsplit(".", 1)[0] if "." in file.stem else file.stem)
             self.source_rows.append(
                 {
@@ -461,6 +499,7 @@ def jetbrains_config_root() -> Path:
 
 
 def locate() -> None:
+    """Print each IDE configuration directory and DataGrip project that has data sources."""
     config_root = jetbrains_config_root()
     configs = sorted(path.parent.parent for path in config_root.glob("*/options/dataSources.xml"))
     projects = sorted(path.parent for path in (Path.home() / "DataGripProjects").glob("*/.idea/dataSources.xml"))
@@ -488,7 +527,9 @@ def build(roots: list[Path], out: Path) -> None:
     engine = sqlite_engine(out, read_only=False)
     register_views(Base.metadata)
     Base.metadata.create_all(engine)
+    # Keep the loaded attributes readable after commit: the summary below prints them.
     with Session(engine, expire_on_commit=False) as session, session.begin():
+        # A child can come before its parent in the XML: check foreign keys at commit.
         session.execute(text("PRAGMA defer_foreign_keys = ON"))
         session.add_all(loader.sources.values())
         session.flush()
