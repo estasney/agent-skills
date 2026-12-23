@@ -72,6 +72,7 @@ def build_counts(not_leased: int, held: int, waiting: int, changed: int, missing
         done=0,
         files_changed=changed,
         files_missing=missing,
+        files_unreadable=0,
     )
 
 
@@ -735,6 +736,7 @@ async def run_mcp_round(directives: list[str]) -> tuple[JsonValue, JsonValue, Js
                 "done": 0,
                 "files_changed": 0,
                 "files_missing": 0,
+                "files_unreadable": 0,
             },
         )
     ],

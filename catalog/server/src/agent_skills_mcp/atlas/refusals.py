@@ -5,7 +5,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails
 
 from agent_skills_mcp.accepted import describe_accepted
-from agent_skills_mcp.atlas.chunks import FileChanged, FileMissing, LeaseEnded, RangeDone, UnknownRange
+from agent_skills_mcp.atlas.chunks import FileChanged, FileMissing, FileUnreadable, LeaseEnded, RangeDone, UnknownRange
 from agent_skills_mcp.atlas.committing import Undecided
 from agent_skills_mcp.atlas.correcting import NothingToEdit, PathNamed
 from agent_skills_mcp.atlas.database import ForeignDatabase, NoDatabase
@@ -216,6 +216,8 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
             )
         case FileChanged() | FileMissing():
             return build_refusal("range", arguments, error, "a range whose file on disk has the bytes that were read")
+        case FileUnreadable():
+            return build_refusal("range", arguments, error, "it again after this server can read the file")
         case MarkClosed():
             return build_refusal("range", arguments, error, "a range whose mark stage is not committed")
         case MarkOpen():

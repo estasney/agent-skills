@@ -67,6 +67,13 @@ class FileMissing(LookupError):
         self.leased = leased
 
 
+class FileUnreadable(LookupError):
+    def __init__(self, path: Path | None, leased: str) -> None:
+        super().__init__(path, leased)
+        self.path = path
+        self.leased = leased
+
+
 class RangeDone(ValueError):
     def __init__(self, leased: str, stages: tuple[Stage, ...]) -> None:
         super().__init__(leased, stages)
@@ -255,6 +262,8 @@ class ChunkStore:
                 )
             case (path, State.MISSING):
                 raise FileMissing(path, leased)
+            case (path, State.UNREADABLE):
+                raise FileUnreadable(path, leased)
             case (path, _):
                 raise FileChanged(path, leased)
 

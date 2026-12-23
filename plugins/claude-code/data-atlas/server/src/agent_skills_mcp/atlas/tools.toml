@@ -89,7 +89,7 @@ item = "an M id of an item of a finished range"
 description = """
 Count the ranges in each state.
 The reply names the states.
-It also counts the files that changed or are gone since the survey."""
+It also counts the files that changed or are gone since the survey and the files that cannot be read."""
 
 [tools.get_entities]
 description = """

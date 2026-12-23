@@ -8,6 +8,7 @@ from agent_skills_mcp.atlas.counting import Counts
 from agent_skills_mcp.atlas.lookup import NoLine
 
 from .commands import count_ranges, find_mentions, open_store, read_entities, search
+from .test_unreadable import block_read
 
 
 def restore_old_database(folder: Path, contents: dict[str, bytes]) -> tuple[Path, Path]:
@@ -154,3 +155,28 @@ def test_new_database_answers_before_any_range_is_leased(tmp_path: Path, name: s
 
     assert counted == Counts(**dict.fromkeys(Counts.model_fields, 0))
     assert len(graph) > 0
+
+
+@pytest.mark.parametrize(
+    ("blocked", "entities", "filled"), [("b.sql", ["Q8", "Q7"], [("ledger", 2), ("orders", None)])]
+)
+def test_unreadable_file_keeps_no_other_line_from_being_filled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    blocked: str,
+    entities: list[str],
+    filled: list[tuple[str, int | None]],
+) -> None:
+    """
+    Arrange: a database that an older version wrote, with one of its two marked files unreadable.
+    Act: get the mentions of the entities of both files.
+    Assert: the call is refused for the unreadable file, and the line of the other file is stored.
+    """
+    database, location = restore_old_database(tmp_path, get_old_contents())
+    block_read(location / blocked, monkeypatch)
+
+    with pytest.raises(NoLine) as refused:
+        find_mentions(database, entities)
+
+    assert [file for _, file, _ in refused.value.missing] == [str(location / blocked)]
+    assert run_statement(database, "SELECT exact, line FROM annotation ORDER BY id") == filled

@@ -15,6 +15,7 @@ class Counts(Closed):
     done: int
     files_changed: int
     files_missing: int
+    files_unreadable: int
 
 
 class RangeCounter:
@@ -36,9 +37,35 @@ class RangeCounter:
     def count_file(self, file: str, version: str, done: set[tuple[str, str]], size: int, now: float) -> Counts:
         match self.reader.read_current_file(file, version):
             case (_, State.MISSING):
-                return Counts(not_leased=0, held=0, waiting_for_resolve=0, done=0, files_changed=0, files_missing=1)
+                return Counts(
+                    not_leased=0,
+                    held=0,
+                    waiting_for_resolve=0,
+                    done=0,
+                    files_changed=0,
+                    files_missing=1,
+                    files_unreadable=0,
+                )
+            case (_, State.UNREADABLE):
+                return Counts(
+                    not_leased=0,
+                    held=0,
+                    waiting_for_resolve=0,
+                    done=0,
+                    files_changed=0,
+                    files_missing=0,
+                    files_unreadable=1,
+                )
             case (_, State.CHANGED):
-                return Counts(not_leased=0, held=0, waiting_for_resolve=0, done=0, files_changed=1, files_missing=0)
+                return Counts(
+                    not_leased=0,
+                    held=0,
+                    waiting_for_resolve=0,
+                    done=0,
+                    files_changed=1,
+                    files_missing=0,
+                    files_unreadable=0,
+                )
             case (_, str(whole)) if (file, version) not in done:
                 return Counts(
                     not_leased=len(split_text(whole, size)),
@@ -47,11 +74,20 @@ class RangeCounter:
                     done=0,
                     files_changed=0,
                     files_missing=0,
+                    files_unreadable=0,
                 )
             case (_, str()):
                 return self.count_chunks(file, version, now)
             case _:
-                return Counts(not_leased=0, held=0, waiting_for_resolve=0, done=0, files_changed=0, files_missing=0)
+                return Counts(
+                    not_leased=0,
+                    held=0,
+                    waiting_for_resolve=0,
+                    done=0,
+                    files_changed=0,
+                    files_missing=0,
+                    files_unreadable=0,
+                )
 
     def count_chunks(self, file: str, version: str, now: float) -> Counts:
         match fetch_rows(
@@ -72,7 +108,13 @@ class RangeCounter:
         ):
             case [(int(done), int(busy), int(waiting), int(left))]:
                 return Counts(
-                    not_leased=left, held=busy, waiting_for_resolve=waiting, done=done, files_changed=0, files_missing=0
+                    not_leased=left,
+                    held=busy,
+                    waiting_for_resolve=waiting,
+                    done=done,
+                    files_changed=0,
+                    files_missing=0,
+                    files_unreadable=0,
                 )
             case found:
                 raise TypeError(found)

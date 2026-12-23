@@ -1,6 +1,7 @@
 import hashlib
 import os
 import sqlite3
+import stat
 from enum import Enum
 from pathlib import Path
 
@@ -13,6 +14,7 @@ class State(Enum):
     MISSING = "missing"
     CHANGED = "changed"
     NOT_TEXT = "not text"
+    UNREADABLE = "unreadable"
 
 
 def find_line_number(whole: str, offset: int) -> int:
@@ -75,13 +77,19 @@ class FileReader:
         listed = self.was_listed_as_text(file, version)
         if listed is False:
             return path, State.NOT_TEXT
-        if path is None or (not path.exists() and not path.is_symlink()):
+        if path is None:
             return path, State.MISSING
-        if path.is_symlink():
-            return path, State.NOT_TEXT if listed is None else State.CHANGED
-        if not path.is_file():
-            return path, State.CHANGED
-        found = path.read_bytes()
+        try:
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                return path, State.NOT_TEXT if listed is None else State.CHANGED
+            if not stat.S_ISREG(mode):
+                return path, State.CHANGED
+            found = path.read_bytes()
+        except (FileNotFoundError, NotADirectoryError):
+            return path, State.MISSING
+        except OSError:
+            return path, State.UNREADABLE
         if hashlib.sha256(found).hexdigest() != version:
             return path, State.CHANGED
         if listed is None and not is_utf8(found):

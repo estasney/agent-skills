@@ -1,6 +1,14 @@
 from typing import NoReturn
 
-from agent_skills_mcp.atlas.chunks import FileChanged, FileMissing, LeaseEnded, RangeDone, Stage, UnknownRange
+from agent_skills_mcp.atlas.chunks import (
+    FileChanged,
+    FileMissing,
+    FileUnreadable,
+    LeaseEnded,
+    RangeDone,
+    Stage,
+    UnknownRange,
+)
 from agent_skills_mcp.atlas.committing import Undecided
 from agent_skills_mcp.atlas.correcting import NothingToEdit, PathNamed
 from agent_skills_mcp.atlas.database import ForeignDatabase, NoDatabase
@@ -139,7 +147,7 @@ def describe_entity(error: Exception) -> str | None:
 def describe_lost_line(entity: EntityId, file: str, quote: str) -> str:
     return (
         f"{entity} is mentioned as {quote!r} in {file}. The mention was marked before lines were stored. "
-        "The file has changed or is gone since then, so the line is not known"
+        "The file has changed since then, is gone or cannot be read, so the line is not known"
     )
 
 
@@ -155,6 +163,8 @@ def describe_range(error: Exception) -> str | None:
             return f"{path} is gone since {leased} was leased"
         case FileChanged(path=path, leased=leased):
             return f"The bytes of {path} changed since {leased} was leased"
+        case FileUnreadable(path=path):
+            return f"{path} is there, but this server cannot read it"
         case MarkClosed(leased=leased):
             return f"The mark stage of {leased} is committed. It takes no more marks"
         case MarkOpen(leased=leased):
