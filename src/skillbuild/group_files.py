@@ -19,7 +19,7 @@ def list_unused_folders(catalog: Path, server: ServerUse) -> list[Path]:
 
 def read_group_tools(catalog: Path, server: ServerUse) -> dict[ToolGroup, list[str]]:
     return {
-        group: read_tool_names(catalog / "server" / files.tools)
+        group: read_tool_names(catalog / "server" / files.folder / files.tools)
         for group, files in load_group_files(catalog).items()
         if group in server.tool_groups
     }
