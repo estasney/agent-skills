@@ -31,24 +31,14 @@ class Marker:
         found = self.finder.read_held(leased, now)
         if self.chunks.read_stage(found.passage.chunk) != Stage.MARK:
             raise MarkClosed(leased)
-        names = {
+        numbers = {
             self.marks.store_mark(
                 found, found.passage.chunk.start + each.start, found.passage.chunk.start + each.end
             ): None
             for each in find_positions(found.passage.text, directives)
         }
         self.chunks.renew_lease(found.lease, settings.compute_lease_end(now))
-        return [self.read_item(found.lease, name, settings) for name in names]
+        return [self.build_item(self.marks.read_item(number), settings) for number in numbers]
 
     def build_item(self, marked: Marked, settings: SearchSettings) -> Item:
-        return Item(
-            id=f"M{marked.number}", quotes=marked.quotes, candidates=self.search.find_candidates(marked.name, settings)
-        )
-
-    def read_item(self, lease: int, name: str, settings: SearchSettings) -> Item:
-        number = self.marks.read_item_id(lease, name)
-        return Item(
-            id=f"M{number}",
-            quotes=self.marks.read_quotes(number),
-            candidates=self.search.find_candidates(name, settings),
-        )
+        return Item(id=marked.id, quotes=marked.quotes, candidates=self.search.find_candidates(marked.name, settings))

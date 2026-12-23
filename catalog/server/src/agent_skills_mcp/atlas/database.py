@@ -4,13 +4,13 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from agent_skills_mcp.atlas.ownership import Found, Owner, get_application_id, inspect_database
+from agent_skills_mcp.atlas.ownership import DatabaseSigns, Owner, get_application_id, inspect_database
 from agent_skills_mcp.atlas.rows import fetch_rows, require_text
 from agent_skills_mcp.atlas.settings import DatabaseSettings
 
 
 class ForeignDatabase(LookupError):
-    def __init__(self, path: Path, found: Found) -> None:
+    def __init__(self, path: Path, found: DatabaseSigns) -> None:
         super().__init__(path, found)
         self.path = path
         self.found = found

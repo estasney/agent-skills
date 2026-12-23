@@ -12,7 +12,7 @@ from agent_skills_mcp.atlas.decisions import Decided, Decision, Resolved
 from agent_skills_mcp.atlas.inventory import Row
 from agent_skills_mcp.atlas.leasing import Leased
 from agent_skills_mcp.atlas.listing import list_entries, resolve_location
-from agent_skills_mcp.atlas.lookup import Found, Mentioned, collect_mentions
+from agent_skills_mcp.atlas.lookup import Found, Mentioned, require_lines
 from agent_skills_mcp.atlas.marking import Item
 from agent_skills_mcp.atlas.names import Text
 from agent_skills_mcp.atlas.records import EntityId, ItemId
@@ -115,8 +115,8 @@ def search(settings: StoredSearchSettings, name: str) -> list[Hit]:
 def find_mentions(settings: DatabaseSettings, entities: list[EntityId]) -> list[Mentioned]:
     with write_atlas(open_existing_atlas(settings)) as atlas:
         fill_lines(atlas, entities)
-        found = [atlas.lookup.find_mentions(entity) for entity in dict.fromkeys(entities)]
-    return collect_mentions(found)
+        found = [each for entity in dict.fromkeys(entities) for each in atlas.lookup.find_mentions(entity)]
+    return require_lines(found)
 
 
 def merge(settings: DatabaseSettings, entities: list[ItemId]) -> Found:

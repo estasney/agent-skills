@@ -14,7 +14,7 @@ from agent_skills_mcp.atlas.editing import EmptyEntity, UnknownStatement
 from agent_skills_mcp.atlas.entities import Redirected
 from agent_skills_mcp.atlas.leasing import Leased
 from agent_skills_mcp.atlas.log import UnknownEntity
-from agent_skills_mcp.atlas.ownership import Found
+from agent_skills_mcp.atlas.ownership import DatabaseSigns
 from agent_skills_mcp.atlas.tools import read_first_sentence, read_tool_texts
 from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.problems import Problem
@@ -194,7 +194,11 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
                 id=f"{tool} with a range id that no database holds",
             )
             for number in ["R9999999999999999999999999"]
-            for tool, rest in [("commit", {}), ("mark", {"directives": ["text=a"]}), ("resolve", {"decisions": []})]
+            for tool, rest in [
+                ("commit", {}),
+                ("mark", {"directives": ["text=a"]}),
+                ("resolve", {"decisions": [{"match": {"item": "M1", "entity": "Q3"}}]}),
+            ]
         ),
         pytest.param(
             "revise",
@@ -459,7 +463,7 @@ def test_a_database_of_another_program_is_one_plain_line(
         pytest.param(UnknownStatement("Q5", ["S9"]), "Q5 has no statements ['S9']", id="unknown-statement"),
         pytest.param(UnknownEntity("Q999"), "Q999 is not an entity in the database", id="unknown-entity"),
         pytest.param(
-            ForeignDatabase(Path("/x.db"), Found(stamp=7, names=frozenset(), atlas_base=False)),
+            ForeignDatabase(Path("/x.db"), DatabaseSigns(stamp=7, names=frozenset(), atlas_base=False)),
             "/x.db is a SQLite database of another program. Its application id is 7 and the Data Atlas id is "
             "1145132108. It has no Data Atlas base setting. It has no tables or indexes",
             id="stamped-empty-database",

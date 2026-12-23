@@ -36,7 +36,7 @@ from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.merging import Inventoried, SameEntity
-from agent_skills_mcp.atlas.ownership import Found, get_application_id
+from agent_skills_mcp.atlas.ownership import DatabaseSigns, get_application_id
 from agent_skills_mcp.atlas.records import EntityId
 from agent_skills_mcp.atlas.tagging import NotSurveyed
 from agent_skills_mcp.atlas.terms import Duplicate
@@ -72,7 +72,7 @@ def describe_database(error: Exception) -> str | None:
             return None
 
 
-def describe_stamp(found: Found) -> str:
+def describe_stamp(found: DatabaseSigns) -> str:
     match found.stamp:
         case 0:
             return "It has no application id"
@@ -80,7 +80,7 @@ def describe_stamp(found: Found) -> str:
             return f"Its application id is {stamp} and the Data Atlas id is {get_application_id()}"
 
 
-def describe_names(found: Found) -> str:
+def describe_names(found: DatabaseSigns) -> str:
     match sorted(found.names):
         case []:
             return "It has no tables or indexes"

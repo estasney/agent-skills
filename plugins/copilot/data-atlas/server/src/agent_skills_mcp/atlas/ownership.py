@@ -20,7 +20,7 @@ class Owner(StrEnum):
     OTHER = "other"
 
 
-class Found(Closed):
+class DatabaseSigns(Closed):
     stamp: int
     names: frozenset[str]
     atlas_base: bool
@@ -37,13 +37,13 @@ class Found(Closed):
                 return Owner.OTHER
 
 
-def inspect_database(connection: sqlite3.Connection) -> Found:
+def inspect_database(connection: sqlite3.Connection) -> DatabaseSigns:
     began = not connection.in_transaction
     if began:
         connection.execute("BEGIN")
     try:
         names = frozenset(require_text(name) for (name,) in fetch_rows(connection, "SELECT name FROM sqlite_master"))
-        return Found(
+        return DatabaseSigns(
             stamp=require_number(fetch_rows(connection, "PRAGMA application_id")[0][0]),
             names=names,
             atlas_base="setting" in names

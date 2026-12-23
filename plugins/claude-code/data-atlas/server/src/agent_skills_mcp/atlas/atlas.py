@@ -82,8 +82,8 @@ def build_atlas(database: Database) -> Atlas:
     decider = Decider(database, finder, chunks, marks, mentions, entities, editor, decisions)
     committer = Committer(finder, chunks, decisions)
     counter = RangeCounter(places, reader, chunks)
-    lookup = Lookup(database.connection, log, terms, places)
-    exporter = Exporter(database, log, statements, terms, entities)
+    lookup = Lookup(log, terms, places, marks)
+    exporter = Exporter(database, log, statements, terms, entities, marks)
     return Atlas(
         database=database,
         statements=statements,

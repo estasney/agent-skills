@@ -120,7 +120,7 @@ class Decider:
                 raise MarkOpen(leased)
             case Stage.RESOLVE:
                 pass
-        known = {f"M{each.number}": each for each in self.marks.read_chunk_items(found.passage.chunk)}
+        known = {each.id: each for each in self.marks.read_chunk_items(found.passage.chunk)}
         made = self.apply_decisions(decisions, lambda name: find_marked(known, name, leased))
         self.decisions.save_decisions(found.lease, [(known[each.item].number, each.entity) for each in made])
         self.chunks.renew_lease(found.lease, settings.compute_lease_end(now))
@@ -141,9 +141,7 @@ class Decider:
                         Mentions(entity=target, add=marked.annotations, add_aliases=marked.quotes),
                     ],
                 )
-                return Decided(
-                    item=f"M{marked.number}", entity=target, redirected_from=None if target == entity else entity
-                )
+                return Decided(item=marked.id, entity=target, redirected_from=None if target == entity else entity)
             case Created(create=New(label=label, description=description)):
                 touched = self.editor.apply(
                     build_worker_agent(),
@@ -157,7 +155,7 @@ class Decider:
                         ),
                     ],
                 )
-                return Decided(item=f"M{marked.number}", entity=touched[-1])
+                return Decided(item=marked.id, entity=touched[-1])
 
     def apply_decisions(self, decisions: list[Decision], marked: Callable[[str], Marked]) -> list[Decided]:
         sent = [get_item(each) for each in decisions]

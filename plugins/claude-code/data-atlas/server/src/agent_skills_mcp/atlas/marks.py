@@ -12,6 +12,7 @@ ItemRef = Annotated[str, StringConstraints(pattern=r"^M[1-9][0-9]*$")]
 
 
 class Marked(Closed):
+    id: ItemRef
     number: int
     name: str
     annotations: list[int]
@@ -23,6 +24,22 @@ class Unlined(Closed):
     file: EntityId
     version: str
     start: int
+
+
+class MentionRow(Closed):
+    item: ItemRef
+    file: EntityId
+    quote: str
+    line: int | None
+
+
+class AnnotatedMention(Closed):
+    annotation: int
+    entity: EntityId
+    file: EntityId
+    start: int
+    end: int
+    exact: str
 
 
 class NoItem(LookupError):
@@ -41,6 +58,10 @@ class NotFinished(ValueError):
     def __init__(self, item: str) -> None:
         super().__init__(item)
         self.item = item
+
+
+def format_item_id(number: int) -> ItemRef:
+    return f"M{number}"
 
 
 class MarkStore:
@@ -104,7 +125,9 @@ class MarkStore:
             chunk.id,
         ):
             key = require_number(item_number)
-            before = found.get(key) or Marked(number=key, name=require_text(name), annotations=[], quotes=[])
+            before = found.get(key) or Marked(
+                id=format_item_id(key), number=key, name=require_text(name), annotations=[], quotes=[]
+            )
             found[key] = before.model_copy(
                 update={
                     "annotations": [*before.annotations, require_number(annotation)],
@@ -113,10 +136,10 @@ class MarkStore:
             )
         return list(found.values())
 
-    def store_mark(self, now: Held, start: int, end: int) -> str:
-        chunk = now.passage.chunk
-        quote = now.passage.text[start - chunk.start : end - chunk.start]
-        line = now.passage.line + now.passage.text.count("\n", 0, start - chunk.start)
+    def store_mark(self, held: Held, start: int, end: int) -> int:
+        chunk = held.passage.chunk
+        quote = held.passage.text[start - chunk.start : end - chunk.start]
+        line = held.passage.line + held.passage.text.count("\n", 0, start - chunk.start)
         self.connection.execute(
             "INSERT OR IGNORE INTO annotation (file, version, start, stop, line, exact) VALUES (?, ?, ?, ?, ?, ?)",
             (chunk.file, chunk.version, start, end, line, quote),
@@ -129,13 +152,10 @@ class MarkStore:
             end,
         )
         name = normalize(quote)
-        self.connection.execute("INSERT OR IGNORE INTO item (range, name) VALUES (?, ?)", (now.lease, name))
-        item = self.read_item_id(now.lease, name)
+        self.connection.execute("INSERT OR IGNORE INTO item (range, name) VALUES (?, ?)", (held.lease, name))
+        item = self.read_one_id("SELECT id FROM item WHERE range = ? AND name = ?", held.lease, name)
         self.connection.execute("INSERT OR IGNORE INTO mention VALUES (?, ?)", (item, annotation))
-        return name
-
-    def read_item_id(self, lease: int, name: str) -> int:
-        return self.read_one_id("SELECT id FROM item WHERE range = ? AND name = ?", lease, name)
+        return item
 
     def read_one_id(self, query: str, *args: str | int) -> int:
         match fetch_rows(self.connection, query, *args):
@@ -144,42 +164,72 @@ class MarkStore:
             case found:
                 raise LookupError(f"{len(found)} rows for {query}")
 
-    def read_finished_item(self, name: str) -> Marked:
+    def read_item(self, number: int) -> Marked:
+        rows = fetch_rows(
+            self.connection,
+            "SELECT i.name, a.id, a.exact FROM item i JOIN mention m ON m.item = i.id "
+            "JOIN annotation a ON a.id = m.annotation WHERE i.id = ? ORDER BY a.start, a.stop",
+            number,
+        )
+        return Marked(
+            id=format_item_id(number),
+            number=number,
+            name=require_text(rows[0][0]),
+            annotations=[require_number(annotation) for _, annotation, _ in rows],
+            quotes=sorted({require_text(quote) for _, _, quote in rows}),
+        )
+
+    def read_finished_item(self, item: ItemRef) -> Marked:
         match fetch_rows(
             self.connection,
-            "SELECT i.id, i.name, m.chunk, r.chunk FROM item i JOIN lease l ON l.id = i.range "
+            "SELECT i.id, m.chunk, r.chunk FROM item i JOIN lease l ON l.id = i.range "
             "LEFT JOIN stage_commit m ON m.chunk = l.chunk AND m.stage = 'mark' AND m.lease = l.id "
             "LEFT JOIN stage_commit r ON r.chunk = l.chunk AND r.stage = 'resolve' WHERE i.id = ?",
-            name.removeprefix("M"),
+            item.removeprefix("M"),
         ):
             case []:
-                raise NoItem(name)
-            case [(_, _, None, _)]:
-                raise NotCommitted(name)
-            case [(_, _, _, None)]:
-                raise NotFinished(name)
-            case [(int(item_number), str(spelled), _, _)]:
-                found = fetch_rows(
-                    self.connection,
-                    "SELECT a.id, a.exact FROM mention m JOIN annotation a ON a.id = m.annotation "
-                    "WHERE m.item = ? ORDER BY a.start, a.stop",
-                    item_number,
-                )
-                return Marked(
-                    number=item_number,
-                    name=spelled,
-                    annotations=[require_number(annotation) for annotation, _ in found],
-                    quotes=sorted({require_text(quote) for _, quote in found}),
-                )
+                raise NoItem(item)
+            case [(_, None, _)]:
+                raise NotCommitted(item)
+            case [(_, _, None)]:
+                raise NotFinished(item)
+            case [(int(number), _, _)]:
+                return self.read_item(number)
             case other:
                 raise TypeError(other)
 
-    def read_quotes(self, item: int) -> list[str]:
-        return sorted(
-            require_text(quote)
-            for (quote,) in fetch_rows(
-                self.connection,
-                "SELECT DISTINCT a.exact FROM mention m JOIN annotation a ON a.id = m.annotation WHERE m.item = ?",
-                item,
+    def list_mentions(self, entity: EntityId) -> list[MentionRow]:
+        return [
+            MentionRow(
+                item=format_item_id(require_number(item)),
+                file=require_text(file),
+                quote=require_text(quote),
+                line=None if line is None else require_number(line),
             )
-        )
+            for item, file, quote, line in fetch_rows(
+                self.connection,
+                "SELECT (SELECT i.id FROM mention n JOIN item i ON i.id = n.item JOIN lease l ON l.id = i.range "
+                "JOIN stage_commit s ON s.chunk = l.chunk AND s.stage = 'mark' AND s.lease = l.id "
+                "WHERE n.annotation = a.id), a.file, a.exact, a.line FROM entity_mention m "
+                "JOIN annotation a ON a.id = m.annotation "
+                "WHERE m.entity = ? ORDER BY CAST(substr(a.file, 2) AS INTEGER), a.start, a.stop, a.id",
+                entity,
+            )
+        ]
+
+    def list_annotated(self) -> list[AnnotatedMention]:
+        return [
+            AnnotatedMention(
+                annotation=require_number(annotation),
+                entity=require_text(entity),
+                file=require_text(file),
+                start=require_number(start),
+                end=require_number(end),
+                exact=require_text(exact),
+            )
+            for annotation, entity, file, start, end, exact in fetch_rows(
+                self.connection,
+                "SELECT m.annotation, m.entity, a.file, a.start, a.stop, a.exact FROM entity_mention m "
+                "JOIN annotation a ON a.id = m.annotation ORDER BY m.annotation",
+            )
+        ]
