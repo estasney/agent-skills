@@ -21,6 +21,7 @@ class Checked(Closed):
     missing: list[str]
     extra: list[str]
     repeated: list[str]
+    unopened: list[str]
 
 
 class NotSurveyed(FileNotFoundError):
@@ -38,7 +39,9 @@ def choose_tags(tags: list[Tag], blank: set[str]) -> list[Tag]:
     return [each for each in tags if each.entry in blank and each.entry not in repeated]
 
 
-def build_checked(tags: list[Tag], chosen: list[Tag], blank: set[str], latest: set[str] | None) -> Checked:
+def build_checked(
+    tags: list[Tag], chosen: list[Tag], blank: set[str], latest: set[str] | None, unopened: list[str]
+) -> Checked:
     left = blank - {each.entry for each in chosen}
     missing = sorted(left if latest is None else left & latest)
     return Checked(
@@ -46,6 +49,7 @@ def build_checked(tags: list[Tag], chosen: list[Tag], blank: set[str], latest: s
         missing=missing,
         extra=sorted({each.entry for each in tags} - blank),
         repeated=sorted(list_repeated(tags)),
+        unopened=unopened,
     )
 
 
@@ -58,13 +62,15 @@ class Tagger:
 
     def tag(self, root: Path, tags: list[Tag], now: datetime) -> Checked:
         source = self.places.find_source(root)
-        if source is None:
+        latest = self.listings.read_latest_listing(root)
+        if source is None and latest is None:
             raise NotSurveyed(root)
-        listed = {entry: entity for entity, entry, _ in self.places.list_files(source)}
-        blank = self.places.list_untagged(source)
+        files = [] if source is None else self.places.list_files(source)
+        listed = {entry: entity for entity, entry, _ in files}
+        blank = {entry for _, entry, reason in files if reason is None}
         chosen = choose_tags(tags, blank)
         self.write_tags(root, listed, chosen, now)
-        return build_checked(tags, chosen, blank, self.listings.read_latest_listing(root))
+        return build_checked(tags, chosen, blank, latest, self.listings.read_unopened(root))
 
     def write_tags(self, root: Path, listed: dict[str, EntityId], chosen: list[Tag], now: datetime) -> None:
         model = build_worker_agent()

@@ -13,7 +13,6 @@ from agent_skills_mcp.atlas.committing import Committed
 from agent_skills_mcp.atlas.correcting import check_revision
 from agent_skills_mcp.atlas.counting import Counts
 from agent_skills_mcp.atlas.decisions import Decided, Decision, Resolved
-from agent_skills_mcp.atlas.inventory import Row
 from agent_skills_mcp.atlas.leasing import Leased
 from agent_skills_mcp.atlas.listing import list_entries, resolve_location
 from agent_skills_mcp.atlas.lookup import Found, Mentioned, require_lines
@@ -24,6 +23,7 @@ from agent_skills_mcp.atlas.records import EntityId, ItemId
 from agent_skills_mcp.atlas.refusals import list_problems
 from agent_skills_mcp.atlas.search import Hit
 from agent_skills_mcp.atlas.settings import RangeSearchSettings
+from agent_skills_mcp.atlas.surveying import Survey
 from agent_skills_mcp.atlas.tagging import Checked, Tag
 from agent_skills_mcp.atlas.tools import ToolText, describe_parameters, read_tool_texts
 from agent_skills_mcp.atlas.trimming import Lean
@@ -49,7 +49,7 @@ class AtlasTools:
         self.read_settings = read_settings
         self.read_time = read_time
 
-    def list_inventory(self, location: str) -> list[Row]:
+    def list_inventory(self, location: str) -> Survey:
         settings = self.read_settings()
         root = resolve_location(Path(location))
         if not settings.database.exists():

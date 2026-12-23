@@ -129,14 +129,14 @@ def drop_listings(database: Path) -> None:
 
 
 def build_reply(missing: list[str]) -> Checked:
-    return Checked(done=not missing, missing=missing, extra=[], repeated=[])
+    return Checked(done=not missing, missing=missing, extra=[], repeated=[], unopened=[])
 
 
 def parametrize_lister(name: str) -> pytest.MarkDecorator:
     return pytest.mark.parametrize("lister", [name])
 
 
-@parametrize_lister(git.list_files.__name__)
+@parametrize_lister(git.find_listing.__name__)
 @pytest.mark.parametrize(
     ("files", "ignored", "expected", "blocked", "limit"),
     [
@@ -162,9 +162,9 @@ def test_an_older_listing_never_replaces_a_newer_one(
     """
     database, repo = survey_files(tmp_path, files)
     listed, released = Event(), Event()
-    original = git.list_files
+    original = git.find_listing
 
-    def hold_listing(location: Path) -> list[str]:
+    def hold_listing(location: Path) -> git.Listing:
         found = original(location)
         if not listed.is_set():
             listed.set()
@@ -304,7 +304,7 @@ def test_a_location_that_changes_kind_asks_only_for_what_is_there(
     build_tools(database).list_inventory(str(location))
     replace_path(location, second)
 
-    rows = build_tools(database).list_inventory(str(location))
+    rows = build_tools(database).list_inventory(str(location)).result
 
     assert rows == [Row(entry=entry) for entry in listed]
     assert build_tools(database).tag_inventory(str(location), []) == build_reply(listed)
@@ -373,10 +373,10 @@ def test_a_file_that_comes_back_is_asked_for_again_or_keeps_its_reason(
 
     for _ in files:
         (repo / gone).unlink()
-        assert build_tools(database).list_inventory(str(repo)) == []
+        assert build_tools(database).list_inventory(str(repo)).result == []
         assert build_tools(database).tag_inventory(str(repo), []) == build_reply([])
         write_files(repo, files)
-        asks.append(build_tools(database).list_inventory(str(repo)))
+        asks.append(build_tools(database).list_inventory(str(repo)).result)
         build_tools(database).tag_inventory(str(repo), [Tag(entry=row.entry, reason=reason) for row in asks[-1]])
 
     assert asks == [[Row(entry=gone)], []]
@@ -429,7 +429,7 @@ def test_each_location_keeps_its_own_listing(tmp_path: Path, files: dict[str, st
     Assert: only the survey of the inner folder changes what it asks for.
     """
     database, repo = survey_files(tmp_path, files)
-    first = [row.entry for row in build_tools(database).list_inventory(str(repo / inner))]
+    first = [row.entry for row in build_tools(database).list_inventory(str(repo / inner)).result]
     (repo / inner / gone).unlink()
 
     build_tools(database).list_inventory(str(repo))
@@ -475,12 +475,12 @@ def test_an_open_database_in_the_location_is_never_listed(tmp_path: Path, files:
     """
     repo = tmp_path / "repo"
     write_files(repo, files)
-    first = build_tools(repo / database).list_inventory(str(repo))
+    first = build_tools(repo / database).list_inventory(str(repo)).result
     asks = [build_tools(repo / database).tag_inventory(str(repo), [])]
     store = open_store(repo / database)
     try:
         side = sorted(path.name for path in (repo / database).parent.glob(f"{Path(database).name}-*"))
-        second = build_tools(repo / database).list_inventory(str(repo))
+        second = build_tools(repo / database).list_inventory(str(repo)).result
     finally:
         store.database.close()
     asks.append(build_tools(repo / database).tag_inventory(str(repo), []))

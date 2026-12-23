@@ -11,7 +11,7 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, ValidationError
 
-from agent_skills_mcp.atlas.git import GitMissing, GitRefused, list_files
+from agent_skills_mcp.atlas.git import GitMissing, GitRefused, find_listing
 from agent_skills_mcp.atlas.inventory import Reason, Row
 from agent_skills_mcp.atlas.listing import DatabaseLocation
 from agent_skills_mcp.atlas.records import Change, StringValue
@@ -95,7 +95,7 @@ def set_format_version(repo: Path, version: str) -> None:
 
 
 def survey_entries(database: Path, location: Path) -> list[str]:
-    return [row.entry for row in build_tools(database).list_inventory(str(location))]
+    return [row.entry for row in build_tools(database).list_inventory(str(location)).result]
 
 
 def build_contents(names: Iterable[str]) -> dict[str, str]:
@@ -126,7 +126,7 @@ def test_lists_every_file_sorted(tmp_path: Path, files: dict[str, str], expected
     reason yet.
     """
     database, repo = create_location(tmp_path, files)
-    assert build_tools(database).list_inventory(str(repo)) == [Row(entry=entry) for entry in expected]
+    assert build_tools(database).list_inventory(str(repo)).result == [Row(entry=entry) for entry in expected]
 
 
 @pytest.mark.parametrize(
@@ -462,7 +462,7 @@ def test_mount_inside_repository_listed_as_plain_folder(
         mode, inode, device, *rest = folder.stat()
         return os.stat_result((mode, inode, device + folder.is_relative_to(repo / mount), *rest))
 
-    assert list_files(repo / inner, report_mount) == expected
+    assert find_listing(repo / inner, report_mount).files == set(expected)
 
 
 @pytest.mark.parametrize(
@@ -697,7 +697,7 @@ def test_location_may_be_a_file(tmp_path: Path, files: dict[str, str], location:
     Assert: the listing is the file itself as entry ".", the tag lands, and no ignore rule applies.
     """
     database, repo = create_location(tmp_path, files)
-    [row] = build_tools(database).list_inventory(str(repo / location))
+    [row] = build_tools(database).list_inventory(str(repo / location)).result
     assert row.reason is None
     assert build_tools(database).tag_inventory(str(repo / location), [Tag(entry=row.entry, reason=reason)]).done
     assert read_inventory(database, repo / location) == [Row(entry=row.entry, reason=reason)]
@@ -733,7 +733,7 @@ def test_whole_reply_stores_every_reason(tmp_path: Path, reasons: dict[str, Reas
     database, repo = create_location(tmp_path, build_contents(reasons))
     build_tools(database).list_inventory(str(repo))
     assert build_tools(database).tag_inventory(str(repo), build_tags(reasons)) == Checked(
-        done=True, missing=[], extra=[], repeated=[]
+        done=True, missing=[], extra=[], repeated=[], unopened=[]
     )
     store = open_store(database)
     source = store.places.find_source(repo.resolve())
@@ -761,10 +761,10 @@ def test_missing_named_then_asked_again(tmp_path: Path, first: dict[str, Reason]
     database, repo = create_location(tmp_path, build_contents([*first, *rest]))
     build_tools(database).list_inventory(str(repo))
     assert build_tools(database).tag_inventory(str(repo), build_tags(first)) == Checked(
-        done=False, missing=sorted(rest), extra=[], repeated=[]
+        done=False, missing=sorted(rest), extra=[], repeated=[], unopened=[]
     )
     assert build_tools(database).tag_inventory(str(repo), build_tags(rest)) == Checked(
-        done=True, missing=[], extra=[], repeated=[]
+        done=True, missing=[], extra=[], repeated=[], unopened=[]
     )
     assert read_inventory(database, repo) == sorted(build_rows({**first, **rest}), key=lambda row: row.entry)
 
@@ -785,7 +785,7 @@ def test_extra_named_and_not_stored(tmp_path: Path, listed: dict[str, Reason], g
     database, repo = create_location(tmp_path, build_contents(listed))
     build_tools(database).list_inventory(str(repo))
     checked = build_tools(database).tag_inventory(str(repo), build_tags({**listed, **ghosts}))
-    assert checked == Checked(done=True, missing=[], extra=sorted(ghosts), repeated=[])
+    assert checked == Checked(done=True, missing=[], extra=sorted(ghosts), repeated=[], unopened=[])
     assert read_inventory(database, repo) == build_rows(dict(listed))
 
 
@@ -813,7 +813,7 @@ def test_already_filled_row_is_extra(
     build_tools(database).list_inventory(str(repo))
     build_tools(database).tag_inventory(str(repo), build_tags(earlier))
     checked = build_tools(database).tag_inventory(str(repo), [*build_tags(again), *build_tags(rest)])
-    assert checked == Checked(done=True, missing=[], extra=sorted(again), repeated=[])
+    assert checked == Checked(done=True, missing=[], extra=sorted(again), repeated=[], unopened=[])
     assert read_inventory(database, repo) == sorted(build_rows({**earlier, **rest}), key=lambda row: row.entry)
 
 
@@ -844,7 +844,7 @@ def test_repeated_entry_not_stored_and_asked_again(
     database, repo = create_location(tmp_path, build_contents([entry, *rest]))
     build_tools(database).list_inventory(str(repo))
     checked = build_tools(database).tag_inventory(str(repo), [*repeated, *build_tags(rest)])
-    assert checked == Checked(done=False, missing=[entry], extra=[], repeated=[entry])
+    assert checked == Checked(done=False, missing=[entry], extra=[], repeated=[entry], unopened=[])
     assert read_inventory(database, repo) == sorted(build_rows({entry: None, **rest}), key=lambda row: row.entry)
 
 
@@ -907,14 +907,14 @@ def test_second_survey_lists_new_files_and_keeps_tags(
     build_tools(database).tag_inventory(str(repo), build_tags(reasons))
     write_files(repo, build_contents(added))
 
-    listed = build_tools(database).list_inventory(str(repo / spelling))
+    listed = build_tools(database).list_inventory(str(repo / spelling)).result
 
     assert listed == build_rows(dict.fromkeys(added))
     assert read_inventory(database, repo) == sorted(
         build_rows({**reasons, **dict.fromkeys(added)}), key=lambda row: row.entry
     )
     assert build_tools(database).tag_inventory(str(repo), build_tags(added)) == Checked(
-        done=True, missing=[], extra=[], repeated=[]
+        done=True, missing=[], extra=[], repeated=[], unopened=[]
     )
 
 
@@ -1074,7 +1074,7 @@ def test_tools_round_trip(
     form, refused, checked = asyncio.run(run_round_trip(repo, [dict(good, reason=bad_reason)], [good]))
     assert form == {form_key: [trim_value(Row(entry=entry).model_dump(mode="json"))]}
     assert refused
-    assert checked == trim_value(Checked(done=True, missing=[], extra=[], repeated=[]).model_dump())
+    assert checked == trim_value(Checked(done=True, missing=[], extra=[], repeated=[], unopened=[]).model_dump())
     assert read_inventory(database, repo) == [Row(entry=entry, reason=reason)]
 
 

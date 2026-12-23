@@ -1,10 +1,14 @@
 import json
+import os
 import sqlite3
+import stat
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import TypeAdapter
 
 from agent_skills_mcp.atlas import git
+from agent_skills_mcp.atlas.records import Closed
 from agent_skills_mcp.atlas.rows import fetch_rows, require_text
 from agent_skills_mcp.models.base import expand_home
 
@@ -21,6 +25,22 @@ class DatabaseLocation(ValueError):
         self.location = location
 
 
+class ClosedRules(PermissionError):
+    def __init__(self, paths: list[Path]) -> None:
+        super().__init__(paths)
+        self.paths = paths
+
+
+class Walked(Closed):
+    folders: list[Path]
+    closed: list[Path]
+
+
+class Entries(Closed):
+    entries: list[str]
+    unopened: list[str]
+
+
 def resolve_location(location: Path) -> Path:
     return expand_home(location).resolve()
 
@@ -31,15 +51,74 @@ def list_database_files(database: Path) -> frozenset[Path]:
     )
 
 
-def list_entries(root: Path, database: Path) -> list[str]:
+def is_present(path: Path) -> bool:
+    try:
+        mode = path.lstat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return stat.S_ISREG(mode) or stat.S_ISLNK(mode)
+
+
+def walk_folders(root: Path, skipped: frozenset[Path]) -> Walked:
+    folders: list[Path] = []
+    closed: list[Path] = []
+
+    def keep_closed(error: OSError) -> None:
+        match error:
+            case FileNotFoundError() | NotADirectoryError():
+                pass
+            case _:
+                closed.append(Path(error.filename))
+
+    if skipped.isdisjoint((root, *root.parents)):
+        for name, inside, _ in os.walk(root, onerror=keep_closed):
+            folder = Path(name)
+            folders.append(folder)
+            inside[:] = [each for each in inside if each != ".git" and folder / each not in skipped]
+    return Walked(folders=folders, closed=closed)
+
+
+def list_closed_rules(folders: Sequence[Path]) -> list[Path]:
+    closed: list[Path] = []
+    for rules in (folder / ".gitignore" for folder in folders):
+        try:
+            if stat.S_ISREG(rules.lstat().st_mode):
+                rules.open("rb").close()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            closed.append(rules)
+    return closed
+
+
+def list_folder_entries(root: Path, own: frozenset[Path]) -> Entries:
+    listing = git.find_listing(root)
+    if above := list_closed_rules([each for each in (root, *root.parents) if each.is_relative_to(listing.top)]):
+        raise ClosedRules(above)
+    walked = walk_folders(root, listing.repositories | listing.ignored)
+    rules = list_closed_rules(walked.folders)
+    closed = {*walked.closed, *(each.parent for each in rules)}
+    return Entries(
+        entries=sorted(
+            entry
+            for entry in listing.files
+            if closed.isdisjoint((root / entry).parents) and root / entry not in own and is_present(root / entry)
+        ),
+        unopened=sorted(each.relative_to(root).as_posix() for each in {*closed, *rules}),
+    )
+
+
+def list_entries(root: Path, database: Path) -> Entries:
     own = list_database_files(database)
     match root.is_dir():
         case True:
-            return [entry for entry in git.list_files(root) if root / entry not in own]
+            return list_folder_entries(root, own)
         case False if root in own:
             raise DatabaseLocation(root)
         case False if root.is_file():
-            return ["."]
+            return Entries(entries=["."], unopened=[])
         case _:
             raise NoLocation(root)
 
@@ -51,13 +130,20 @@ class ListingStore:
     def get_schema(self) -> str:
         return """
     CREATE TABLE IF NOT EXISTS latest_listing (location TEXT PRIMARY KEY, entries TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS unopened (
+        location TEXT NOT NULL,
+        path TEXT NOT NULL,
+        PRIMARY KEY (location, path)
+    ) STRICT;
     """
 
-    def record_listing(self, root: Path, listed: list[str]) -> None:
+    def record_listing(self, root: Path, listed: list[str], unopened: list[str]) -> None:
         self.connection.execute(
             "INSERT OR REPLACE INTO latest_listing VALUES (?, ?)",
             (root.as_uri(), json.dumps(listed, ensure_ascii=False)),
         )
+        self.connection.execute("DELETE FROM unopened WHERE location = ?", (root.as_uri(),))
+        self.connection.executemany("INSERT INTO unopened VALUES (?, ?)", [(root.as_uri(), path) for path in unopened])
 
     def read_latest_listing(self, root: Path) -> set[str] | None:
         match fetch_rows(self.connection, "SELECT entries FROM latest_listing WHERE location = ?", root.as_uri()):
@@ -65,3 +151,11 @@ class ListingStore:
                 return set(TypeAdapter(list[str]).validate_json(require_text(found)))
             case _:
                 return None
+
+    def read_unopened(self, root: Path) -> list[str]:
+        return [
+            require_text(path)
+            for (path,) in fetch_rows(
+                self.connection, "SELECT path FROM unopened WHERE location = ? ORDER BY path", root.as_uri()
+            )
+        ]

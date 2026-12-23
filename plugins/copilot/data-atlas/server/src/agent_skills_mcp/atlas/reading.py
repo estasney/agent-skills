@@ -17,6 +17,11 @@ class State(Enum):
     UNREADABLE = "unreadable"
 
 
+class Contents(Closed):
+    read: dict[str, bytes]
+    unopened: list[str]
+
+
 def find_line_number(whole: str, offset: int) -> int:
     return whole.count("\n", 0, offset) + 1
 
@@ -27,6 +32,19 @@ def read_content(path: Path) -> bytes:
             return os.fsencode(os.readlink(path))
         case False:
             return path.read_bytes()
+
+
+def read_contents(root: Path, entries: list[str]) -> Contents:
+    read: dict[str, bytes] = {}
+    unopened: list[str] = []
+    for entry in entries:
+        try:
+            read[entry] = read_content(root / entry)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            unopened.append(entry)
+    return Contents(read=read, unopened=unopened)
 
 
 def is_utf8(data: bytes) -> bool:

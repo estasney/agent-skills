@@ -7,7 +7,7 @@ from agent_skills_mcp.atlas.ids import IdStore
 from agent_skills_mcp.atlas.inventory import Row, build_claim
 from agent_skills_mcp.atlas.listing import ListingStore, list_entries
 from agent_skills_mcp.atlas.places import Places, build_inventory_terms
-from agent_skills_mcp.atlas.reading import FileReader, SurveyedFile, read_content
+from agent_skills_mcp.atlas.reading import FileReader, SurveyedFile, read_contents
 from agent_skills_mcp.atlas.records import (
     Claim,
     Closed,
@@ -61,8 +61,13 @@ def list_directories(listed: list[str]) -> list[PurePosixPath]:
     )
 
 
+class Survey(Closed):
+    result: list[Row]
+    unopened: list[str]
+
+
 class Surveyed(Closed):
-    source: EntityId
+    source: EntityId | None
     files: list[SurveyedFile]
 
 
@@ -83,19 +88,22 @@ class Surveyor:
         self.reader = reader
         self.listings = listings
 
-    def survey(self, root: Path, database: Path, now: datetime) -> list[Row]:
-        listed = list_entries(root, database)
-        contents = {entry: read_content(root / entry) for entry in listed}
+    def survey(self, root: Path, database: Path, now: datetime) -> Survey:
+        found = list_entries(root, database)
+        contents = read_contents(root, found.entries)
+        unopened = sorted([*found.unopened, *contents.unopened])
         run = self.ids.ensure_reference(build_server_agent(), root.as_uri())
-        match listed:
-            case ["."]:
-                surveyed = self.survey_file(root, contents["."], run, now)
+        match found.entries, contents.read:
+            case ["."], {".": data}:
+                surveyed = self.survey_file(root, data, run, now)
+            case ["."], _:
+                surveyed = Surveyed(source=self.places.find_source(root), files=[])
             case _:
-                surveyed = self.survey_folder(root, contents, run, now)
+                surveyed = self.survey_folder(root, contents.read, run, now)
         self.reader.record_text(root, surveyed.files)
-        self.listings.record_listing(root, listed)
-        blank = self.places.list_untagged(surveyed.source)
-        return [Row(entry=entry) for entry in listed if entry in blank]
+        self.listings.record_listing(root, list(contents.read), unopened)
+        blank = set[str]() if surveyed.source is None else self.places.list_untagged(surveyed.source)
+        return Survey(result=[Row(entry=entry) for entry in contents.read if entry in blank], unopened=unopened)
 
     def survey_file(self, root: Path, data: bytes, run: str, now: datetime) -> Surveyed:
         file = self.place_entry(

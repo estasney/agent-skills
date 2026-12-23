@@ -15,7 +15,7 @@ from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, RemovedEntity
 from agent_skills_mcp.atlas.git import GitMissing, GitRefused
 from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import NothingLeft
-from agent_skills_mcp.atlas.listing import DatabaseLocation, NoLocation
+from agent_skills_mcp.atlas.listing import ClosedRules, DatabaseLocation, NoLocation
 from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished
@@ -198,6 +198,8 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
             return build_refusal("location", arguments, error, read_accepted(("location",), schema))
         case DatabaseLocation():
             return build_refusal("location", arguments, error, "a folder or file other than the database")
+        case ClosedRules():
+            return build_refusal("location", arguments, error, "it again after this server can open them")
         case GitRefused() | GitMissing():
             return build_refusal("location", arguments, error, "a folder that git can read")
         case NothingLeft():

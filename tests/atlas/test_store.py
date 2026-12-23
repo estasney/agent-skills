@@ -965,7 +965,9 @@ def test_parallel_surveys_of_one_location_make_one_entity_per_path(
         outcomes = list(workers.map(build_tools(database).list_inventory, [str(repo)] * processes))
 
     store = open_store(database)
-    assert outcomes == [[Row(entry=entry) for entry in sorted({**surveyed, **added})]] * processes
+    assert [each.result for each in outcomes] == [
+        [Row(entry=entry) for entry in sorted({**surveyed, **added})]
+    ] * processes
     assert len(store.statements.find_subjects(Start.LOCATION, StringValue(value=repo.resolve().as_uri()))) == 1
     assert sorted(
         label

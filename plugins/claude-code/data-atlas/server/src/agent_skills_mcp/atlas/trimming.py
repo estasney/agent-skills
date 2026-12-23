@@ -32,14 +32,18 @@ def trim_result(result: ToolResult) -> ToolResult:
         case [] if not result.is_error:
             found = []
         case [mt.TextContent(text=text)] if not result.is_error:
-            found = trim_value(TypeAdapter(JsonValue).validate_json(text))
+            found = TypeAdapter(JsonValue).validate_json(text)
         case _:
             return result
     match found:
         case dict():
-            data = found
+            data = {
+                key: kept
+                for key, item in found.items()
+                if not is_droppable(kept := trim_value(item)) or key == "result"
+            }
         case _:
-            data = {"result": found}
+            data = {"result": trim_value(found)}
     return ToolResult(
         content=json.dumps(data, ensure_ascii=False, separators=(",", ":")),
         structured_content=data,

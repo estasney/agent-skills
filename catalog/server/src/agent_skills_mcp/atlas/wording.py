@@ -31,7 +31,7 @@ from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, Redirected, Remo
 from agent_skills_mcp.atlas.git import GitMissing, GitRefused
 from agent_skills_mcp.atlas.ids import UnknownEntity, UnknownReference
 from agent_skills_mcp.atlas.leasing import NothingLeft
-from agent_skills_mcp.atlas.listing import DatabaseLocation, NoLocation
+from agent_skills_mcp.atlas.listing import ClosedRules, DatabaseLocation, NoLocation
 from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished
@@ -97,6 +97,8 @@ def describe_location(error: Exception) -> str | None:
             return str(error)
         case NotSurveyed(location=location):
             return f"{location} has not been surveyed"
+        case ClosedRules(paths=paths):
+            return f"This server cannot open {' and '.join(str(path) for path in paths)}, so it cannot tell what git ignores"
         case GitMissing(location=location):
             return f"git is not installed, so {location} cannot be listed"
         case GitRefused(location=location, code=code, output=output):

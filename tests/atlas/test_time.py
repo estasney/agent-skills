@@ -45,7 +45,7 @@ def list_changes(database: Path) -> list[Change]:
 def tag_every_file(tools: AtlasTools, location: Path) -> None:
     tools.tag_inventory(
         str(location),
-        [Tag(entry=each.entry, reason=next(iter(Reason))) for each in tools.list_inventory(str(location))],
+        [Tag(entry=each.entry, reason=next(iter(Reason))) for each in tools.list_inventory(str(location)).result],
     )
 
 

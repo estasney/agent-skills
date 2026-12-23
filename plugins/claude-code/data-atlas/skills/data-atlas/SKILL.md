@@ -8,6 +8,7 @@ allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_inventory_l
 
 1. Survey the location with `atlas_inventory_list`.
 2. Give each listed entry its reason with `atlas_inventory_tag`. Repeat until the reply says `done`.
+3. Name each path in `unopened` to the person. Data Atlas has nothing new from these paths until the person opens them and you survey the location again.
 
 ## Workers
 
