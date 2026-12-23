@@ -10,14 +10,13 @@ from agent_skills_mcp.atlas.mcp import (
     count_ranges,
     get_entities,
     lease_range,
-    list_inventory,
     merge_entities,
     search_entities,
 )
 from agent_skills_mcp.atlas.records import build_server_agent
 
 from .reads import write_edits
-from .tools import open_store, run_tool
+from .tools import open_store, run_tool, survey_location
 
 
 def create_entities(database: Path, names: list[tuple[str, str]]) -> list[str]:
@@ -99,7 +98,7 @@ def test_range_leased_during_status_is_counted_as_it_was(
     database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
     location.mkdir()
     (location / name).write_text(text, encoding="utf-8")
-    run_tool(database, list_inventory, str(location))
+    survey_location(database, str(location))
     run_once_after(monkeypatch, counting, chunks.list_cut_versions.__name__, lambda: run_tool(database, lease_range))
 
     result = run_tool(database, count_ranges)

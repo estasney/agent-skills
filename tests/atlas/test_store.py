@@ -2,8 +2,6 @@ import itertools
 import multiprocessing
 import os
 import signal
-import subprocess
-import sys
 import time
 import typing
 from collections.abc import Callable
@@ -61,7 +59,7 @@ from .reads import (
     rebuild,
     write_edits,
 )
-from .tools import call_store, open_store, run_tool
+from .tools import call_store, open_store, run_export, run_tool, survey_location
 
 type Scalar = StringValue | DecimalValue | DateTimeValue
 type Value = EntityValue | Scalar
@@ -140,16 +138,15 @@ def test_starting_properties_and_classes(tmp_path: Path, expected: list[tuple[st
     assert not any(call_store(store, is_removed, entity) for entity in call_store(store, list_entities))
 
 
-@pytest.mark.parametrize("other_base", ["urn:other:", "https://example.org/atlas/"])
-def test_reopen_keeps_base_and_creates_nothing(tmp_path: Path, other_base: str) -> None:
+def test_reopen_keeps_base_and_creates_nothing(tmp_path: Path) -> None:
     """
     Arrange: a store created with the default base IRI.
-    Act: open it again and pass a different base IRI.
+    Act: open it again.
     Assert: the base IRI is unchanged, and no new changes are written.
     """
     store = open_store(tmp_path / "atlas.sqlite3")
     base = call_store(store, require_setting, "base")
-    again = open_store(tmp_path / "atlas.sqlite3", base=other_base)
+    again = open_store(tmp_path / "atlas.sqlite3")
     assert call_store(again, require_setting, "base") == base
     assert len(call_store(again, log.list_changes)) == len(Start)
 
@@ -674,7 +671,7 @@ def test_export_shape(tmp_path: Path, files: dict[str, str], entry: str, reason:
     and material, and no ranks.
     """
     database, repo = write_repository(tmp_path, files)
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
     run_tool(database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason)])
     store = open_store(database)
     graph = call_store(store, build_graph)
@@ -761,7 +758,7 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         written[name] = data
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
     store = open_store(database)
     [source] = call_store(store, find_subjects, Start.LOCATION, StringValue(value=repo.resolve().as_uri()))
 
@@ -899,6 +896,7 @@ def test_parallel_surveys_of_one_location_make_one_entity_per_path(
     Assert: every survey lists every file, and the store has one source and one entity per path.
     """
     database, repo = write_repository(tmp_path, surveyed)
+    open_store(database)
     if surveyed:
         run_tool(database, list_inventory, str(repo))
     write_repository(tmp_path, added)
@@ -918,42 +916,19 @@ def test_parallel_surveys_of_one_location_make_one_entity_per_path(
     ) == [str(repo.resolve() / path) for path in paths]
 
 
-@pytest.mark.parametrize(
-    ("files", "command", "syntax", "variable"),
-    [
-        pytest.param(
-            {"a.py": "a"},
-            ["-m", "agent_skills_mcp.atlas.export_command"],
-            "turtle",
-            "DATA_ATLAS_DATABASE",
-            id="one-file",
-        ),
-        pytest.param(
-            {"a b/c.md": "c", "d.py": "d"},
-            ["-m", "agent_skills_mcp.atlas.export_command"],
-            "turtle",
-            "DATA_ATLAS_DATABASE",
-            id="space-in-path",
-        ),
-    ],
-)
-def test_export_command_writes_turtle(
-    tmp_path: Path, files: dict[str, str], command: list[str], syntax: str, variable: str
-) -> None:
+@pytest.mark.parametrize("files", [{"a.py": "a"}, {"a b/c.md": "c", "d.py": "d"}], ids=["one-file", "space-in-path"])
+@pytest.mark.parametrize(("syntax", "variable"), [("turtle", "DATA_ATLAS_DATABASE")])
+def test_export_command_writes_turtle(tmp_path: Path, files: dict[str, str], syntax: str, variable: str) -> None:
     """
     Arrange: a surveyed directory, and DATA_ATLAS_DATABASE set to its database.
     Act: run the export command.
     Assert: it writes Turtle that holds the same triples as the export.
     """
     database, repo = write_repository(tmp_path, files)
-    run_tool(database, list_inventory, str(repo))
-    done = subprocess.run(
-        [sys.executable, *command],
-        capture_output=True,
-        check=True,
-        text=True,
-        env={**os.environ, variable: str(database)},
-    )
+    survey_location(database, str(repo))
+
+    done = run_export({variable: str(database)})
+
     graph = rdflib.Graph().parse(data=done.stdout, format=syntax)
     assert isomorphic(graph, call_store(open_store(database), build_graph))
 
@@ -1011,7 +986,7 @@ def test_tag_reference_names_the_model(
     file.
     """
     database, repo = write_repository(tmp_path, files)
-    run_tool(database, list_inventory, str(repo))
+    survey_location(database, str(repo))
     run_tool(database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason)])
     references = call_store(open_store(database), list_references)
     assert [(each.agent, each.material) for each in references] == [

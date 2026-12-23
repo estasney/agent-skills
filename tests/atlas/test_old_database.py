@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas import log, preparing
+from agent_skills_mcp.atlas import log, opening
 from agent_skills_mcp.atlas.counting import Counts
 from agent_skills_mcp.atlas.db import BrokenKey
 from agent_skills_mcp.atlas.editing import Create
@@ -656,13 +656,13 @@ def parametrize_failing_steps() -> pytest.MarkDecorator:
 
 
 def fail_after_step(patched: pytest.MonkeyPatch, step: str) -> None:
-    original = getattr(preparing, step)
+    original = getattr(opening, step)
 
     def fail_after(*args: object) -> None:
         original(*args)
         raise OSError
 
-    patched.setattr(preparing, step, fail_after)
+    patched.setattr(opening, step, fail_after)
 
 
 @pytest.mark.parametrize("script", ["old_database.sql", "before_alembic.sql"])

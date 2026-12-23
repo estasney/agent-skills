@@ -7,9 +7,11 @@ ignores:
   - plugins/**
   - catalog/skills/jb-db-parser/**
   - catalog/server/src/agent_skills_mcp/atlas/db.py
+  - catalog/server/src/agent_skills_mcp/atlas/ddl.py
   - catalog/server/src/agent_skills_mcp/atlas/ownership.py
   - catalog/server/src/agent_skills_mcp/atlas/migrations/**
   - tests/atlas/test_old_database.py
+  - tests/atlas/test_opening.py
   - tests/atlas/test_structure.py
 utils:
   driver:

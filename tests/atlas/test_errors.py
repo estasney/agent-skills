@@ -12,15 +12,16 @@ from agent_skills_mcp.atlas.editing import EmptyEntity, UnknownStatement
 from agent_skills_mcp.atlas.entities import Redirected
 from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import Leased
-from agent_skills_mcp.atlas.mcp import lease_range, list_inventory
+from agent_skills_mcp.atlas.mcp import lease_range
 from agent_skills_mcp.atlas.ownership import DatabaseSigns, ForeignDatabase
 from agent_skills_mcp.atlas.tools import read_first_sentence, read_tool_texts
 from agent_skills_mcp.atlas.wording import describe_error
+from agent_skills_mcp.models.settings import describe_atlas_database
 from agent_skills_mcp.problems import Problem
 from tests.replies import join_text
 
 from .reads import create_foreign_table, list_items, read_inventory
-from .tools import build_environment_server, run_tool
+from .tools import build_environment_server, run_tool, survey_location
 
 
 def fill_template(template: JsonValue, values: dict[str, JsonValue]) -> JsonValue:
@@ -59,7 +60,7 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
     location.mkdir()
     (location / name).write_text(text)
     (tmp_path / "elsewhere").mkdir()
-    run_tool(database, list_inventory, str(location))
+    survey_location(database, str(location))
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     got: Leased = run_tool(database, lease_range)
     return {
@@ -70,6 +71,7 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
         "<text file>": str(location / name),
         "<range>": got.range,
         "<directives>": read_parameter_text("mark", "directives"),
+        "<accepted>": describe_atlas_database(),
     }
 
 
@@ -365,21 +367,17 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     [
         pytest.param(
             "",
-            "- atlas_database is missing. Use the path of a Data Atlas database file or of one that "
-            "does not exist yet.",
+            "- atlas_database is missing. Use <accepted>.",
             id="not set",
         ),
         pytest.param(
             "<elsewhere>",
-            '- atlas_database is "<elsewhere>". <elsewhere> is a folder. '
-            "Use the path of a Data Atlas database file or of one that does not exist yet.",
+            '- atlas_database is "<elsewhere>". <elsewhere> is a folder. Use <accepted>.',
             id="a folder",
         ),
         pytest.param(
             "<text file>",
-            '- atlas_database is "<text file>". <text file> is not a SQLite '
-            "database file. Use the path of a Data Atlas database file or of one that does not "
-            "exist yet.",
+            '- atlas_database is "<text file>". <text file> is not a SQLite database file. Use <accepted>.',
             id="not a database",
         ),
     ],
@@ -416,8 +414,7 @@ def test_a_bad_database_setting_is_one_plain_line(
     "line",
     [
         '- atlas_database is "<other>". <other> is a SQLite database of another program. It has no '
-        "application id. It has no Data Atlas base setting. Its tables and indexes are notes. Use the path "
-        "of a Data Atlas database file or of one that does not exist yet."
+        "application id. It has no Data Atlas base setting. Its tables and indexes are notes. Use <accepted>."
     ],
 )
 @pytest.mark.parametrize(("tool", "arguments"), [("inventory_list", {"location": "<location>"}), ("status", {})])
@@ -447,7 +444,7 @@ def test_a_database_of_another_program_is_one_plain_line(
     assert failed, f"{tool} accepted a database of another program"
     assert (
         message
-        == f"The call is refused and nothing changed. It has 1 problem.\n{fill_line(line, {'<other>': str(other.resolve())})}"
+        == f"The call is refused and nothing changed. It has 1 problem.\n{fill_line(line, {**values, '<other>': str(other.resolve())})}"
     )
 
 

@@ -14,7 +14,6 @@ from agent_skills_mcp.atlas.mcp import (
     get_entities,
     get_mentions,
     lease_range,
-    list_inventory,
     mark_range,
     merge_entities,
     resolve_range,
@@ -25,7 +24,7 @@ from agent_skills_mcp.atlas.vocabulary import Start
 from tests.replies import join_text
 
 from .reads import apply_edits, list_rows, read_history, rebuild, write_edits
-from .tools import build_environment_server, call_store, open_store, run_tool
+from .tools import build_environment_server, call_store, open_store, run_tool, survey_location
 
 
 def create_entities(database: Path, edits: list[Create]) -> list[str]:
@@ -58,7 +57,7 @@ def create_mentioned_entities(folder: Path, names: list[str], description: str) 
     database, location = folder / "atlas.sqlite3", folder / "repo"
     location.mkdir()
     (location / "names.txt").write_text(" ".join(names), encoding="utf-8")
-    run_tool(database, list_inventory, str(location))
+    survey_location(database, str(location))
     leased = run_tool(database, lease_range)
     items = run_tool(database, mark_range, leased.range, [f"text={name}" for name in names])
     run_tool(database, commit_range, leased.range)
@@ -369,7 +368,7 @@ def test_a_refused_merge_names_each_bad_id_and_changes_no_table(
     database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
     location.mkdir()
     (location / name).write_text(name, encoding="utf-8")
-    run_tool(database, list_inventory, str(location))
+    survey_location(database, str(location))
     create_entities(database, entities)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     before = dump_tables(database)

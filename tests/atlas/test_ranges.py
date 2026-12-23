@@ -17,12 +17,12 @@ from agent_skills_mcp.atlas.counting import Counts
 from agent_skills_mcp.atlas.directives import Refused
 from agent_skills_mcp.atlas.leasing import Leased, NothingLeft
 from agent_skills_mcp.atlas.marking import MarkClosed
-from agent_skills_mcp.atlas.mcp import commit_range, count_ranges, lease_range, list_inventory, mark_range
+from agent_skills_mcp.atlas.mcp import commit_range, count_ranges, lease_range, mark_range
 from agent_skills_mcp.atlas.refusals import explain_settings
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, get_variable_name
 
 from .reads import list_items, list_rows
-from .tools import Clock, build_environment_server, call_store, open_store, run_tool
+from .tools import Clock, build_environment_server, call_store, open_store, run_tool, survey_location
 
 
 def write_files(root: Path, contents: dict[str, bytes]) -> Path:
@@ -35,7 +35,7 @@ def write_files(root: Path, contents: dict[str, bytes]) -> Path:
 def survey_files(tmp_path: Path, contents: dict[str, bytes]) -> tuple[Path, Path]:
     database = tmp_path / "atlas.sqlite3"
     location = write_files(tmp_path / "repo", contents)
-    run_tool(database, list_inventory, str(location))
+    survey_location(database, str(location))
     return database, location
 
 
@@ -153,10 +153,10 @@ def test_a_held_range_is_not_leased_again(
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    run_tool(database, lease_range, read_time=clock)
+    run_tool(database, lease_range)
 
     with pytest.raises(NothingLeft):
-        run_tool(database, lease_range, read_time=clock)
+        run_tool(database, lease_range)
 
 
 @pytest.mark.parametrize("text", ["alpha\n"])
@@ -172,10 +172,10 @@ def test_a_range_whose_lease_ended_is_leased_again_with_a_new_id(
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    first = run_tool(database, lease_range, read_time=clock)
+    first = run_tool(database, lease_range)
     clock.now += timedelta(seconds=later)
 
-    result = run_tool(database, lease_range, read_time=clock)
+    result = run_tool(database, lease_range)
 
     assert (result.text, result.path, result.stage) == (first.text, first.path, Stage.MARK)
     assert result.range != first.range
@@ -204,15 +204,15 @@ def test_a_call_with_an_ended_lease_is_refused(
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = run_tool(database, lease_range, read_time=clock)
+    leased = run_tool(database, lease_range)
     clock.now += timedelta(seconds=later)
 
     with pytest.raises(LeaseEnded):
         match call:
             case "mark":
-                run_tool(database, mark_range, leased.range, [directive], read_time=clock)
+                run_tool(database, mark_range, leased.range, [directive])
             case _:
-                run_tool(database, commit_range, leased.range, read_time=clock)
+                run_tool(database, commit_range, leased.range)
     assert count_annotations(database) == 0
 
 
@@ -237,12 +237,12 @@ def test_each_successful_call_renews_the_lease(
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = run_tool(database, lease_range, read_time=clock)
+    leased = run_tool(database, lease_range)
     clock.now += timedelta(seconds=step)
-    run_tool(database, mark_range, leased.range, [directive], read_time=clock)
+    run_tool(database, mark_range, leased.range, [directive])
     clock.now += timedelta(seconds=step)
 
-    result = run_tool(database, commit_range, leased.range, read_time=clock)
+    result = run_tool(database, commit_range, leased.range)
 
     assert result.stage == Stage.RESOLVE
 
@@ -268,14 +268,14 @@ def test_a_refused_call_does_not_renew_the_lease(
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = run_tool(database, lease_range, read_time=clock)
+    leased = run_tool(database, lease_range)
     clock.now += timedelta(seconds=step)
     with pytest.raises(Refused):
-        run_tool(database, mark_range, leased.range, [directive], read_time=clock)
+        run_tool(database, mark_range, leased.range, [directive])
     clock.now += timedelta(seconds=step)
 
     with pytest.raises(LeaseEnded):
-        run_tool(database, commit_range, leased.range, read_time=clock)
+        run_tool(database, commit_range, leased.range)
 
 
 @pytest.mark.parametrize("text", ["alpha beta\n"])
@@ -444,13 +444,13 @@ def test_a_range_redone_after_its_lease_ended_keeps_only_the_committed_marks(
     Assert: the items are the marks of the committing lease only.
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    first = run_tool(database, lease_range, read_time=clock)
-    run_tool(database, mark_range, first.range, [dropped], read_time=clock)
+    first = run_tool(database, lease_range)
+    run_tool(database, mark_range, first.range, [dropped])
     clock.now += timedelta(seconds=later)
-    second = run_tool(database, lease_range, read_time=clock)
+    second = run_tool(database, lease_range)
 
-    run_tool(database, mark_range, second.range, [redone], read_time=clock)
-    run_tool(database, commit_range, second.range, read_time=clock)
+    run_tool(database, mark_range, second.range, [redone])
+    run_tool(database, commit_range, second.range)
 
     assert [(kept.range, kept.name) for kept in list_items(database)] == [(second.range, redone.removeprefix("text="))]
 
@@ -505,13 +505,13 @@ def test_status_counts_ranges_through_the_mark_stage(
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, _ = survey_files(tmp_path, {file: text.encode()})
 
-    fresh = run_tool(database, count_ranges, read_time=clock)
-    leased = run_tool(database, lease_range, read_time=clock)
-    holding = run_tool(database, count_ranges, read_time=clock)
-    run_tool(database, commit_range, leased.range, read_time=clock)
-    committed = run_tool(database, count_ranges, read_time=clock)
+    fresh = run_tool(database, count_ranges)
+    leased = run_tool(database, lease_range)
+    holding = run_tool(database, count_ranges)
+    run_tool(database, commit_range, leased.range)
+    committed = run_tool(database, count_ranges)
     clock.now += timedelta(seconds=later)
-    ended = run_tool(database, count_ranges, read_time=clock)
+    ended = run_tool(database, count_ranges)
 
     assert [fresh, holding, committed, ended] == expected
 
@@ -566,7 +566,7 @@ def test_nested_surveys_lease_every_range(
     database = tmp_path / "atlas.sqlite3"
     root = write_files(tmp_path, contents)
     for location in locations:
-        run_tool(database, list_inventory, str(root / location))
+        survey_location(database, str(root / location))
 
     leases = lease_every_range(database)
 
@@ -588,7 +588,7 @@ def test_nested_surveys_count_no_file_as_missing(
     database = tmp_path / "atlas.sqlite3"
     root = write_files(tmp_path, contents)
     for location in locations:
-        run_tool(database, list_inventory, str(root / location))
+        survey_location(database, str(root / location))
 
     result = run_tool(database, count_ranges)
 
@@ -621,7 +621,7 @@ def test_a_second_survey_gives_ranges_to_new_text_files(
     before = lease_every_range(database)
     write_files(location, added)
 
-    run_tool(database, list_inventory, str(location))
+    survey_location(database, str(location))
 
     assert run_tool(database, count_ranges) == build_counts(len(texts), len(before), 0, 0, 0)
     assert [each.text for each in lease_every_range(database)] == texts
@@ -768,7 +768,7 @@ def test_a_symbolic_link_is_not_leased(tmp_path: Path, target: str, link: str, d
     location = write_files(tmp_path / "repo", {target: data})
     (location / link).symlink_to(location / target)
     database = tmp_path / "atlas.sqlite3"
-    run_tool(database, list_inventory, str(location))
+    survey_location(database, str(location))
 
     result = [each.path for each in lease_every_range(database)]
 

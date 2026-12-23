@@ -11,15 +11,14 @@ from sqlalchemy.dialects import sqlite
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.columns import JSONSQLAdapter
-from agent_skills_mcp.atlas.db import execute_each, get_atlas_engine
-from agent_skills_mcp.atlas.mcp import count_ranges, lease_range, list_inventory
-from agent_skills_mcp.atlas.preparing import NoDatabase
+from agent_skills_mcp.atlas.db import build_engine, execute_each
+from agent_skills_mcp.atlas.mcp import count_ranges, lease_range
+from agent_skills_mcp.atlas.opening import NoDatabase, require_database
 from agent_skills_mcp.atlas.records import Agent
-from agent_skills_mcp.atlas.settings import DatabaseSettings
 
 from .reads import list_rows
 from .test_answers import call_tool, survey_files
-from .tools import call_store, open_store, run_tool
+from .tools import call_store, open_store, run_tool, survey_location
 
 
 @pytest.mark.parametrize("contents", [{"f.txt": "see ledger\n"}])
@@ -27,11 +26,16 @@ from .tools import call_store, open_store, run_tool
 @pytest.mark.parametrize(
     ("tool", "arguments", "said"),
     [
-        pytest.param("lease_range", {}, "Error calling tool 'lease_range': database is locked", id="lease"),
+        pytest.param(
+            "lease_range",
+            {},
+            "Error calling tool 'lease_range': {database} cannot be used. database is locked",
+            id="lease",
+        ),
         pytest.param(
             "merge_entities",
             {"entities": ["Q3", "Q4"]},
-            "Error calling tool 'merge_entities': database is locked",
+            "Error calling tool 'merge_entities': {database} cannot be used. database is locked",
             id="merge",
         ),
     ],
@@ -48,7 +52,7 @@ def test_a_call_on_a_locked_database_ends_with_the_words_of_sqlite(
     """
     Arrange: a surveyed folder, another call that holds the write lock, and a short wait for it.
     Act: call a writing tool through the MCP server.
-    Assert: the reply is an error that has no SQL in it.
+    Assert: the reply is an error with the path and no SQL.
     """
     database, _ = survey_files(tmp_path, contents)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
@@ -57,26 +61,27 @@ def test_a_call_on_a_locked_database_ends_with_the_words_of_sqlite(
     with open_store(database).begin():
         failed, _, message = call_tool(tool, arguments)
 
-    assert (failed, message) == (True, said)
+    assert (failed, message) == (True, said.format(database=database))
 
 
 @pytest.mark.parametrize(("name", "table", "column"), [("other.sqlite3", "setting", "body")])
-@pytest.mark.parametrize("said", ["Error calling tool 'status': no such column: setting.name"])
+@pytest.mark.parametrize(
+    "said", ["Error calling tool 'status': {database} cannot be used. no such column: setting.name"]
+)
 def test_a_foreign_table_with_a_name_of_ours_ends_with_the_words_of_sqlite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, table: str, column: str, said: str
 ) -> None:
     """
     Arrange: a database of another program that has a table named setting with other columns.
     Act: call a tool on it through the MCP server.
-    Assert: the reply is an error that has no SQL in it.
+    Assert: the reply is an error with the path and no SQL.
     """
-    settings = DatabaseSettings(database=tmp_path / name)
-    Table(table, MetaData(), Column(column, Text)).create(get_atlas_engine(settings))
+    Table(table, MetaData(), Column(column, Text)).create(build_engine(tmp_path / name, "rwc", 60))
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(tmp_path / name))
 
     failed, _, message = call_tool("status", {})
 
-    assert (failed, message) == (True, said)
+    assert (failed, message) == (True, said.format(database=tmp_path / name))
 
 
 @pytest.mark.parametrize("contents", [{"f.txt": "see ledger\n"}])
@@ -110,7 +115,7 @@ def test_a_folder_name_with_special_characters_holds_a_database(
     (location / name).write_text(text, encoding="utf-8")
     database = tmp_path / folder / "atlas.sqlite3"
 
-    run_tool(database, list_inventory, str(location))
+    survey_location(database, str(location))
 
     assert database.is_file()
     assert run_tool(database, lease_range).text == text
@@ -128,6 +133,22 @@ def test_a_refused_call_makes_no_file_and_no_folder(tmp_path: Path, folder: str,
         run_tool(tmp_path / folder / "atlas.sqlite3", tool)
 
     assert not (tmp_path / folder).exists()
+
+
+@pytest.mark.parametrize(("folder", "name"), [("held", "atlas.sqlite3")])
+def test_a_database_in_a_closed_folder_is_not_called_missing(
+    user_path: Path, close_path: Callable[[Path], Callable[[], None]], folder: str, name: str
+) -> None:
+    """
+    Arrange: a database in a closed folder.
+    Act: require the database.
+    Assert: the answer is the refusal of the system, not that the database is missing.
+    """
+    open_store(user_path / folder / name)
+    close_path(user_path / folder)
+
+    with pytest.raises(PermissionError):
+        require_database(user_path / folder / name)
 
 
 @pytest.mark.parametrize("contents", [{"f.txt": "see ledger\n"}])

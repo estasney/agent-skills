@@ -53,6 +53,12 @@ The last step compares names as PostgreSQL's `pg_trgm` does.
 
 An entity that an agent created is left out of search while it has no mentions.
 
+## The database
+
+The server makes the database when it starts, if there is no file at the path. It makes the default data folder too. Any other folder must exist. The log names each new database.
+
+Nothing else makes a database. A tool and the export refuse a path without one. After you change `atlas_database` to a new path, restart the server.
+
 ## Export
 
 The export writes the database as Turtle. Set `DATA_ATLAS_DATABASE` to the path of the database file. The `get_settings` tool shows the path. Then run this command in the plugin's `server` folder.
@@ -60,6 +66,8 @@ The export writes the database as Turtle. Set `DATA_ATLAS_DATABASE` to the path 
 ```bash
 uv run --frozen --no-dev python -m agent_skills_mcp.atlas.export_command
 ```
+
+The output is UTF-8. A failure ends with exit code 1 and says what is wrong on stderr.
 
 | Data Atlas | RDF |
 | --- | --- |
@@ -79,7 +87,7 @@ Older mentions have no line number. They get one when the file still has the sam
 
 ## Settings
 
-The tools read four settings from `settings.yaml` on every call. The `update_settings` tool changes them. The new value counts on the next call.
+The tools read four settings from `settings.yaml` on every call. The `update_settings` tool changes them. The new value counts on the next call. A new `atlas_database` needs a database at its path.
 
 | Setting | Sets |
 | --- | --- |
@@ -94,6 +102,7 @@ The other settings are environment variables.
 | --- | --- | --- |
 | `DATA_ATLAS_CANDIDATE_LIMIT` | the most candidates for a name | in `SearchSettings` |
 | `DATA_ATLAS_BUSY_TIMEOUT_SECONDS` | how long SQLite waits for a lock | in `DatabaseSettings` |
+| `DATA_ATLAS_START_TIMEOUT_SECONDS` | how long the start waits for a lock before it goes on without a new database | in `DatabaseSettings` |
 | `DATA_ATLAS_WRITE_AHEAD_TIMEOUT_SECONDS` | how long an open tries to turn on write-ahead logging | in `DatabaseSettings` |
 | `DATA_ATLAS_WRITE_AHEAD_RETRY_SECONDS` | the wait between tries | in `DatabaseSettings` |
 

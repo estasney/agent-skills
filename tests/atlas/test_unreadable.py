@@ -6,10 +6,10 @@ import pytest
 from agent_skills_mcp.atlas.chunks import FileUnreadable
 from agent_skills_mcp.atlas.counting import Counts
 from agent_skills_mcp.atlas.leasing import NothingLeft
-from agent_skills_mcp.atlas.mcp import commit_range, count_ranges, lease_range, list_inventory, mark_range
+from agent_skills_mcp.atlas.mcp import commit_range, count_ranges, lease_range, mark_range
 from agent_skills_mcp.atlas.refusals import list_problems
 
-from .tools import run_tool
+from .tools import run_tool, survey_location
 
 type Block = Callable[[Path, pytest.MonkeyPatch], None]
 
@@ -47,7 +47,7 @@ def survey_files(folder: Path, names: list[str], text: str) -> tuple[Path, Path]
     for name in names:
         (location / name).parent.mkdir(parents=True, exist_ok=True)
         (location / name).write_text(text, encoding="utf-8")
-    run_tool(database, list_inventory, str(location))
+    survey_location(database, str(location))
     return database, location
 
 

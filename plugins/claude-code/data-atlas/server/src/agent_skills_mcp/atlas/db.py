@@ -1,19 +1,23 @@
+import sqlite3
 import threading
 import time
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
-from functools import cache
+from functools import cache, partial
+from pathlib import Path
+from typing import Literal
+from urllib.parse import SplitResult, urlsplit
 
 from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import URL, Connection, Delete, Engine, Insert, NullPool, Update, create_engine, event
-from sqlalchemy.engine.interfaces import DBAPIConnection
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.engine.interfaces import DBAPIConnection, ExceptionContext
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import ConnectionPoolEntry
 
-from agent_skills_mcp.atlas.settings import DatabaseSettings
+from agent_skills_mcp.atlas.orm import Base
 
 migration_lock = threading.Lock()
 
@@ -25,11 +29,25 @@ class BrokenKey(RuntimeError):
         self.row = row
 
 
+class DatabaseFailure(Exception):
+    def __init__(self, database: str, reason: BaseException) -> None:
+        super().__init__(f"{database} cannot be used. {reason}")
+        self.reason = reason
+
+
 def set_pragmas(dbapi_connection: DBAPIConnection, record: ConnectionPoolEntry) -> None:
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA synchronous=FULL")
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.close()
+
+
+def name_database(database: str, context: ExceptionContext) -> None:
+    match context.sqlalchemy_exception:
+        case DBAPIError(orig=BaseException() as reason):
+            raise DatabaseFailure(database, reason)
+        case _:
+            pass
 
 
 def begin_transaction(connection: Connection) -> None:
@@ -40,21 +58,26 @@ def begin_transaction(connection: Connection) -> None:
             pass
 
 
+def adapt_uri(uri: str) -> str:
+    match urlsplit(uri):
+        case SplitResult(netloc=""):
+            return uri
+        case shared:
+            return f"file:////{shared.netloc}{shared.path}"
+
+
 @cache
-def build_engine(database: str, busy_timeout_seconds: float) -> Engine:
+def build_engine(path: Path, mode: Literal["rw", "rwc"], busy_timeout_seconds: float) -> Engine:
     engine = create_engine(
-        URL.create("sqlite", database=database),
+        URL.create("sqlite", database=adapt_uri(path.as_uri()), query={"mode": mode, "uri": "true"}),
         poolclass=NullPool,
         connect_args={"timeout": busy_timeout_seconds, "isolation_level": None, "check_same_thread": False},
         execution_options={"begin": "BEGIN IMMEDIATE"},
     )
     event.listen(engine, "connect", set_pragmas)
     event.listen(engine, "begin", begin_transaction)
+    event.listen(engine, "handle_error", partial(name_database, str(path)))
     return engine
-
-
-def get_atlas_engine(settings: DatabaseSettings) -> Engine:
-    return build_engine(str(settings.database), settings.busy_timeout_seconds)
 
 
 def execute_each(
@@ -64,16 +87,18 @@ def execute_each(
         connection.execute(statement, rows)
 
 
-def enable_write_ahead(engine: Engine, settings: DatabaseSettings) -> None:
-    deadline = time.monotonic() + settings.write_ahead_timeout_seconds
+def enable_write_ahead(engine: Engine, timeout_seconds: float, retry_seconds: float) -> None:
+    deadline = time.monotonic() + timeout_seconds
     with engine.connect().execution_options(begin=None) as connection:
         while True:
             try:
                 connection.exec_driver_sql("PRAGMA journal_mode=WAL")
-            except OperationalError:
-                if time.monotonic() > deadline:
-                    raise
-                time.sleep(settings.write_ahead_retry_seconds)
+            except DatabaseFailure as error:
+                match error.reason:
+                    case sqlite3.OperationalError() if time.monotonic() <= deadline:
+                        time.sleep(retry_seconds)
+                    case _:
+                        raise
             else:
                 return
 
@@ -93,6 +118,13 @@ def upgrade_tables(connection: Connection) -> None:
     config = build_migration_config()
     config.attributes["connection"] = connection
     command.upgrade(config, "head")
+
+
+def create_tables(connection: Connection) -> None:
+    Base.metadata.create_all(connection)
+    config = build_migration_config()
+    config.attributes["connection"] = connection
+    command.stamp(config, "head")
 
 
 def read_revision(connection: Connection) -> str | None:

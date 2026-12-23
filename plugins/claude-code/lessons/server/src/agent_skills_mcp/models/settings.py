@@ -27,7 +27,10 @@ class VexiconSettings(Model):
 
 
 def describe_atlas_database() -> str:
-    return "the path of a Data Atlas database file or of one that does not exist yet"
+    return (
+        "the path of a Data Atlas database file. Restart the server to make a new one at a path with no file. "
+        "The folder must exist and be writable"
+    )
 
 
 class AtlasSettings(Model):

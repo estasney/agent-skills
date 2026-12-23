@@ -1,6 +1,6 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from functools import partial
 from pathlib import Path
 
@@ -17,7 +17,6 @@ from agent_skills_mcp.atlas.mcp import (
     get_entities,
     get_mentions,
     lease_range,
-    list_inventory,
     mark_range,
     merge_entities,
     resolve_range,
@@ -28,14 +27,14 @@ from agent_skills_mcp.problems import format_value
 from tests.replies import join_text
 
 from .reads import rebuild, write_edits
-from .tools import Clock, build_environment_server, call_store, open_store, run_tool
+from .tools import Clock, build_environment_server, call_store, open_store, run_tool, survey_location
 
 
 def survey_text(tmp_path: Path, text: str) -> Path:
     database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
     location.mkdir()
     (location / "f.txt").write_text(text, encoding="utf-8")
-    run_tool(database, list_inventory, str(location))
+    survey_location(database, str(location))
     return database
 
 
@@ -253,6 +252,7 @@ def test_two_agents_revising_one_item_both_stay_in_the_history(
 def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
     text: str,
     name: str,
     terms: list[tuple[str, str]],
@@ -266,10 +266,12 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
     """
     database = survey_text(tmp_path, text)
     wrong, right = create_entities(database, terms)
+    start = clock.now
     for lease in range(abandoned):
-        clock = Clock(datetime.now(UTC) - timedelta(seconds=(abandoned - lease) * later))
-        leased = run_tool(database, lease_range, read_time=clock)
-        run_tool(database, mark_range, leased.range, [f"text={name}"], read_time=clock)
+        clock.now = start - timedelta(seconds=(abandoned - lease) * later)
+        leased = run_tool(database, lease_range)
+        run_tool(database, mark_range, leased.range, [f"text={name}"])
+    clock.now = start
     item = finish_range(database, [name], wrong)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
