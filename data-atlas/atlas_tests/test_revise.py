@@ -17,6 +17,7 @@ from .commands import commit, lease_range, mark, merge, open_store, resolve, rev
 from .commands import count_ranges as status
 from .commands import find_entities as lookup
 from .commands import find_mentions as mentions
+from .reads import rebuild, write_edits
 
 
 def surveyed(tmp_path: Path, text: str) -> Path:
@@ -30,9 +31,9 @@ def surveyed(tmp_path: Path, text: str) -> Path:
 def made(database: Path, terms: list[tuple[str, str]]) -> list[str]:
     store = open_store(database)
     try:
-        return store.write(server_agent(), [Create(label=label, description=each) for label, each in terms])
+        return write_edits(store, server_agent(), [Create(label=label, description=each) for label, each in terms])
     finally:
-        store.close()
+        store.database.close()
 
 
 def matched(item: str, entity: str) -> Matched:
@@ -55,9 +56,9 @@ def quotes_of(database: Path, entity: str) -> list[str]:
 def log(database: Path) -> list[Change]:
     store = open_store(database)
     try:
-        return store.log()
+        return store.log.log()
     finally:
-        store.close()
+        store.database.close()
 
 
 def called(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
@@ -105,8 +106,8 @@ def test_a_match_corrected_and_corrected_back_keeps_the_full_history(
         )
     ]
     store = open_store(database)
-    store.rebuild()
-    store.close()
+    rebuild(store)
+    store.database.close()
     assert (quotes_of(database, first), quotes_of(database, second)) == (names, [])
 
 

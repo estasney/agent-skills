@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from data_atlas import commands
+from data_atlas.atlas import Atlas
 from data_atlas.committing import Committed
 from data_atlas.counting import Counts
 from data_atlas.decisions import Decided, Decision, Resolved
@@ -21,7 +22,6 @@ from data_atlas.settings import (
 from data_atlas.tagging import Checked, Tag
 
 from . import reads
-from .store import Store
 
 
 def limit_candidates(limit: int) -> SearchSettings:
@@ -46,8 +46,8 @@ def choose_range_search(database: Path) -> RangeSearchSettings:
     )
 
 
-def open_store(database: Path, base: str | None = None) -> Store:
-    return Store(locate_database(database), base)
+def open_store(database: Path, base: str | None = None) -> Atlas:
+    return commands.opened(locate_database(database), base)
 
 
 def survey(database: Path, location: Path) -> list[Row]:

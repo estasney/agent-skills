@@ -24,7 +24,6 @@ from data_atlas.wording import describe
 
 from .commands import open_store, survey, tag
 from .commands import read_inventory as inventory
-from .store import source_of
 
 
 def tree(root: Path, files: dict[str, str]) -> Path:
@@ -603,12 +602,12 @@ def test_whole_reply_stores_every_reason(tmp_path: Path, reasons: dict[str, Reas
     survey(database, repo)
     assert tag(database, repo, tags(reasons)) == Checked(done=True, missing=[], extra=[], repeated=[])
     store = open_store(database)
-    source = source_of(store, repo.resolve())
+    source = store.places.source_of(repo.resolve())
     assert source is not None
     assert StringValue(value=repo.resolve().as_uri()) in [
-        each.value for each in store.statements(source) if each.property == Start.LOCATION
+        each.value for each in store.statements.statements(source) if each.property == Start.LOCATION
     ]
-    store.close()
+    store.database.close()
     assert inventory(database, repo) == sorted(rows(dict(reasons)), key=lambda row: row.entry)
 
 
@@ -738,9 +737,9 @@ def test_locations_sit_side_by_side(
 def labels(database: Path) -> dict[str, str]:
     store = open_store(database)
     try:
-        return {entity: label for entity in store.entities() if (label := store.label(entity)) is not None}
+        return {entity: label for entity in store.log.entities() if (label := store.terms.label(entity)) is not None}
     finally:
-        store.close()
+        store.database.close()
 
 
 @pytest.mark.parametrize(

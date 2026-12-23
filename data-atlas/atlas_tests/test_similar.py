@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from data_atlas.atlas import Atlas
 from data_atlas.editing import Create, Terms
 from data_atlas.merging import Merge
 from data_atlas.names import grams
@@ -13,21 +14,21 @@ from data_atlas.rows import rows
 from data_atlas.settings import BadSettings, SearchSettings, load_settings
 
 from .commands import limit_candidates, open_store, search
-from .store import Store
+from .reads import rebuild, write_edits
 
 
-def fresh(folder: Path) -> Store:
+def fresh(folder: Path) -> Atlas:
     return open_store(folder / "atlas.sqlite3", base="urn:test:")
 
 
-def made(store: Store, names: list[str]) -> str:
-    [entity] = store.write(server_agent(), [Create(label=names[0], description=names[0], aliases=names[1:])])
+def made(store: Atlas, names: list[str]) -> str:
+    [entity] = write_edits(store, server_agent(), [Create(label=names[0], description=names[0], aliases=names[1:])])
     return entity
 
 
-def indexed(store: Store) -> list[tuple[str | int | None, ...]]:
+def indexed(store: Atlas) -> list[tuple[str | int | None, ...]]:
     return rows(
-        store.connection,
+        store.database.connection,
         "SELECT n.entity, n.key, n.size, t.gram FROM trigram t LEFT JOIN trigram_name n ON n.id = t.name "
         "ORDER BY n.entity, n.key, t.gram",
     )
@@ -77,10 +78,10 @@ def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: s
     entity = made(store, [label])
     made(store, [other])
 
-    result = store.search(sent, limit_candidates(limit))
+    result = store.search.search(sent, limit_candidates(limit))
 
     assert [(each.id, each.match) for each in result] == [(entity, label)]
-    assert [each.id for each in store.candidates(sent, limit_candidates(limit))] == [entity]
+    assert [each.id for each in store.search.candidates(sent, limit_candidates(limit))] == [entity]
 
 
 @pytest.mark.parametrize(("label", "sent"), [("ledger", "invoice"), ("status", "--"), ("status", "ta")])
@@ -94,7 +95,7 @@ def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sen
     store = fresh(tmp_path)
     made(store, [label])
 
-    assert store.search(sent, limit_candidates(limit)) == []
+    assert store.search.search(sent, limit_candidates(limit)) == []
 
 
 @pytest.mark.parametrize(
@@ -126,7 +127,7 @@ def test_the_threshold_decides_what_is_similar(
     for label in labels:
         made(store, [label])
 
-    result = store.search(sent, limit_candidates(limit))
+    result = store.search.search(sent, limit_candidates(limit))
 
     assert [each.label for each in result] == expected
 
@@ -167,7 +168,7 @@ def test_a_word_inside_a_joined_name_finds_it(tmp_path: Path, inside: dict[str, 
         (word, label)
         for label, words in inside.items()
         for word in words
-        if label not in [each.label for each in store.search(word, limit_candidates(limit))]
+        if label not in [each.label for each in store.search.search(word, limit_candidates(limit))]
     ]
 
     assert missed == []
@@ -189,9 +190,9 @@ def test_names_that_contain_the_search_come_before_similar_names(
     store = fresh(tmp_path)
     ids = [made(store, [label]) for label in labels]
 
-    result = [each.label for each in store.search(sent, limit_candidates(limit))]
+    result = [each.label for each in store.search.search(sent, limit_candidates(limit))]
 
-    assert store.similar(sent, load_settings(SearchSettings).trigram_threshold) == [(ids[0], labels[0])]
+    assert store.search.similar(sent, load_settings(SearchSettings).trigram_threshold) == [(ids[0], labels[0])]
     assert {*result[: len(expected)]} == expected
     assert result[len(expected) :] == [labels[0]]
 
@@ -208,7 +209,7 @@ def test_equally_similar_names_come_lowest_id_first(tmp_path: Path, labels: list
     store = fresh(tmp_path)
     ids = [made(store, [label]) for label in labels]
 
-    assert [each.id for each in store.search(sent, limit_candidates(limit))] == ids
+    assert [each.id for each in store.search.search(sent, limit_candidates(limit))] == ids
 
 
 @pytest.mark.parametrize(
@@ -227,7 +228,7 @@ def test_trigrams_of_two_names_are_not_added_up(tmp_path: Path, names: list[str]
     together = {gram for name in names for gram in grams(name)}
 
     assert len(wanted & together) / len(wanted) >= load_settings(SearchSettings).trigram_threshold
-    assert store.search(sent, limit_candidates(limit)) == []
+    assert store.search.search(sent, limit_candidates(limit)) == []
 
 
 @pytest.mark.parametrize(("names", "sent"), [(["station", "status"], "statuses")])
@@ -243,7 +244,9 @@ def test_the_most_similar_name_of_an_entity_is_the_match(
     store = fresh(tmp_path)
     entity = made(store, names)
 
-    assert [(each.id, each.match) for each in store.search(sent, limit_candidates(limit))] == [(entity, names[1])]
+    assert [(each.id, each.match) for each in store.search.search(sent, limit_candidates(limit))] == [
+        (entity, names[1])
+    ]
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "1.01", "nan", "some"])
@@ -261,7 +264,7 @@ def test_a_bad_threshold_is_refused(
     monkeypatch.setenv(name, value)
 
     with pytest.raises(BadSettings) as error:
-        search(store.path, sent)
+        search(store.database.path, sent)
 
     [problem] = explain_settings(error.value)
     assert (problem.name, problem.accepted) == (name, accepted)
@@ -280,7 +283,8 @@ def test_the_index_follows_the_change_log(tmp_path: Path, names: list[str], adde
     """
     store = fresh(tmp_path)
     kept, gone = made(store, names), made(store, other)
-    store.write(
+    write_edits(
+        store,
         server_agent(),
         [
             Terms(entity=kept, add_aliases=[added], remove_aliases=names[1:]),
@@ -289,7 +293,7 @@ def test_the_index_follows_the_change_log(tmp_path: Path, names: list[str], adde
     )
     before = indexed(store)
 
-    store.rebuild()
+    rebuild(store)
 
     assert indexed(store) == before
     left = {names[0], added, *other}
@@ -310,13 +314,13 @@ def test_a_database_from_before_similarity_finds_similar_names_on_open(
     """
     store = fresh(tmp_path)
     entity = made(store, [label])
-    store.connection.executescript("DROP TABLE trigram; DROP TABLE trigram_name;")
-    store.connection.execute("UPDATE setting SET value = ? WHERE name = 'projection'", (version,))
-    store.close()
+    store.database.connection.executescript("DROP TABLE trigram; DROP TABLE trigram_name;")
+    store.database.connection.execute("UPDATE setting SET value = ? WHERE name = 'projection'", (version,))
+    store.database.close()
 
-    again = open_store(store.path)
+    again = open_store(store.database.path)
 
-    assert [each.id for each in again.search(sent, limit_candidates(limit))] == [entity]
+    assert [each.id for each in again.search.search(sent, limit_candidates(limit))] == [entity]
 
 
 def generated(seed: int, count: int) -> list[str]:
@@ -360,10 +364,11 @@ def generated(seed: int, count: int) -> list[str]:
 
 
 @pytest.fixture(scope="module")
-def large(tmp_path_factory: pytest.TempPathFactory) -> Store:
+def large(tmp_path_factory: pytest.TempPathFactory) -> Atlas:
     store = fresh(tmp_path_factory.mktemp("large"))
     names = generated(7, 100_000)
-    store.write(
+    write_edits(
+        store,
         server_agent(),
         [
             Create(label=names[at], description=names[at], aliases=names[at + 1 : at + 10])
@@ -385,7 +390,7 @@ def large(tmp_path_factory: pytest.TempPathFactory) -> Store:
     ],
 )
 @pytest.mark.parametrize("limit", [10])
-def test_one_search_of_100_000_terms_is_fast(large: Store, sent: str, count: int, seconds: float, limit: int) -> None:
+def test_one_search_of_100_000_terms_is_fast(large: Atlas, sent: str, count: int, seconds: float, limit: int) -> None:
     """
     Arrange: an atlas of 100,000 generated terms, and a name that none of them equals.
     Act: search for the name once.
@@ -393,7 +398,7 @@ def test_one_search_of_100_000_terms_is_fast(large: Store, sent: str, count: int
     """
     began = time.perf_counter()
 
-    result = large.search(sent, limit_candidates(limit))
+    result = large.search.search(sent, limit_candidates(limit))
 
     assert time.perf_counter() - began < seconds
     assert len(result) == count

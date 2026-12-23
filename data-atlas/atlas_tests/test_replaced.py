@@ -22,7 +22,7 @@ from .commands import commit, edit, lease_range, mark, open_store, resolve, surv
 from .commands import count_ranges as status
 from .commands import find_entities as lookup
 from .commands import find_mentions as mentions
-from .reads import Step
+from .reads import Step, read_history, write_edits
 
 type Content = str | dict[str, str]
 
@@ -68,19 +68,19 @@ def described(content: Content) -> tuple[Start, str]:
 def entity_at(database: Path, path: Path) -> str:
     store = open_store(database)
     try:
-        found = store.inventoried_at(str(path.resolve()))
+        found = store.places.inventoried_at(str(path.resolve()))
         assert found is not None
         return found
     finally:
-        store.close()
+        store.database.close()
 
 
 def steps(database: Path, entity: str) -> list[Step]:
     store = open_store(database)
     try:
-        return store.history(entity)
+        return read_history(store, entity)
     finally:
-        store.close()
+        store.database.close()
 
 
 def kinds(step: Step) -> list[Start]:
@@ -102,10 +102,10 @@ def with_property(step: Step, prop: Start) -> list[Statement]:
 def named(database: Path, label: str, description: str) -> str:
     store = open_store(database)
     try:
-        [entity] = store.write(server_agent(), [Create(label=label, description=description)])
+        [entity] = write_edits(store, server_agent(), [Create(label=label, description=description)])
         return entity
     finally:
-        store.close()
+        store.database.close()
 
 
 def finished(database: Path, directive: str, entity: str) -> None:
@@ -473,7 +473,7 @@ def test_an_open_database_in_the_location_is_never_listed(tmp_path: Path, files:
         side = sorted(path.name for path in (repo / database).parent.glob(f"{Path(database).name}-*"))
         second = survey(repo / database, repo)
     finally:
-        store.close()
+        store.database.close()
     asks.append(tag(repo / database, repo, []))
 
     assert side

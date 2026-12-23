@@ -18,29 +18,30 @@ from data_atlas.records import server_agent
 
 from .commands import commit, lease_range, mark, open_store, resolve, search, survey
 from .commands import find_mentions as mentions
+from .reads import write_edits
 
 
 def fresh(folder: Path) -> Path:
     database = folder / "atlas.sqlite3"
-    open_store(database, base="urn:test:").close()
+    open_store(database, base="urn:test:").database.close()
     return database
 
 
 def made(database: Path, label: str, description: str, aliases: list[str]) -> str:
     store = open_store(database)
     try:
-        [entity] = store.write(server_agent(), [Create(label=label, description=description, aliases=aliases)])
+        [entity] = write_edits(store, server_agent(), [Create(label=label, description=description, aliases=aliases)])
     finally:
-        store.close()
+        store.database.close()
     return entity
 
 
 def merged(database: Path, kept: str, gone: str) -> None:
     store = open_store(database)
     try:
-        store.write(server_agent(), [Merge(entities=frozenset({kept, gone}))])
+        write_edits(store, server_agent(), [Merge(entities=frozenset({kept, gone}))])
     finally:
-        store.close()
+        store.database.close()
 
 
 def surveyed(tmp_path: Path, contents: dict[str, str]) -> tuple[Path, Path]:
