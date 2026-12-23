@@ -42,8 +42,9 @@ def run_command(command: Sequence[str], seconds: float, variables: Mapping[str, 
     return Ended(command[0], result.returncode)
 
 
-def start_command(command: Sequence[str], variables: Mapping[str, str] | None = None) -> subprocess.Popen[bytes]:
-    # The program runs apart from any request, so a client that cancels a slow `tools/list` does not stop it.
+def start_detached_command(
+    command: Sequence[str], variables: Mapping[str, str] | None = None
+) -> subprocess.Popen[bytes]:
     return subprocess.Popen(
         command,
         env=variables,

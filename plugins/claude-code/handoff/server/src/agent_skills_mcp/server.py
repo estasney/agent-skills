@@ -47,8 +47,6 @@ def add_tool_group(mcp: FastMCP, group: ToolGroup, settings: ServerSettings) -> 
 def build_server(settings: ServerSettings) -> FastMCP:
     mcp = FastMCP(
         "agent-skills",
-        # TODO: write server instructions.
-        instructions="",
         lifespan=build_server_lifespan(settings, HandoffStore(settings.data_dir / settings.handoffs_dir)),
         middleware=[PlainErrors()],
     )
@@ -68,7 +66,6 @@ def parse_tool_groups(text: str) -> frozenset[ToolGroup]:
 
 
 def parse_arguments() -> dict[str, object]:
-    # An argument that is not given is left out, so that the environment or the default sets it.
     parser = argparse.ArgumentParser(
         description="MCP server for the agent-skills plugins.", argument_default=argparse.SUPPRESS
     )

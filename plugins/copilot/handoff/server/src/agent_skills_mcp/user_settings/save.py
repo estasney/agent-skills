@@ -1,4 +1,5 @@
 from collections.abc import Collection, Mapping
+from itertools import chain, count
 from pathlib import Path
 
 import yaml
@@ -24,15 +25,14 @@ def check_removal(current: Mapping[object, object], remove: Collection[str]) -> 
 
 
 def claim_free_name(path: Path) -> Path:
-    number = 0
+    names = chain([f"{path.name}.broken"], (f"{path.name}.broken{number}" for number in count(1)))
     while True:
-        name = path.with_name(f"{path.name}.broken{number or ''}")
+        claimed = path.with_name(next(names))
         try:
-            name.open("x").close()
+            claimed.open("x").close()
         except FileExistsError:
-            number += 1
-        else:
-            return name
+            continue
+        return claimed
 
 
 def move_aside(path: Path) -> Path:

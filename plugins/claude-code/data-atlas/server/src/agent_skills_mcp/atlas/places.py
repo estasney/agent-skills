@@ -47,7 +47,7 @@ class Places:
     def find_path(self, entity: str) -> Path | None:
         match fetch_rows(
             self.connection,
-            "SELECT r.material, CASE c.property WHEN ? THEN c.value ELSE '' END FROM current c "
+            "SELECT r.material, CASE c.property WHEN ? THEN c.value ELSE NULL END FROM current c "
             "JOIN current_reference u ON u.statement = c.statement JOIN reference r ON r.id = u.reference "
             "WHERE c.subject = ? AND c.property IN (?, ?) AND c.value_type = 'string' "
             "ORDER BY CAST(substr(c.statement, 2) AS INTEGER), CAST(substr(r.id, 2) AS INTEGER) LIMIT 1",
@@ -58,6 +58,8 @@ class Places:
         ):
             case [(str(survey), str(path))]:
                 return Path(unquote(urlparse(survey).path)) / path
+            case [(str(survey), None)]:
+                return Path(unquote(urlparse(survey).path))
             case _:
                 return None
 

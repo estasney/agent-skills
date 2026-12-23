@@ -28,6 +28,18 @@ def parse_absolute_path(path: Path) -> Path:
     return path
 
 
+class UnknownHome(ValueError):
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"The home folder in {path} is not known")
+
+
+def expand_home(path: Path) -> Path:
+    try:
+        return path.expanduser()
+    except RuntimeError as error:
+        raise UnknownHome(path) from error
+
+
 def parse_slug(text: str) -> Slug:
     slug = re.sub(r"[^a-z0-9]+", "-", text.casefold()).strip("-")
     if not slug:

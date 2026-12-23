@@ -57,7 +57,6 @@
         "--tool-groups=vexicon"
       ],
       "env": {
-        "AGENT_SKILLS_RESULT_LIMITS": "[{\"unit\": \"tokens\", \"variable\": \"MAX_MCP_OUTPUT_TOKENS\", \"default\": 25000, \"source\": \"code.claude.com/docs/en/mcp#mcp-output-limits-and-warnings\"}, {\"unit\": \"characters\", \"default\": 50000, \"source\": \"code.claude.com/docs/en/mcp#mcp-output-limits-and-warnings\"}]",
         "AGENT_SKILLS_USER_SETTINGS__LESSONS_SPACE": "${user_config.lessons_space}",
         "AGENT_SKILLS_USER_SETTINGS__EMBEDDING_REPO_ID": "${user_config.embedding_repo_id}",
         "AGENT_SKILLS_USER_SETTINGS__DEVICE": "${user_config.device}",

@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from fastmcp.exceptions import ValidationError as BadCall
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails
@@ -18,21 +20,22 @@ from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.merging import Barred, Inventoried, MergeRefused, SameEntity
-from agent_skills_mcp.atlas.settings import BadRuntimeSettings, DatabaseSettings, RuntimeSettings, get_variable_name
+from agent_skills_mcp.atlas.settings import BadRuntimeSettings, DatabaseSettings, RuntimeSettings, get_setting_name
 from agent_skills_mcp.atlas.tagging import NotSurveyed
 from agent_skills_mcp.atlas.terms import Duplicate
 from agent_skills_mcp.atlas.tools import read_first_sentence
 from agent_skills_mcp.atlas.wording import describe_error
+from agent_skills_mcp.models.base import UnknownHome
 from agent_skills_mcp.problems import Problem, format_value
 from agent_skills_mcp.schema import compact_schema, find_schema_at
 from agent_skills_mcp.validation import explain_validation_error
 
 
-def describe_problem(kind: type[RuntimeSettings], error: ErrorDetails) -> Problem:
+def describe_problem(kind: type[RuntimeSettings], error: ErrorDetails, name_setting: Callable[[str], str]) -> Problem:
     problem = explain_validation_error(
         error, compact_schema(TypeAdapter(JsonValue).validate_python(kind.model_json_schema()))
     )
-    name = get_variable_name(problem.name)
+    name = name_setting(problem.name)
     changes = {
         "name": name,
         "accepted": kind.model_fields[problem.name].description or problem.accepted,
@@ -40,8 +43,8 @@ def describe_problem(kind: type[RuntimeSettings], error: ErrorDetails) -> Proble
     return problem.model_copy(update=changes)
 
 
-def explain_settings(error: BadRuntimeSettings) -> list[Problem]:
-    return [describe_problem(error.kind, each) for each in error.errors]
+def explain_settings(error: BadRuntimeSettings, name_setting: Callable[[str], str]) -> list[Problem]:
+    return [describe_problem(error.kind, each, name_setting) for each in error.errors]
 
 
 def read_accepted(loc: tuple[int | str, ...], schema: JsonValue) -> str:
@@ -158,10 +161,12 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
     match error:
         case ForeignDatabase(path=path):
             return Problem(
-                name=get_variable_name("database"),
+                name=get_setting_name("database"),
                 sent=format_value(str(path)),
                 wrong=describe_error(error),
-                accepted=DatabaseSettings.model_fields["database"].description or "",
+                accepted=read_accepted(
+                    ("database",), TypeAdapter(JsonValue).validate_python(DatabaseSettings.model_json_schema())
+                ),
             )
         case UnknownEntity() | BuiltIn() | RemovedEntity() | PathNamed() if "entity" in arguments:
             return explain_barred("entity", arguments["entity"], error)
@@ -185,12 +190,12 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
             )
         case NoDatabase(path=path):
             return Problem(
-                name=get_variable_name("database"),
+                name=get_setting_name("database"),
                 sent=format_value(str(path)),
                 wrong=describe_error(error),
                 accepted="a database that inventory_list has written",
             )
-        case NoLocation() | NotSurveyed():
+        case NoLocation() | NotSurveyed() | UnknownHome():
             return build_refusal("location", arguments, error, read_accepted(("location",), schema))
         case DatabaseLocation():
             return build_refusal("location", arguments, error, "a folder or file other than the database")
@@ -228,7 +233,7 @@ def list_problems(error: Exception, arguments: dict[str, object], schema: JsonVa
         case BadCall(__cause__=ValidationError() as cause):
             return [explain_validation_error(each, schema) for each in cause.errors()]
         case BadRuntimeSettings():
-            return explain_settings(error)
+            return explain_settings(error, get_setting_name)
         case DecisionsRefused(failures=failures):
             sent = TypeAdapter(list[JsonValue]).validate_python(arguments.get("decisions"))
             return [explain_decision(index, sent[index], why, schema) for index, why in failures.items()]

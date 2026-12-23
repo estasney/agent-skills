@@ -14,6 +14,7 @@ from agent_skills_mcp.atlas.log import UnknownEntity
 from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.merging import Merge
 from agent_skills_mcp.atlas.records import build_server_agent
+from tests.replies import join_text
 
 from .commands import (
     build_environment_server,
@@ -93,7 +94,7 @@ def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonVal
     async def run() -> tuple[bool, JsonValue, str]:
         async with Client(build_environment_server()) as client:
             result = await client.call_tool(name, arguments, raise_on_error=False)
-            said = " ".join(getattr(each, "text", "") for each in result.content)
+            said = join_text(result.content)
             return result.is_error, (result.structured_content or {}).get("result"), said
 
     return asyncio.run(run())

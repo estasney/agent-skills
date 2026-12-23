@@ -9,6 +9,7 @@ from agent_skills_mcp.atlas.decisions import Created, New
 from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.records import Body, Claim, StringValue, build_server_agent
 from agent_skills_mcp.atlas.vocabulary import Start
+from tests.replies import join_text
 
 from .commands import (
     build_environment_server,
@@ -87,7 +88,7 @@ def call_merge(entities: list[str]) -> tuple[bool, str]:
     async def run() -> tuple[bool, str]:
         async with Client(build_environment_server()) as client:
             result = await client.call_tool("merge_entities", {"entities": entities}, raise_on_error=False)
-            return result.is_error, "\n".join(getattr(each, "text", "") for each in result.content)
+            return result.is_error, join_text(result.content)
 
     return asyncio.run(run())
 

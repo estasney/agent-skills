@@ -100,9 +100,9 @@ class MarkStore:
         return list(found.values())
 
     def store_mark(self, now: Held, start: int, end: int) -> str:
-        chunk = now.chunk
-        quote = now.text[start - chunk.start : end - chunk.start]
-        line = now.line + now.text.count("\n", 0, start - chunk.start)
+        chunk = now.passage.chunk
+        quote = now.passage.text[start - chunk.start : end - chunk.start]
+        line = now.passage.line + now.passage.text.count("\n", 0, start - chunk.start)
         self.connection.execute(
             "INSERT OR IGNORE INTO annotation (file, version, start, stop, line, exact) VALUES (?, ?, ?, ?, ?, ?)",
             (chunk.file, chunk.version, start, end, line, quote),

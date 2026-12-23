@@ -3,8 +3,8 @@ from pydantic import JsonValue
 
 def resolve_reference(schema: JsonValue, root: JsonValue) -> JsonValue:
     match schema, root:
-        case {"$ref": str(ref)}, {"$defs": dict(defs)}:
-            return resolve_reference(defs.get(ref.rsplit("/", 1)[-1], {}), root)
+        case {"$ref": str(ref)}, {"$defs": dict(defs)} if (name := ref.rsplit("/", 1)[-1]) in defs:
+            return resolve_reference(defs[name], root)
         case _:
             return schema
 

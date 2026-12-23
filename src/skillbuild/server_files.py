@@ -19,7 +19,6 @@ def build_mcp_servers(catalog: Path, harness: Harness, plugin: Plugin, server: S
         name.replace("{plugin}", plugin.name): entry.build_manifest_entry(
             harness.variables.plugin_root,
             server.tool_groups,
-            harness.result_limits,
             extra_env,
         )
         for name, entry in config.servers.items()

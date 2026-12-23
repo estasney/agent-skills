@@ -26,6 +26,10 @@ class VexiconSettings(Model):
     )
 
 
+def describe_atlas_database() -> str:
+    return "the path of a Data Atlas database file or of one that does not exist yet"
+
+
 class AtlasSettings(Model):
     atlas_database: str = Field(
         default="data-atlas.sqlite3",

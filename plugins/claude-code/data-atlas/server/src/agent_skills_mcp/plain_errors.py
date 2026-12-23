@@ -35,6 +35,8 @@ def list_call_problems(error: Exception, arguments: dict[str, object], schema: J
             return [explain_validation_error(each, schema) for each in cause.errors()]
         case ToolError(__cause__=TypeError()):
             return list_unknown_arguments(arguments, schema)
+        case ToolError(__cause__=Problems(problems=found)):
+            return found
         case _:
             return []
 

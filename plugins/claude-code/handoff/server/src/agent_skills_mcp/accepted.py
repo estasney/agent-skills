@@ -4,9 +4,9 @@ from agent_skills_mcp.problems import format_value
 from agent_skills_mcp.schema import resolve_reference
 
 
-def describe_bounds(schema: dict[str, JsonValue], unit: str) -> list[str]:
+def describe_bounds(schema: dict[str, JsonValue], unit: str | None) -> list[str]:
     return [
-        f"{word} {schema[key]}{unit}"
+        " ".join([word, str(schema[key]), *([unit] if unit is not None else [])])
         for key, word in (
             ("minimum", "at least"),
             ("exclusiveMinimum", "above"),
@@ -35,16 +35,16 @@ def describe_accepted(schema: JsonValue, root: JsonValue) -> str:
             return f"exactly {format_value(value)}"
         case {"type": "string", **rest}:
             pattern = f" matching {rest['pattern']}" if "pattern" in rest else ""
-            return f"a string{pattern}{describe_limits(describe_bounds(rest, ' characters'), ' with ')}"
+            return f"a string{pattern}{describe_limits(describe_bounds(rest, 'characters'), ' with ')}"
         case {"type": "integer" | "number" as kind, **rest}:
             number = "an integer" if kind == "integer" else "a number"
-            return f"{number}{describe_limits(describe_bounds(rest, ''), ' ')}"
+            return f"{number}{describe_limits(describe_bounds(rest, None), ' ')}"
         case {"type": "boolean"}:
             return "true or false"
         case {"type": "null"}:
             return "null"
         case {"type": "array", **rest}:
-            limits = describe_limits(describe_bounds(rest, " items"), " with ")
+            limits = describe_limits(describe_bounds(rest, "items"), " with ")
             return f"a list{limits} where each item is {describe_accepted(rest.get('items', {}), root)}"
         case {"properties": dict(properties), **rest}:
             match rest.get("required"):
