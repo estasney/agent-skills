@@ -1,16 +1,18 @@
+from collections.abc import Collection
+from functools import cache
 from pathlib import Path
 from typing import TypedDict
 
-from sqlalchemy import Connection, and_, func, select
-from sqlalchemy.orm import aliased
+from sqlalchemy import ColumnElement, Connection, Select, and_, exists, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.entities import is_removed
+from agent_skills_mcp.atlas.db import require_value
 from agent_skills_mcp.atlas.names import normalize
 from agent_skills_mcp.atlas.queries.folders import build_files_select
 from agent_skills_mcp.atlas.queries.ordering import build_number_order
-from agent_skills_mcp.atlas.records import EntityId, EntityValue, StringValue
-from agent_skills_mcp.atlas.statements import find_subjects, list_statements
+from agent_skills_mcp.atlas.queries.sets import build_set
+from agent_skills_mcp.atlas.records import EntityId, EntityValue, Statement, StringValue
+from agent_skills_mcp.atlas.statements import find_subjects
 from agent_skills_mcp.atlas.vocabulary import Start
 
 
@@ -33,37 +35,51 @@ def read_path(connection: Connection, entity: EntityId) -> Path:
     return Path(connection.execute(select(orm.Label.label).where(orm.Label.entity == entity)).scalar_one())
 
 
-def read_kind(connection: Connection, entity: str) -> Start:
+def read_kind(statements: list[Statement]) -> Start:
     return (
         Start.FILE
-        if any(
-            each.property == Start.INSTANCE_OF and each.value == EntityValue(id=Start.FILE)
-            for each in list_statements(connection, entity)
-        )
+        if any(each.property == Start.INSTANCE_OF and each.value == EntityValue(id=Start.FILE) for each in statements)
         else Start.DIRECTORY
     )
 
 
-def find_inventoried(connection: Connection, path: str) -> EntityId | None:
-    found = connection.scalars(
-        select(orm.Label.entity).where(orm.Label.label == path).order_by(build_number_order(orm.Label.entity))
-    ).all()
-    return next((entity for entity in found if is_inventoried(connection, entity)), None)
-
-
-def is_inventoried(connection: Connection, entity: str) -> bool:
+def is_inventoried(statements: list[Statement]) -> bool:
     return any(
-        statement.property == Start.INSTANCE_OF
-        and statement.value in (EntityValue(id=Start.FILE), EntityValue(id=Start.DIRECTORY))
-        for statement in list_statements(connection, entity)
+        each.property == Start.INSTANCE_OF
+        and each.value in (EntityValue(id=Start.FILE), EntityValue(id=Start.DIRECTORY))
+        for each in statements
     )
 
 
+def build_inventoried_condition() -> ColumnElement[bool]:
+    return and_(
+        orm.Current.property == Start.INSTANCE_OF.value,
+        orm.Current.value_type == "entity",
+        orm.Current.value.in_((Start.FILE.value, Start.DIRECTORY.value)),
+    )
+
+
+@cache
+def build_inventoried_select() -> Select[str, str]:
+    return (
+        select(orm.Label.label, orm.Label.entity)
+        .where(
+            orm.Label.label.in_(build_set("paths", str)),
+            exists().where(orm.Current.subject == orm.Label.entity, build_inventoried_condition()),
+        )
+        .order_by(build_number_order(orm.Label.entity).desc())
+    )
+
+
+def find_inventoried(connection: Connection, paths: Collection[str]) -> dict[str, EntityId]:
+    return dict(connection.execute(build_inventoried_select(), {"paths": list(paths)}).all())
+
+
 def list_files(connection: Connection, source: str) -> list[tuple[EntityId, str, str | None]]:
-    top = read_path(connection, source)
+    depth = len(read_path(connection, source).parts)
     found = [
-        (entity, Path(label).relative_to(top).as_posix(), reason)
-        for entity, label, reason in connection.execute(build_files_select(source))
+        (entity, "/".join(Path(require_value(label, "label", entity)).parts[depth:]) or ".", reason)
+        for entity, label, reason in connection.execute(build_files_select(source)).all()
     ]
     return sorted(found, key=lambda each: each[1])
 
@@ -73,34 +89,4 @@ def list_untagged(connection: Connection, source: EntityId) -> set[str]:
 
 
 def find_source(connection: Connection, root: Path) -> EntityId | None:
-    found = [
-        entity
-        for entity in find_subjects(connection, Start.LOCATION, StringValue(value=root.as_uri()))
-        if not is_removed(connection, entity)
-    ]
-    return found[0] if found else None
-
-
-def list_file_versions(connection: Connection) -> list[tuple[EntityId, str]]:
-    kind, content = aliased(orm.Current), aliased(orm.Current)
-    return [
-        (file, version)
-        for file, version, _ in connection.execute(
-            select(kind.subject, content.value, func.max(build_number_order(content.statement)))
-            .join(
-                content,
-                and_(
-                    content.subject == kind.subject,
-                    content.property == Start.CONTENT_HASH.value,
-                    content.value_type == "string",
-                ),
-            )
-            .where(
-                kind.property == Start.INSTANCE_OF.value,
-                kind.value_type == "entity",
-                kind.value == Start.FILE.value,
-            )
-            .group_by(kind.subject)
-            .order_by(build_number_order(kind.subject))
-        )
-    ]
+    return next(iter(find_subjects(connection, Start.LOCATION, StringValue(value=root.as_uri()))), None)

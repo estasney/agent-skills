@@ -12,9 +12,10 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import URL, Connection, Delete, Engine, Insert, NullPool, Update, create_engine, event
+from sqlalchemy import URL, Connection, Delete, Engine, Insert, NullPool, Update, create_engine, event, func, select
 from sqlalchemy.engine.interfaces import DBAPIConnection, ExceptionContext
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.pool import ConnectionPoolEntry
 
 from agent_skills_mcp.atlas.orm import Base
@@ -27,6 +28,13 @@ class BrokenKey(RuntimeError):
         super().__init__(f"Row {row} of the table {table} points at a row that is not there")
         self.table = table
         self.row = row
+
+
+class MissingRow(RuntimeError):
+    def __init__(self, table: str, entity: str) -> None:
+        super().__init__(f"The table {table} has no row for {entity}")
+        self.table = table
+        self.entity = entity
 
 
 class DatabaseFailure(Exception):
@@ -80,11 +88,21 @@ def build_engine(path: Path, mode: Literal["rw", "rwc"], busy_timeout_seconds: f
     return engine
 
 
+def require_value[T](value: T | None, table: str, entity: str) -> T:
+    if value is None:
+        raise MissingRow(table, entity)
+    return value
+
+
 def execute_each(
     connection: Connection, statement: Insert | Update | Delete, rows: Sequence[Mapping[str, object]]
 ) -> None:
     if rows:
         connection.execute(statement, rows)
+
+
+def read_next_number(connection: Connection, column: InstrumentedAttribute[int]) -> int:
+    return connection.execute(select(func.coalesce(func.max(column), 0) + 1)).scalar_one()
 
 
 def enable_write_ahead(engine: Engine, timeout_seconds: float, retry_seconds: float) -> None:

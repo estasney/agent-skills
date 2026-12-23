@@ -1,29 +1,59 @@
+from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime
+from functools import cache
 
-from sqlalchemy import Connection, func, insert, select
+from sqlalchemy import Connection, Select, func, insert, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.indexing import apply_index_change
-from agent_skills_mcp.atlas.mentions import apply_mention_change
+from agent_skills_mcp.atlas.db import execute_each, read_next_number
+from agent_skills_mcp.atlas.indexing import apply_index_changes
+from agent_skills_mcp.atlas.mentions import apply_mention_changes
+from agent_skills_mcp.atlas.queries.sets import build_set
 from agent_skills_mcp.atlas.records import Agent, Body, Change, EntityId
-from agent_skills_mcp.atlas.statements import apply_statement_change
-from agent_skills_mcp.atlas.terms import apply_term_change
+from agent_skills_mcp.atlas.statements import apply_statement_changes
+from agent_skills_mcp.atlas.terms import apply_term_changes
 
 
-def apply_change(connection: Connection, change: Change) -> None:
-    apply_statement_change(connection, change)
-    apply_term_change(connection, change)
-    apply_mention_change(connection, change)
-    apply_index_change(connection, change)
-
-
-def record_change(connection: Connection, agent: Agent, now: datetime, entity: EntityId, body: Body) -> None:
-    seq = (
-        connection.execute(select(func.count()).select_from(orm.Change).where(orm.Change.entity == entity)).scalar_one()
-        + 1
+@cache
+def build_last_select() -> Select[str, int]:
+    return (
+        select(orm.Change.entity, func.max(orm.Change.seq))
+        .where(orm.Change.entity.in_(build_set("entities", str)))
+        .group_by(orm.Change.entity)
     )
-    number = connection.execute(
-        insert(orm.Change).returning(orm.Change.number),
-        {"entity": entity, "seq": seq, "agent": agent, "at": now.isoformat(), "body": body},
-    ).scalar_one()
-    apply_change(connection, Change(number=number, entity=entity, seq=seq, agent=agent, at=now, body=body))
+
+
+def apply_changes(connection: Connection, changes: Sequence[Change]) -> None:
+    apply_statement_changes(connection, changes)
+    apply_term_changes(connection, changes)
+    apply_mention_changes(connection, changes)
+    apply_index_changes(connection, changes)
+
+
+def record_changes(
+    connection: Connection, agent: Agent, now: datetime, bodies: Sequence[tuple[EntityId, Body]]
+) -> None:
+    last = Counter(
+        dict(connection.execute(build_last_select(), {"entities": list({entity for entity, _ in bodies})}).all())
+    )
+    changes: list[Change] = []
+    for number, (entity, body) in enumerate(bodies, read_next_number(connection, orm.Change.number)):
+        last[entity] += 1
+        changes.append(Change(number=number, entity=entity, seq=last[entity], agent=agent, at=now, body=body))
+    execute_each(
+        connection,
+        insert(orm.Change),
+        [
+            {
+                "number": each.number,
+                "entity": each.entity,
+                "seq": each.seq,
+                "agent": agent,
+                "at": now.isoformat(),
+                "body": each.body,
+            }
+            for each in changes
+        ],
+    )
+    apply_changes(connection, changes)

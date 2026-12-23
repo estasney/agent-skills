@@ -4,11 +4,12 @@ from pathlib import Path
 
 from sqlalchemy import Connection
 
-from agent_skills_mcp.atlas.editing import Update, apply_edits
-from agent_skills_mcp.atlas.ids import ensure_reference
+from agent_skills_mcp.atlas.drafting import apply_edits
+from agent_skills_mcp.atlas.editing import Update
+from agent_skills_mcp.atlas.ids import ensure_references
 from agent_skills_mcp.atlas.inventory import Reason, build_claim
 from agent_skills_mcp.atlas.listing import read_latest_listing, read_unopened
-from agent_skills_mcp.atlas.places import find_source, list_files, list_untagged
+from agent_skills_mcp.atlas.places import find_source, list_files
 from agent_skills_mcp.atlas.records import Closed, EntityId, StringValue, build_worker_agent
 from agent_skills_mcp.atlas.vocabulary import Start
 
@@ -61,7 +62,7 @@ def tag_entries(connection: Connection, root: Path, tags: list[Tag], now: dateti
         raise NotSurveyed(root)
     files = [] if source is None else list_files(connection, source)
     listed = {entry: entity for entity, entry, _ in files}
-    blank = set[str]() if source is None else list_untagged(connection, source)
+    blank = {entry for _, entry, reason in files if reason is None}
     chosen = choose_tags(tags, blank)
     write_tags(connection, root, listed, chosen, now)
     return build_checked(tags, chosen, blank, latest, read_unopened(connection, root))
@@ -71,6 +72,8 @@ def write_tags(
     connection: Connection, root: Path, listed: dict[str, EntityId], chosen: list[Tag], now: datetime
 ) -> None:
     model = build_worker_agent()
+    materials = {each.entry: (root / each.entry).as_uri() for each in chosen}
+    references = ensure_references(connection, model, list(materials.values()))
     apply_edits(
         connection,
         model,
@@ -81,7 +84,7 @@ def write_tags(
                     build_claim(
                         Start.INVENTORY_REASON,
                         StringValue(value=each.reason.value),
-                        ensure_reference(connection, model, (root / each.entry).as_uri()),
+                        references[materials[each.entry]],
                     )
                 ],
             )

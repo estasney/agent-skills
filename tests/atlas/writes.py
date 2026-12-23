@@ -4,10 +4,10 @@ from pathlib import Path
 
 from sqlalchemy import Column, Connection, Engine, MetaData, Table, Text, delete
 
-from agent_skills_mcp.atlas import editing, orm
+from agent_skills_mcp.atlas import drafting, ids, orm
 from agent_skills_mcp.atlas.db import build_engine
 from agent_skills_mcp.atlas.editing import Create, Edits
-from agent_skills_mcp.atlas.log import apply_change
+from agent_skills_mcp.atlas.log import apply_changes
 from agent_skills_mcp.atlas.merging import merge_targets
 from agent_skills_mcp.atlas.records import Agent, EntityId
 
@@ -24,7 +24,11 @@ def create_store(folder: Path) -> Engine:
 
 
 def apply_edits(connection: Connection, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
-    return editing.apply_edits(connection, agent, edits, datetime.now(UTC))
+    return drafting.apply_edits(connection, agent, edits, datetime.now(UTC))
+
+
+def ensure_reference(connection: Connection, agent: Agent, material: str) -> str:
+    return ids.ensure_references(connection, agent, [material])[material]
 
 
 def write_edits(store: Engine, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
@@ -68,8 +72,7 @@ def rebuild_derived_tables(connection: Connection) -> None:
         orm.Trigram,
     ):
         connection.execute(delete(table))
-    for change in select_changes(connection):
-        apply_change(connection, change)
+    apply_changes(connection, select_changes(connection))
 
 
 def rebuild(store: Engine) -> None:

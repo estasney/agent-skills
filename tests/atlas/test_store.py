@@ -23,9 +23,8 @@ from sqlalchemy import Connection, Engine
 
 from agent_skills_mcp.atlas.counting import Counts
 from agent_skills_mcp.atlas.editing import Create, EmptyEntity, UnknownStatement, Update
-from agent_skills_mcp.atlas.entities import is_removed
 from agent_skills_mcp.atlas.export import build_graph, build_wikibase_namespace
-from agent_skills_mcp.atlas.ids import UnknownEntity, ensure_reference, list_entities, list_references
+from agent_skills_mcp.atlas.ids import UnknownEntity, list_entities, list_references
 from agent_skills_mcp.atlas.inventory import Reason, Row
 from agent_skills_mcp.atlas.mcp import count_ranges, list_inventory, tag_inventory
 from agent_skills_mcp.atlas.records import (
@@ -42,9 +41,8 @@ from agent_skills_mcp.atlas.records import (
 from agent_skills_mcp.atlas.refusals import explain_settings
 from agent_skills_mcp.atlas.setting_store import require_setting
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, DatabaseSettings, get_variable_name, load_settings
-from agent_skills_mcp.atlas.statements import find_subjects, list_statements
+from agent_skills_mcp.atlas.statements import find_subjects
 from agent_skills_mcp.atlas.tagging import Tag
-from agent_skills_mcp.atlas.terms import read_label
 from agent_skills_mcp.atlas.vocabulary import Start, is_in_scope
 
 from .files import create_location
@@ -52,15 +50,18 @@ from .reads import (
     Entity,
     Ref,
     Step,
+    is_removed,
     list_inside,
+    list_statements,
     read_entity,
     read_history,
+    read_label,
     read_scopes,
     require_string,
     select_changes,
 )
 from .tools import call_store, open_store, run_export, run_tool, survey_location
-from .writes import apply_edits, build_person, create_store, rebuild, write_edits
+from .writes import apply_edits, build_person, create_store, ensure_reference, rebuild, write_edits
 
 type Scalar = StringValue | DecimalValue | DateTimeValue
 type Value = EntityValue | Scalar

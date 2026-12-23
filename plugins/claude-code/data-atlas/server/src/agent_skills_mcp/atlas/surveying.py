@@ -1,11 +1,13 @@
 import hashlib
 from datetime import datetime
+from itertools import groupby
 from pathlib import Path, PurePosixPath
 
 from sqlalchemy import Connection
 
-from agent_skills_mcp.atlas.editing import Create, Edits, Terms, Update, apply_edits
-from agent_skills_mcp.atlas.ids import ensure_reference
+from agent_skills_mcp.atlas.drafting import apply_edits
+from agent_skills_mcp.atlas.editing import Create, Edits, Terms, Update
+from agent_skills_mcp.atlas.ids import ensure_references
 from agent_skills_mcp.atlas.inventory import Row, build_claim
 from agent_skills_mcp.atlas.listing import list_entries, record_listing
 from agent_skills_mcp.atlas.places import build_inventory_terms, find_inventoried, find_source, list_untagged, read_kind
@@ -63,6 +65,13 @@ def list_directories(listed: list[str]) -> list[PurePosixPath]:
     )
 
 
+class Entry(Closed):
+    path: Path
+    start: Start
+    made: list[Claim]
+    always: list[Claim]
+
+
 class Survey(Closed):
     result: list[Row]
     unopened: list[str]
@@ -77,7 +86,7 @@ def survey_location(connection: Connection, root: Path, database: Path, now: dat
     found = list_entries(root, database)
     contents = read_contents(root, found.entries)
     unopened = sorted([*found.unopened, *contents.unopened])
-    run = ensure_reference(connection, build_server_agent(), root.as_uri())
+    [run] = ensure_references(connection, build_server_agent(), [root.as_uri()]).values()
     match found.entries, contents.read:
         case ["."], {".": data}:
             surveyed = survey_file(connection, root, data, run, now)
@@ -92,12 +101,16 @@ def survey_location(connection: Connection, root: Path, database: Path, now: dat
 
 
 def survey_file(connection: Connection, root: Path, data: bytes, run: str, now: datetime) -> Surveyed:
-    file = place_entry(
+    [file] = place_entries(
         connection,
-        root,
-        Start.FILE,
-        add_content_hash(build_entry_claims(".", run, Start.FILE), data, run),
-        [build_location_claim(root, run)],
+        [
+            Entry(
+                path=root,
+                start=Start.FILE,
+                made=add_content_hash(build_entry_claims(".", run, Start.FILE), data, run),
+                always=[build_location_claim(root, run)],
+            )
+        ],
         now,
     )
     return Surveyed(source=file, files=[SurveyedFile(entity=file, entry=".", data=data)])
@@ -113,24 +126,31 @@ def survey_folder(connection: Connection, root: Path, contents: dict[str, bytes]
 def place_folders(
     connection: Connection, root: Path, listed: list[str], run: str, now: datetime
 ) -> dict[PurePosixPath, EntityId]:
-    source = place_entry(
+    [source] = place_entries(
         connection,
-        root,
-        Start.DIRECTORY,
-        [build_claim(Start.INSTANCE_OF, build_kind_value(Start.DIRECTORY), run)],
-        [build_location_claim(root, run)],
+        [
+            Entry(
+                path=root,
+                start=Start.DIRECTORY,
+                made=[build_claim(Start.INSTANCE_OF, build_kind_value(Start.DIRECTORY), run)],
+                always=[build_location_claim(root, run)],
+            )
+        ],
         now,
     )
     placed = {PurePosixPath("."): source}
-    for folder in list_directories(listed):
-        placed[folder] = place_entry(
-            connection,
-            root / folder,
-            Start.DIRECTORY,
-            build_entry_claims(str(folder), run, Start.DIRECTORY),
-            [build_part_of_claim(placed[folder.parent], run)],
-            now,
-        )
+    for _, group in groupby(list_directories(listed), key=lambda each: len(each.parts)):
+        folders = list(group)
+        entries = [
+            Entry(
+                path=root / folder,
+                start=Start.DIRECTORY,
+                made=build_entry_claims(str(folder), run, Start.DIRECTORY),
+                always=[build_part_of_claim(placed[folder.parent], run)],
+            )
+            for folder in folders
+        ]
+        placed.update(zip(folders, place_entries(connection, entries, now), strict=True))
     return placed
 
 
@@ -142,69 +162,64 @@ def place_files(
     run: str,
     now: datetime,
 ) -> list[SurveyedFile]:
-    return [
-        SurveyedFile(
-            entity=place_entry(
-                connection,
-                root / entry,
-                Start.FILE,
-                add_content_hash(build_entry_claims(entry, run, Start.FILE), data, run),
-                [build_part_of_claim(folders[PurePosixPath(entry).parent], run)],
-                now,
-            ),
-            entry=entry,
-            data=data,
+    entries = [
+        Entry(
+            path=root / entry,
+            start=Start.FILE,
+            made=add_content_hash(build_entry_claims(entry, run, Start.FILE), data, run),
+            always=[build_part_of_claim(folders[PurePosixPath(entry).parent], run)],
         )
         for entry, data in contents.items()
     ]
+    return [
+        SurveyedFile(entity=entity, entry=entry, data=data)
+        for entity, (entry, data) in zip(place_entries(connection, entries, now), contents.items(), strict=True)
+    ]
 
 
-def place_entry(
-    connection: Connection, path: Path, start: Start, made: list[Claim], always: list[Claim], now: datetime
-) -> EntityId:
-    known = find_inventoried(connection, str(path))
-    first, *_ = apply_edits(
-        connection, build_server_agent(), build_entry_edits(connection, known, path, start, made, always), now
-    )
-    return first
+def place_entries(connection: Connection, entries: list[Entry], now: datetime) -> list[EntityId]:
+    known = find_inventoried(connection, [str(each.path) for each in entries])
+    statements = list_statements(connection, known.values())
+    edits = [
+        (each.path, edit) for each in entries for edit in build_entry_edits(each, known.get(str(each.path)), statements)
+    ]
+    touched = apply_edits(connection, build_server_agent(), [edit for _, edit in edits], now)
+    placed = {path: entity for (path, _), entity in zip(edits, touched, strict=True)}
+    return [placed[each.path] for each in entries]
 
 
-def build_entry_edits(
-    connection: Connection, known: EntityId | None, path: Path, start: Start, made: list[Claim], always: list[Claim]
-) -> list[Edits]:
+def build_entry_edits(entry: Entry, known: EntityId | None, statements: dict[EntityId, list[Statement]]) -> list[Edits]:
     match known:
         case None:
-            terms = build_inventory_terms(path, start)
+            terms = build_inventory_terms(entry.path, entry.start)
             return [
                 Create(
                     label=terms["label"],
                     description=terms["description"],
                     aliases=terms["add_aliases"],
-                    claims=[*made, *always],
+                    claims=[*entry.made, *entry.always],
                 )
             ]
         case entity:
-            return build_resurvey_edits(connection, entity, path, start, made, always)
+            return build_resurvey_edits(entry, entity, statements[entity])
 
 
-def build_resurvey_edits(
-    connection: Connection, entity: EntityId, path: Path, start: Start, made: list[Claim], always: list[Claim]
-) -> list[Edits]:
-    if read_kind(connection, entity) == start:
-        return [Update(entity=entity, add=always), *build_hash_edits(connection, entity, made)]
+def build_resurvey_edits(entry: Entry, entity: EntityId, statements: list[Statement]) -> list[Edits]:
+    if read_kind(statements) == entry.start:
+        return [Update(entity=entity, add=entry.always), *build_hash_edits(entity, entry.made, statements)]
     return [
         Update(
             entity=entity,
-            add=[*made, *always],
-            remove=[each.id for each in list_statements(connection, entity) if depends_on_kind(each)],
+            add=[*entry.made, *entry.always],
+            remove=[each.id for each in statements if depends_on_kind(each)],
         ),
-        Terms(entity=entity, description=build_inventory_terms(path, start)["description"]),
+        Terms(entity=entity, description=build_inventory_terms(entry.path, entry.start)["description"]),
     ]
 
 
-def build_hash_edits(connection: Connection, entity: EntityId, made: list[Claim]) -> list[Update]:
+def build_hash_edits(entity: EntityId, made: list[Claim], statements: list[Statement]) -> list[Update]:
     new = [each for each in made if each.property == Start.CONTENT_HASH]
-    held = [each for each in list_statements(connection, entity) if each.property == Start.CONTENT_HASH]
+    held = [each for each in statements if each.property == Start.CONTENT_HASH]
     if [each.value for each in held] == [each.value for each in new]:
         return []
     return [Update(entity=entity, add=new, remove=[each.id for each in held])]

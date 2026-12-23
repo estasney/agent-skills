@@ -1,17 +1,17 @@
-from dataclasses import dataclass
+from collections.abc import Collection
 from datetime import datetime
 
 from sqlalchemy import Connection
 
-from agent_skills_mcp.atlas.editing import choose_claims, has_changes, write_statements
-from agent_skills_mcp.atlas.entities import BuiltIn, RemovedEntity, check_unique, require_changeable
-from agent_skills_mcp.atlas.ids import UnknownEntity
-from agent_skills_mcp.atlas.log import record_change
-from agent_skills_mcp.atlas.mentions import list_annotations
+from agent_skills_mcp.atlas.editing import build_statements, choose_claims, has_changes
+from agent_skills_mcp.atlas.entities import BuiltIn, RemovedEntity, check_unique, find_name_owners, require_changeable
+from agent_skills_mcp.atlas.holding import Holding, read_holdings
+from agent_skills_mcp.atlas.ids import UnknownEntity, read_counters, save_counters
+from agent_skills_mcp.atlas.log import record_changes
 from agent_skills_mcp.atlas.places import is_inventoried
-from agent_skills_mcp.atlas.records import Agent, Body, Claim, EntityId, ItemId, Statement
+from agent_skills_mcp.atlas.records import Agent, Body, EntityId, ItemId, Statement
 from agent_skills_mcp.atlas.statements import list_statements
-from agent_skills_mcp.atlas.terms import list_aliases, list_descriptions, read_description, read_label
+from agent_skills_mcp.atlas.terms import list_descriptions
 
 
 class Inventoried(ValueError):
@@ -33,33 +33,6 @@ class SameEntity(ValueError):
     def __init__(self, entity: EntityId) -> None:
         super().__init__(entity)
         self.entity = entity
-
-
-@dataclass(frozen=True)
-class Holding:
-    entity: EntityId
-    label: str | None
-    description: str | None
-    aliases: list[str]
-    descriptions: list[str]
-    statements: list[Statement]
-    mentions: list[int]
-
-    def list_names(self) -> list[str]:
-        return [*([self.label] if self.label is not None else []), *self.aliases]
-
-    def list_claims(self) -> list[Claim]:
-        return [Claim(property=each.property, value=each.value, references=each.references) for each in self.statements]
-
-    def build_removal(self, kept: EntityId) -> Body:
-        return Body(
-            set_label=self.label is not None,
-            set_description=self.description is not None,
-            aliases_removed=self.aliases,
-            redirect=kept,
-            removed=[each.id for each in self.statements],
-            mentions_removed=self.mentions,
-        )
 
 
 def build_gain(
@@ -84,7 +57,7 @@ def build_gain(
 
 def require_mergeable(connection: Connection, entity: ItemId) -> EntityId:
     target = require_changeable(connection, entity)
-    if is_inventoried(connection, target):
+    if is_inventoried(list_statements(connection, [target])[target]):
         raise Inventoried(target)
     return target
 
@@ -104,42 +77,37 @@ def require_targets(connection: Connection, entities: list[ItemId]) -> frozenset
     return frozenset(targets)
 
 
-def read_holding(connection: Connection, entity: EntityId) -> Holding:
-    return Holding(
-        entity=entity,
-        label=read_label(connection, entity),
-        description=read_description(connection, entity),
-        aliases=list_aliases(connection, entity),
-        descriptions=list_descriptions(connection, entity),
-        statements=list_statements(connection, entity),
-        mentions=list_annotations(connection, entity),
-    )
-
-
 def merge_targets(connection: Connection, agent: Agent, entities: frozenset[EntityId], now: datetime) -> EntityId:
     ids = sorted(entities, key=lambda each: int(each[1:]))
-    held = [read_holding(connection, entity) for entity in ids]
-    kept, *gone = held
-    label = next((each.label for each in held if each.label is not None), None)
-    description = next((each.description for each in held if each.description is not None), None)
-    if (label, description) != (kept.label, kept.description):
-        check_unique(connection, label, description, set(ids))
-    for each in gone:
-        record_change(connection, agent, now, each.entity, each.build_removal(kept.entity))
+    holdings = read_holdings(connection, ids)
+    descriptions = list_descriptions(connection, ids)
+    kept, *gone = [holdings[each] for each in ids]
+    label = next((each.label for each in holdings.values() if each.label is not None), None)
+    description = next((each.description for each in holdings.values() if each.description is not None), None)
+    if label is not None and description is not None and (label, description) != (kept.label, kept.description):
+        check_unique(find_name_owners(connection, [label], [description]), label, description, entities)
+    counters = read_counters(connection)
     change = choose_claims([claim for each in gone for claim in each.list_claims()], [], kept.statements)
-    statements = write_statements(connection, kept.entity, change.add)
+    statements = build_statements(counters, kept.entity, change.add)
+    save_counters(connection, counters)
     gain = build_gain(kept, gone, statements, change.remove, label, description)
-    if has_changes(gain):
-        record_change(connection, agent, now, kept.entity, gain)
-    carry_descriptions(connection, agent, now, kept.entity, [text for each in gone for text in each.descriptions])
+    carried = build_carried(
+        {*descriptions[kept.entity], description},
+        description,
+        [text for each in gone for text in descriptions[each.entity]],
+    )
+    record_changes(
+        connection,
+        agent,
+        now,
+        [
+            *((each.entity, each.build_removal(kept.entity)) for each in gone),
+            *((kept.entity, body) for body in (gain, *carried) if has_changes(body)),
+        ],
+    )
     return kept.entity
 
 
-def carry_descriptions(
-    connection: Connection, agent: Agent, now: datetime, kept: EntityId, descriptions: list[str]
-) -> None:
-    known = list_descriptions(connection, kept)
-    current = read_description(connection, kept)
-    if carried := [each for each in dict.fromkeys(descriptions) if each not in known]:
-        for each in [*carried, current]:
-            record_change(connection, agent, now, kept, Body(description=each, set_description=True))
+def build_carried(known: Collection[str | None], current: str | None, descriptions: list[str]) -> list[Body]:
+    carried = [each for each in dict.fromkeys(descriptions) if each not in known]
+    return [Body(description=each, set_description=True) for each in ([*carried, current] if carried else [])]

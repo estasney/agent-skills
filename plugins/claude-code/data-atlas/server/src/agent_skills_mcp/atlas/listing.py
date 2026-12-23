@@ -1,11 +1,9 @@
 import errno
-import json
 import os
 import stat
 from collections.abc import Sequence
 from pathlib import Path
 
-from pydantic import TypeAdapter
 from sqlalchemy import Connection, delete, insert, select
 
 from agent_skills_mcp.atlas import git, orm
@@ -174,7 +172,7 @@ def list_entries(root: Path, database: Path) -> Entries:
 def record_listing(connection: Connection, root: Path, listed: list[str], unopened: list[str]) -> None:
     connection.execute(
         insert(orm.LatestListing).prefix_with("OR REPLACE"),
-        {"location": root.as_uri(), "entries": json.dumps(listed, ensure_ascii=False)},
+        {"location": root.as_uri(), "entries": listed},
     )
     connection.execute(delete(orm.Unopened).where(orm.Unopened.location == root.as_uri()))
     execute_each(connection, insert(orm.Unopened), [{"location": root.as_uri(), "path": path} for path in unopened])
@@ -185,7 +183,7 @@ def read_latest_listing(connection: Connection, root: Path) -> set[str] | None:
         case None:
             return None
         case found:
-            return set(TypeAdapter(list[str]).validate_json(found))
+            return set(found)
 
 
 def read_unopened(connection: Connection, root: Path) -> list[str]:

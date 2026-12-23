@@ -13,21 +13,41 @@ from sqlalchemy import Engine
 from agent_skills_mcp.atlas.editing import Create, Terms
 from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, Redirected
 from agent_skills_mcp.atlas.export import build_graph, build_schema_org_namespace
-from agent_skills_mcp.atlas.ids import UnknownEntity, ensure_reference
+from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.mcp import get_entities, merge_entities
 from agent_skills_mcp.atlas.merging import Inventoried, MergeRefused, SameEntity
 from agent_skills_mcp.atlas.names import normalize, split_words
 from agent_skills_mcp.atlas.records import Claim, StringValue, build_server_agent
-from agent_skills_mcp.atlas.search import Candidate, find_candidates
+from agent_skills_mcp.atlas.search import Candidate
 from agent_skills_mcp.atlas.setting_store import require_setting
-from agent_skills_mcp.atlas.statements import find_subjects, list_statements
-from agent_skills_mcp.atlas.terms import list_aliases, read_description, read_label, read_redirect
+from agent_skills_mcp.atlas.statements import find_subjects
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .files import create_location
-from .reads import list_rows, read_entity, read_history, read_inventory, select_changes
+from .reads import (
+    list_aliases,
+    list_rows,
+    list_statements,
+    read_description,
+    read_entity,
+    read_history,
+    read_inventory,
+    read_label,
+    read_redirect,
+    search_candidates,
+    select_changes,
+)
 from .tools import call_store, call_tool, find_database, limit_candidates, open_store, run_tool, survey_location
-from .writes import apply_edits, build_person, create_entity, create_store, rebuild, write_edits, write_merge
+from .writes import (
+    apply_edits,
+    build_person,
+    create_entity,
+    create_store,
+    ensure_reference,
+    rebuild,
+    write_edits,
+    write_merge,
+)
 
 
 def draw_white_space() -> st.SearchStrategy[str]:
@@ -148,7 +168,7 @@ def test_create_with_same_label_and_other_description_accepted(
     store = create_store(tmp_path)
     first = create_entity(store, build_person(), label, description, [])
     second = create_entity(store, build_person(), label, other_description, [])
-    assert [each.id for each in call_store(store, find_candidates, label, limit_candidates(limit))] == [first, second]
+    assert [each.id for each in call_store(store, search_candidates, label, limit_candidates(limit))] == [first, second]
 
 
 @pytest.mark.parametrize(
@@ -294,7 +314,7 @@ def test_candidates_in_tier_order(
     """
     store = create_store(tmp_path)
     ids = [create_entity(store, build_person(), *each) for each in entities]
-    assert call_store(store, find_candidates, name, limit_candidates(limit)) == [
+    assert call_store(store, search_candidates, name, limit_candidates(limit)) == [
         Candidate(id=ids[index], label=entities[index][0], description=entities[index][1]) for index in expected
     ]
 
@@ -308,7 +328,7 @@ def test_candidates_limited(tmp_path: Path, label: str, count: int, limit: int) 
     """
     store = create_store(tmp_path)
     ids = [create_entity(store, build_person(), label, f"{label} {index}", []) for index in range(count)]
-    assert [each.id for each in call_store(store, find_candidates, label, limit_candidates(limit))] == ids[:limit]
+    assert [each.id for each in call_store(store, search_candidates, label, limit_candidates(limit))] == ids[:limit]
 
 
 def draw_terms() -> st.SearchStrategy[tuple[str, str, list[str]]]:
@@ -386,7 +406,7 @@ def test_merge_keeps_lower_id_and_moves_terms(
     [found] = run_tool(find_database(store), get_entities, [gone])
     assert (found.id, found.redirected_from) == (kept, gone)
     assert all(
-        gone not in [each.id for each in call_store(store, find_candidates, name, limit_candidates(20))]
+        gone not in [each.id for each in call_store(store, search_candidates, name, limit_candidates(20))]
         for name in gone_names
         if name is not None
     )
@@ -635,7 +655,7 @@ def test_built_in_entities_never_candidates(
     """
     store = create_store(tmp_path)
     entity = create_entity(store, build_person(), label, description, [])
-    assert [each.id for each in call_store(store, find_candidates, name, limit_candidates(limit))] == [entity]
+    assert [each.id for each in call_store(store, search_candidates, name, limit_candidates(limit))] == [entity]
 
 
 @pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
@@ -691,7 +711,7 @@ def test_inventoried_file_found_by_its_name(
     database, folder = create_location(tmp_path, files)
     survey_location(database, str(folder))
     store = open_store(database)
-    found = call_store(store, find_candidates, name, limit_candidates(limit))[: len(expected)]
+    found = call_store(store, search_candidates, name, limit_candidates(limit))[: len(expected)]
     assert [each.label for each in found] == [str(folder.resolve() / path) for path in expected]
     assert {each.description for each in found} == {description}
     assert [call_store(store, list_aliases, each.id) for each in found] == [
@@ -729,7 +749,9 @@ def test_nested_surveys_reuse_one_entity_per_path(
         survey_location(database, str(location))
     store = open_store(database)
     label = str(folder.resolve() / entry)
-    assert [each.label for each in call_store(store, find_candidates, label, limit_candidates(limit))].count(label) == 1
+    assert [each.label for each in call_store(store, search_candidates, label, limit_candidates(limit))].count(
+        label
+    ) == 1
     assert [row.entry for row in read_inventory(database, folder)] == outer_entries
     assert [row.entry for row in read_inventory(database, folder / inner)] == inner_entries
 

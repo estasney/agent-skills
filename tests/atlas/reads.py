@@ -6,9 +6,9 @@ import pytest
 from pydantic import AwareDatetime
 from sqlalchemy import Connection, and_, select
 
-from agent_skills_mcp.atlas import orm, search
+from agent_skills_mcp.atlas import entities, orm, places, search, statements, terms
 from agent_skills_mcp.atlas.chunks import RangeId, Stage
-from agent_skills_mcp.atlas.entities import is_removed
+from agent_skills_mcp.atlas.holding import read_holdings
 from agent_skills_mcp.atlas.ids import check_entity
 from agent_skills_mcp.atlas.inventory import Reason, Row
 from agent_skills_mcp.atlas.listing import resolve_location
@@ -29,9 +29,7 @@ from agent_skills_mcp.atlas.records import (
 )
 from agent_skills_mcp.atlas.search import Candidate
 from agent_skills_mcp.atlas.settings import SearchSettings, load_settings
-from agent_skills_mcp.atlas.statements import list_statements
 from agent_skills_mcp.atlas.tagging import NotSurveyed
-from agent_skills_mcp.atlas.terms import read_label
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .tools import call_store, open_store
@@ -68,6 +66,34 @@ class Step(Closed):
 class Scoped(Closed):
     scope: EntityId
     statements: list[Read]
+
+
+def read_label(connection: Connection, entity: str) -> str | None:
+    return terms.read_labels(connection, [entity]).get(entity)
+
+
+def read_description(connection: Connection, entity: str) -> str | None:
+    return terms.read_descriptions(connection, [entity]).get(entity)
+
+
+def list_aliases(connection: Connection, entity: str) -> list[str]:
+    return terms.list_aliases(connection, [entity])[entity]
+
+
+def list_statements(connection: Connection, entity: str) -> list[Statement]:
+    return statements.list_statements(connection, [entity])[entity]
+
+
+def is_removed(connection: Connection, entity: str) -> bool:
+    return entities.is_removed(read_holdings(connection, [entity])[entity])
+
+
+def read_redirect(connection: Connection, entity: str) -> EntityId | None:
+    return connection.scalar(select(orm.Redirect.target).where(orm.Redirect.entity == entity))
+
+
+def find_inventoried(connection: Connection, path: str) -> EntityId | None:
+    return places.find_inventoried(connection, [path]).get(path)
 
 
 def is_alive(start: int, end: int | None, seq: int) -> bool:
@@ -235,8 +261,12 @@ def read_inventory(database: Path, location: Path) -> list[Row]:
     return call_store(open_store(database), select_inventory, resolve_location(location))
 
 
+def search_candidates(connection: Connection, name: str, settings: SearchSettings) -> list[Candidate]:
+    return search.find_candidates(connection, [name], settings)[name]
+
+
 def find_candidates(database: Path, name: str) -> list[Candidate]:
-    return call_store(open_store(database), search.find_candidates, name, load_settings(SearchSettings))
+    return call_store(open_store(database), search_candidates, name, load_settings(SearchSettings))
 
 
 def list_rows(connection: Connection) -> dict[str, list[tuple[object, ...]]]:

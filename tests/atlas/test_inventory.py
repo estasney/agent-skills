@@ -10,26 +10,24 @@ from pathlib import Path
 import pytest
 from fastmcp import Client
 from pydantic import JsonValue, ValidationError
-from sqlalchemy import Connection
+from sqlalchemy import Connection, select
 
-from agent_skills_mcp.atlas import log, terms
+from agent_skills_mcp.atlas import log, orm, terms
 from agent_skills_mcp.atlas.git import GitMissing, GitRefused, find_listing
 from agent_skills_mcp.atlas.ids import list_entities
 from agent_skills_mcp.atlas.inventory import Reason, Row
 from agent_skills_mcp.atlas.listing import DatabaseLocation
 from agent_skills_mcp.atlas.mcp import tag_inventory
 from agent_skills_mcp.atlas.places import find_source
-from agent_skills_mcp.atlas.records import Change, StringValue
-from agent_skills_mcp.atlas.statements import list_statements
+from agent_skills_mcp.atlas.records import StringValue
 from agent_skills_mcp.atlas.tagging import Checked, Tag
-from agent_skills_mcp.atlas.terms import read_label
 from agent_skills_mcp.atlas.trimming import trim_value
 from agent_skills_mcp.atlas.vocabulary import Start
 from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.models.base import UnknownHome
 
 from .files import create_location, run_git, write_files
-from .reads import read_inventory, select_changes
+from .reads import list_statements, read_inventory, read_label, select_changes
 from .tools import build_environment_server, call_store, open_store, run_tool, survey_location
 
 
@@ -1168,10 +1166,10 @@ def test_parallel_tags_all_land(
 
 
 @pytest.mark.parametrize(
-    ("earlier", "later", "failing_call"),
+    ("earlier", "later"),
     [
-        pytest.param({"a.py": Reason.SOURCE}, {"b.py": Reason.SOURCE, "c.py": Reason.DOC}, 2, id="second-of-two"),
-        pytest.param({"a.py": Reason.SOURCE}, {"b.py": Reason.SOURCE}, 1, id="first-of-one"),
+        pytest.param({"a.py": Reason.SOURCE}, {"b.py": Reason.SOURCE, "c.py": Reason.DOC}, id="two-files"),
+        pytest.param({"a.py": Reason.SOURCE}, {"b.py": Reason.SOURCE}, id="one-file"),
     ],
 )
 def test_interrupted_write_keeps_previous_store(
@@ -1179,7 +1177,6 @@ def test_interrupted_write_keeps_previous_store(
     monkeypatch: pytest.MonkeyPatch,
     earlier: dict[str, Reason],
     later: dict[str, Reason],
-    failing_call: int,
 ) -> None:
     """
     Arrange: a surveyed directory with some files tagged, and labels that fail to be written after the statements of the
@@ -1191,19 +1188,18 @@ def test_interrupted_write_keeps_previous_store(
     survey_location(database, str(repo))
     run_tool(database, tag_inventory, str(repo), build_tags(earlier))
     before = read_inventory(database, repo)
-    calls: list[Change] = []
-    original = terms.apply_term_change
+    reached: list[bool] = []
 
-    def fail_on_call(connection: Connection, change: Change) -> None:
-        calls.append(change)
-        if len(calls) == failing_call:
-            raise OSError
-        original(connection, change)
+    def fail(connection: Connection, _changes: object) -> None:
+        written = connection.scalars(select(orm.Current.property).where(orm.Current.property == Start.INVENTORY_REASON))
+        reached.append(len(written.all()) == len(earlier) + len(later))
+        raise OSError
 
-    monkeypatch.setattr(log, original.__name__, fail_on_call)
+    monkeypatch.setattr(log, terms.apply_term_changes.__name__, fail)
     with pytest.raises(OSError):
         run_tool(database, tag_inventory, str(repo), build_tags(later))
     monkeypatch.undo()
+    assert reached == [True]
     assert read_inventory(database, repo) == before
 
 

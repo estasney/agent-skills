@@ -19,14 +19,14 @@ def build_first_text(subject: ColumnElement[str], prop: Start) -> ScalarSelect[s
     found = aliased(orm.Current)
     return (
         select(found.value)
-        .where(found.subject == subject, found.property == prop.value, found.value_type == "string")
+        .where(found.subject == subject, found.property == prop.value, prevent_index_use(found.value_type) == "string")
         .order_by(build_number_order(found.statement))
         .limit(1)
         .scalar_subquery()
     )
 
 
-def build_files_select(source: str) -> Select[str, str, str | None]:
+def build_files_select(source: str) -> Select[str, str | None, str | None]:
     below = build_folder_walk(source)
     kind = orm.Current
     is_file = and_(
@@ -38,6 +38,6 @@ def build_files_select(source: str) -> Select[str, str, str | None]:
     files = CrossJoin(below, kind.__table__, is_file)
     return select(
         below.c.id,
-        orm.Label.label,
+        Nullable(orm.Label.label),
         Nullable(build_first_text(below.c.id, Start.INVENTORY_REASON)),
-    ).select_from(CrossJoin(files, orm.Label.__table__, orm.Label.entity == below.c.id))
+    ).select_from(files.outerjoin(orm.Label.__table__, orm.Label.entity == below.c.id))

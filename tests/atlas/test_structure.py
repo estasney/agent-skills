@@ -12,6 +12,7 @@ from sqlalchemy.dialects import sqlite
 from agent_skills_mcp.atlas.db import build_engine, build_migration_config, open_migration, upgrade_tables
 from agent_skills_mcp.atlas.ids import list_entities
 from agent_skills_mcp.atlas.ownership import ForeignDatabase, get_application_id
+from agent_skills_mcp.atlas.queries.files import build_current_files_select
 from agent_skills_mcp.atlas.queries.folders import build_files_select
 from agent_skills_mcp.atlas.queries.trigrams import build_similar_select
 from agent_skills_mcp.atlas.vocabulary import Start
@@ -472,9 +473,20 @@ def test_a_tool_refuses_a_database_of_another_version(
                 "SEARCH current USING INDEX current_value (property=? AND value_type=? AND value=?)",
                 "SCAN below",
                 "SEARCH current USING INDEX current_subject (subject=? AND property=?)",
-                "SEARCH label USING INDEX sqlite_autoindex_label_1 (entity=?)",
+                "SEARCH label USING INDEX sqlite_autoindex_label_1 (entity=?) LEFT-JOIN",
+                "SEARCH current_1 USING INDEX current_subject (subject=? AND property=?)",
             ],
             id="files-below-a-folder",
+        ),
+        pytest.param(
+            build_current_files_select(),
+            [
+                "SEARCH current_1 USING INDEX current_value (property=? AND value_type=? AND value=?)",
+                "SEARCH current_2 USING INDEX current_subject (subject=? AND property=?)",
+                "SEARCH label USING INDEX sqlite_autoindex_label_1 (entity=?) LEFT-JOIN",
+                "SEARCH listed_text USING INDEX sqlite_autoindex_listed_text_1 (file=? AND version=?) LEFT-JOIN",
+            ],
+            id="current-files",
         ),
         pytest.param(
             build_similar_select({"led", "edg"}, 0.3),
@@ -493,12 +505,13 @@ def test_the_long_selects_use_the_indexes(
 ) -> None:
     """
     Arrange: a new database.
-    Act: ask SQLite how it runs the walk through folders and the search for similar names.
+    Act: ask SQLite how it runs the walk through folders, the list of files and the search for similar names, with bound values.
     Assert: each step that reads a stored table uses its index, in the order that was measured to be fast.
     """
     open_store(tmp_path / name)
-    text = str(select.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
+    compiled = select.compile(dialect=sqlite.dialect())
+    values = tuple(compiled.params[each] for each in compiled.positiontup or [])
 
-    plan = [str(detail) for *_, detail in read_rows(tmp_path / name, f"EXPLAIN QUERY PLAN {text}")]
+    plan = [str(detail) for *_, detail in read_rows(tmp_path / name, f"EXPLAIN QUERY PLAN {compiled}", *values)]
 
     assert [step for step in plan if step in expected] == expected

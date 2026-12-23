@@ -37,7 +37,7 @@ def get_prefix(start: Start) -> Literal["P", "Q"]:
 
 
 def is_built_in(entity: str) -> bool:
-    return entity in {start.value for start in Start}
+    return entity in Start
 
 
 def is_in_scope(entity: str) -> bool:

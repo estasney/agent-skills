@@ -16,7 +16,8 @@ from agent_skills_mcp.atlas.db import (
     read_scripts,
     upgrade_tables,
 )
-from agent_skills_mcp.atlas.editing import Create, apply_edits
+from agent_skills_mcp.atlas.drafting import apply_edits
+from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.ownership import Owner, get_default_base, require_owner, write_stamp
 from agent_skills_mcp.atlas.records import build_server_agent
 from agent_skills_mcp.atlas.setting_store import save_setting

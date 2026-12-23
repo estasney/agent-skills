@@ -11,9 +11,10 @@ from agent_skills_mcp.atlas.mcp import search_entities
 from agent_skills_mcp.atlas.names import split_trigrams
 from agent_skills_mcp.atlas.records import build_server_agent
 from agent_skills_mcp.atlas.refusals import explain_settings
-from agent_skills_mcp.atlas.search import find_by_trigrams, find_candidates, search_names
+from agent_skills_mcp.atlas.search import find_by_trigrams, search_names
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, SearchSettings, get_variable_name, load_settings
 
+from .reads import search_candidates
 from .tools import call_store, find_database, limit_candidates, run_tool
 from .writes import create_entity, create_store, rebuild, write_edits, write_merge
 
@@ -78,7 +79,7 @@ def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: s
     result = call_store(store, search_names, sent, limit_candidates(limit))
 
     assert [(each.id, each.match) for each in result] == [(entity, label)]
-    assert [each.id for each in call_store(store, find_candidates, sent, limit_candidates(limit))] == [entity]
+    assert [each.id for each in call_store(store, search_candidates, sent, limit_candidates(limit))] == [entity]
 
 
 @pytest.mark.parametrize(("label", "sent"), [("ledger", "invoice"), ("status", "--"), ("status", "ta")])
