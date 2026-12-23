@@ -9,20 +9,16 @@ from alembic import command
 from sqlalchemy import Select
 from sqlalchemy.dialects import sqlite
 
-from agent_skills_mcp.atlas import log
 from agent_skills_mcp.atlas.db import build_engine, build_migration_config, open_migration, upgrade_tables
-from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.ids import list_entities
 from agent_skills_mcp.atlas.ownership import ForeignDatabase, get_application_id
 from agent_skills_mcp.atlas.queries.folders import build_files_select
 from agent_skills_mcp.atlas.queries.trigrams import build_similar_select
-from agent_skills_mcp.atlas.records import build_server_agent
-from agent_skills_mcp.atlas.setting_store import require_setting
-from agent_skills_mcp.atlas.terms import read_label
 from agent_skills_mcp.atlas.vocabulary import Start
 
-from .tools import call_store, call_tool, open_store
-from .writes import write_edits
+from .ranges import fill_database
+from .reads import select_changes
+from .tools import call_store, call_tool, open_store, run_export
 
 
 def create_by_classes(path: Path) -> None:
@@ -137,29 +133,9 @@ def test_parallel_openers_of_a_new_path_are_never_refused(tmp_path: Path, paths:
 
     assert refusals == []
     assert {read_stamp(tmp_path / f"{index}.sqlite3") for index in range(paths)} == {get_application_id()}
-    assert {len(call_store(open_store(tmp_path / f"{index}.sqlite3"), log.list_changes)) for index in range(paths)} == {
+    assert {len(call_store(open_store(tmp_path / f"{index}.sqlite3"), select_changes)) for index in range(paths)} == {
         len(Start)
     }
-
-
-@pytest.mark.parametrize("name", ["atlas.sqlite3"])
-@pytest.mark.parametrize("label", ["kept"])
-def test_unstamped_data_atlas_database_is_stamped_and_kept(tmp_path: Path, name: str, label: str) -> None:
-    """
-    Arrange: a store with an entity, then its application id cleared, as the code before the stamp made it.
-    Act: open it as a store.
-    Assert: it opens with the same base and entities, and now carries the Data Atlas application id.
-    """
-    path = tmp_path / name
-    store = open_store(path)
-    entity = write_edits(store, build_server_agent(), [Create(label=label)])[0]
-    base = call_store(store, require_setting, "base")
-    write_other_program(path, ["PRAGMA application_id = 0", "DROP TABLE alembic_version"])
-
-    again = open_store(path)
-
-    assert (call_store(again, require_setting, "base"), call_store(again, read_label, entity)) == (base, label)
-    assert read_stamp(path) == get_application_id()
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
@@ -184,18 +160,8 @@ def read_rows(database: Path, statement: str, *values: object) -> list[tuple[obj
         return connection.execute(statement, values).fetchall()
 
 
-def restore_older_version(database: Path) -> None:
-    with closing(sqlite3.connect(database)) as connection:
-        connection.executescript(Path(__file__).with_name("before_alembic.sql").read_text(encoding="utf-8"))
-
-
-def describe_columns(database: Path, table: str) -> set[tuple[object, ...]]:
-    return {
-        (position, name, kind, None if (table, name) == ("annotation", "line") else required, default, key, hidden)
-        for position, name, kind, required, default, key, hidden in read_rows(
-            database, "SELECT * FROM pragma_table_xinfo(?)", table
-        )
-    }
+def describe_columns(database: Path, table: str) -> list[tuple[object, ...]]:
+    return sorted(read_rows(database, "SELECT * FROM pragma_table_xinfo(?)", table), key=repr)
 
 
 def describe_keys(database: Path, table: str) -> list[tuple[object, ...]]:
@@ -229,31 +195,25 @@ def describe_structure(database: Path) -> dict[str, object]:
         "columns": {name: describe_columns(database, name) for name in names},
         "keys": {name: describe_keys(database, name) for name in names},
         "indexes": {name: describe_indexes(database, name) for name in names},
-        "triggers": [
-            (name, table, " ".join(str(statement).split()))
-            for name, table, statement in read_rows(
-                database, "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name"
-            )
-        ],
+        "triggers and search tables": read_rows(
+            database,
+            "SELECT name, tbl_name, sql FROM sqlite_master "
+            "WHERE type = 'trigger' OR sql LIKE 'CREATE VIRTUAL TABLE%' ORDER BY name",
+        ),
     }
 
 
-@pytest.mark.parametrize(("new", "older"), [("new.sqlite3", "older.sqlite3")])
-@parametrize_authors()
-def test_a_new_database_has_the_structure_of_the_version_before_alembic(
-    tmp_path: Path, create: Callable[[Path], None], new: str, older: str
-) -> None:
+@pytest.mark.parametrize(("classes", "revisions"), [("classes.sqlite3", "revisions.sqlite3")])
+def test_the_classes_and_the_revisions_make_the_same_structure(tmp_path: Path, classes: str, revisions: str) -> None:
     """
-    Arrange: a database that the last version without Alembic wrote.
-    Act: create a new database from the classes or from the revisions.
-    Assert: both have the same tables, columns, keys, indexes and triggers. Only the line of an annotation may be
-    absent now.
+    Arrange: no database.
+    Act: create one from the classes and one from the revisions.
+    Assert: both have the same tables, columns, keys, indexes, triggers and search tables.
     """
-    restore_older_version(tmp_path / older)
+    create_by_classes(tmp_path / classes)
+    create_by_revisions(tmp_path / revisions)
 
-    create(tmp_path / new)
-
-    assert describe_structure(tmp_path / new) == describe_structure(tmp_path / older)
+    assert describe_structure(tmp_path / classes) == describe_structure(tmp_path / revisions)
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
@@ -287,21 +247,21 @@ def test_the_database_refuses_a_bad_value_and_a_rewritten_record(
     tmp_path: Path, create: Callable[[Path], None], name: str, statement: str
 ) -> None:
     """
-    Arrange: a new database with the rows that an older version wrote.
+    Arrange: a new database with the rows of resolved files.
     Act: write a value that is not allowed, or change or remove a record.
     Assert: SQLite refuses the statement.
     """
-    copy_older_rows(tmp_path, tmp_path / name, create)
+    copy_filled_rows(tmp_path, tmp_path / name, create)
 
     with pytest.raises(sqlite3.IntegrityError):
         read_rows(tmp_path / name, statement)
 
 
-def copy_older_rows(folder: Path, database: Path, create: Callable[[Path], None]) -> None:
-    restore_older_version(folder / "older.sqlite3")
+def copy_filled_rows(folder: Path, database: Path, create: Callable[[Path], None]) -> None:
+    filled, _ = fill_database(folder / "filled")
     create(database)
     with closing(sqlite3.connect(database, isolation_level=None)) as connection:
-        connection.execute("ATTACH ? AS older", (str(folder / "older.sqlite3"),))
+        connection.execute("ATTACH ? AS filled", (str(filled),))
         for table in (
             "entity",
             "change",
@@ -313,8 +273,13 @@ def copy_older_rows(folder: Path, database: Path, create: Callable[[Path], None]
             "annotation",
             "item",
             "mention",
+            "current",
+            "current_reference",
+            "label",
+            "entity_mention",
+            "latest_listing",
         ):
-            connection.execute(f"INSERT OR IGNORE INTO {table} SELECT * FROM older.{table}")
+            connection.execute(f"INSERT OR IGNORE INTO {table} SELECT * FROM filled.{table}")
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
@@ -347,7 +312,7 @@ def test_the_number_of_a_removed_last_row_is_not_given_again(
     Act: add the row again.
     Assert: it has a higher number.
     """
-    copy_older_rows(tmp_path, tmp_path / name, create)
+    copy_filled_rows(tmp_path, tmp_path / name, create)
     [(first,)] = read_rows(tmp_path / name, add)
     *earlier, last = remove.split("; ")
     for statement in earlier:
@@ -374,6 +339,36 @@ def test_the_classes_and_the_revisions_agree(tmp_path: Path, name: str) -> None:
         command.check(config)
 
 
+@parametrize_authors()
+@pytest.mark.parametrize("name", ["atlas.sqlite3"])
+@pytest.mark.parametrize(
+    "statement",
+    [
+        pytest.param("UPDATE label SET entity = 'Q999' WHERE entity = 'Q3'", id="entity"),
+        pytest.param("UPDATE current_reference SET reference = 'R999'", id="reference"),
+        pytest.param("UPDATE chunk SET version = 'other'", id="file-version"),
+        pytest.param("UPDATE item SET range = 999", id="range"),
+        pytest.param("UPDATE entity_mention SET annotation = 999 WHERE annotation = 1", id="annotation"),
+        pytest.param("DELETE FROM current", id="statement-with-references"),
+        pytest.param("INSERT INTO unopened VALUES ('file:///x', 'closed')", id="location"),
+    ],
+)
+def test_the_database_refuses_an_id_that_does_not_exist(
+    tmp_path: Path, create: Callable[[Path], None], name: str, statement: str
+) -> None:
+    """
+    Arrange: a new database with the rows of resolved files.
+    Act: write an id that no row has, or remove a row that others point at.
+    Assert: SQLite refuses the statement for its foreign key.
+    """
+    copy_filled_rows(tmp_path, tmp_path / name, create)
+
+    with closing(sqlite3.connect(tmp_path / name)) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+            connection.execute(statement)
+
+
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
 @pytest.mark.parametrize("begin", ["BEGIN", "BEGIN IMMEDIATE"])
 @pytest.mark.parametrize(
@@ -395,25 +390,75 @@ def test_the_connection_of_an_engine_has_the_pragmas(
     assert found == expected
 
 
-@pytest.mark.parametrize(("name", "revision"), [("atlas.sqlite3", "9999")])
-def test_a_database_of_a_newer_version_is_refused_and_unchanged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, revision: str
-) -> None:
+def parametrize_other_versions() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("change", "said"),
+        [
+            pytest.param(
+                "UPDATE alembic_version SET version_num = '9999'",
+                "Another version of Data Atlas wrote {database}. This version does not know its revision 9999.",
+                id="newer",
+            ),
+            pytest.param(
+                "UPDATE alembic_version SET version_num = '0002'",
+                "Another version of Data Atlas wrote {database}. This version does not know its revision 0002.",
+                id="older",
+            ),
+            pytest.param(
+                "DROP TABLE alembic_version",
+                "Another version of Data Atlas wrote {database}. It has no revision.",
+                id="no-revision",
+            ),
+            pytest.param(
+                "PRAGMA application_id = 0",
+                "{database} does not have the application id of Data Atlas, which is 1145132108. "
+                "It has no application id.",
+                id="no-stamp",
+            ),
+        ],
+    )
+
+
+@parametrize_other_versions()
+@pytest.mark.parametrize("name", ["atlas.sqlite3"])
+def test_the_export_refuses_a_database_of_another_version(tmp_path: Path, name: str, change: str, said: str) -> None:
     """
-    Arrange: a database at a revision that this version does not have.
-    Act: call a tool on it through the MCP server.
-    Assert: the reply names the revision, and the bytes of the file are the same.
+    Arrange: a database with a revision that this version does not have, without a revision or without a stamp.
+    Act: run the export command on it.
+    Assert: it fails and names the path, it writes no RDF, and the bytes of the file are the same.
     """
     database = tmp_path / name
     open_store(database)
-    write_other_program(database, [f"UPDATE alembic_version SET version_num = '{revision}'"])
+    write_other_program(database, [change])
+    before = database.read_bytes()
+
+    done = run_export({"DATA_ATLAS_DATABASE": str(database)})
+
+    assert (done.returncode, done.stdout) == (1, b"")
+    assert said.format(database=database) in done.stderr.decode()
+    assert database.read_bytes() == before
+
+
+@parametrize_other_versions()
+@pytest.mark.parametrize("name", ["atlas.sqlite3"])
+def test_a_tool_refuses_a_database_of_another_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, change: str, said: str
+) -> None:
+    """
+    Arrange: a database with a revision that this version does not have, without a revision or without a stamp.
+    Act: call a tool on it through the MCP server.
+    Assert: the reply names the path and the reason, and the bytes of the file are the same.
+    """
+    database = tmp_path / name
+    open_store(database)
+    write_other_program(database, [change])
     before = database.read_bytes()
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, _, message = call_tool("status", {})
 
     assert failed
-    assert revision in message
+    assert said.format(database=database) in message
     assert database.read_bytes() == before
 
 
@@ -427,6 +472,7 @@ def test_a_database_of_a_newer_version_is_refused_and_unchanged(
                 "SEARCH current USING INDEX current_value (property=? AND value_type=? AND value=?)",
                 "SCAN below",
                 "SEARCH current USING INDEX current_subject (subject=? AND property=?)",
+                "SEARCH label USING INDEX sqlite_autoindex_label_1 (entity=?)",
             ],
             id="files-below-a-folder",
         ),

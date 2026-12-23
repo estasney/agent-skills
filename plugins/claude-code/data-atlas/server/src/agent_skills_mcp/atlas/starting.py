@@ -4,7 +4,7 @@ from pathlib import Path
 from fastmcp.exceptions import ToolError
 from fastmcp.utilities.logging import get_logger
 
-from agent_skills_mcp.atlas.db import BrokenKey, DatabaseFailure
+from agent_skills_mcp.atlas.db import DatabaseFailure
 from agent_skills_mcp.atlas.opening import NoFolder, create_database
 from agent_skills_mcp.atlas.ownership import ForeignDatabase
 from agent_skills_mcp.atlas.refusals import explain_settings
@@ -34,7 +34,7 @@ def create_first_database(settings: DatabaseSettings, data_folder: Path) -> None
     try:
         make_data_folder(data_folder, settings.database)
         created = create_database(settings.database, settings.start_timeout_seconds, settings.write_ahead_retry_seconds)
-    except (ForeignDatabase, NoFolder, BrokenKey, DatabaseFailure, OSError) as error:
+    except (ForeignDatabase, NoFolder, DatabaseFailure, OSError) as error:
         logger.warning("%s", describe_failure(error, settings.database))
     else:
         if created:

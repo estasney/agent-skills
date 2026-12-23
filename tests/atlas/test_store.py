@@ -21,13 +21,13 @@ from rdflib.compare import isomorphic
 from rdflib.namespace import PROV, RDF, RDFS
 from sqlalchemy import Connection, Engine
 
-from agent_skills_mcp.atlas import log
+from agent_skills_mcp.atlas.counting import Counts
 from agent_skills_mcp.atlas.editing import Create, EmptyEntity, UnknownStatement, Update
 from agent_skills_mcp.atlas.entities import is_removed
 from agent_skills_mcp.atlas.export import build_graph, build_wikibase_namespace
 from agent_skills_mcp.atlas.ids import UnknownEntity, ensure_reference, list_entities, list_references
 from agent_skills_mcp.atlas.inventory import Reason, Row
-from agent_skills_mcp.atlas.mcp import list_inventory, tag_inventory
+from agent_skills_mcp.atlas.mcp import count_ranges, list_inventory, tag_inventory
 from agent_skills_mcp.atlas.records import (
     Agent,
     Change,
@@ -48,7 +48,17 @@ from agent_skills_mcp.atlas.terms import read_label
 from agent_skills_mcp.atlas.vocabulary import Start, is_in_scope
 
 from .files import create_location
-from .reads import Entity, Ref, Step, list_inside, read_entity, read_history, read_scopes, require_string
+from .reads import (
+    Entity,
+    Ref,
+    Step,
+    list_inside,
+    read_entity,
+    read_history,
+    read_scopes,
+    require_string,
+    select_changes,
+)
 from .tools import call_store, open_store, run_export, run_tool, survey_location
 from .writes import apply_edits, build_person, create_store, rebuild, write_edits
 
@@ -119,7 +129,7 @@ def test_reopen_keeps_base_and_creates_nothing(tmp_path: Path) -> None:
     base = call_store(store, require_setting, "base")
     again = open_store(tmp_path / "atlas.sqlite3")
     assert call_store(again, require_setting, "base") == base
-    assert len(call_store(again, log.list_changes)) == len(Start)
+    assert len(call_store(again, select_changes)) == len(Start)
 
 
 @pytest.mark.parametrize(
@@ -155,12 +165,12 @@ def test_later_changes_keep_earlier_history(tmp_path: Path, label: str | None, v
         stated = build_claim(Start.PATH, StringValue(value=value), add_reference(connection, material))
         [thing] = apply_edits(connection, build_person(), [Create(label=label, claims=[stated])])
     seen = [call_store(store, read_history, thing)]
-    logged = [call_store(store, log.list_changes)]
+    logged = [call_store(store, select_changes)]
     [statement] = call_store(store, list_statements, thing)
     for edit in (Update(entity=thing, remove=[statement.id]), Update(entity=thing, add=[stated])):
         write_edits(store, build_person(), [edit])
         seen.append(call_store(store, read_history, thing))
-        logged.append(call_store(store, log.list_changes))
+        logged.append(call_store(store, select_changes))
     assert all(later[: len(earlier)] == earlier for earlier, later in itertools.pairwise(seen))
     assert all(later[: len(earlier)] == earlier for earlier, later in itertools.pairwise(logged))
     assert [len(steps) for steps in seen] == list(range(1, len(seen) + 1))
@@ -263,7 +273,7 @@ def test_empty_entity_refused(tmp_path: Path, edit: Create) -> None:
     store = create_store(tmp_path)
     with pytest.raises(EmptyEntity):
         write_edits(store, build_person(), [edit])
-    assert len(call_store(store, log.list_changes)) == len(Start)
+    assert len(call_store(store, select_changes)) == len(Start)
 
 
 @pytest.mark.parametrize(
@@ -286,7 +296,7 @@ def test_unknown_entity_and_statement_refused_and_nothing_written(
     before = call_store(store, list_entities)
     with pytest.raises(error):
         write_edits(store, build_person(), [Create(label=label), bad])
-    assert len(call_store(store, log.list_changes)) == len(Start)
+    assert len(call_store(store, select_changes)) == len(Start)
     assert call_store(store, list_entities) == before
 
 
@@ -441,7 +451,7 @@ def test_projections_equal_replay_of_log(
     """
     store, made = apply_operations(tmp_path_factory, ops)
 
-    state, labels, steps = replay_changes(call_store(store, log.list_changes))
+    state, labels, steps = replay_changes(call_store(store, select_changes))
     for entity in call_store(store, list_entities):
         assert {each.id: each for each in call_store(store, list_statements, entity)} == state.get(entity, {})
         assert call_store(store, read_label, entity) == labels.get(entity)
@@ -453,7 +463,7 @@ def test_projections_equal_replay_of_log(
     assert len(ids) == len(set(ids))
     assert all(each[0] in {start.value[0] for start in Start} and each[1:] == str(int(each[1:])) for each in ids)
     assert made == sorted(set(made), key=lambda each: int(each[1:]))
-    seqs = [(change.entity, change.seq) for change in call_store(store, log.list_changes)]
+    seqs = [(change.entity, change.seq) for change in call_store(store, select_changes)]
     assert all(
         [seq for entity, seq in seqs if entity == each] == list(range(1, 1 + sum(1 for e, _ in seqs if e == each)))
         for each in ids
@@ -829,7 +839,7 @@ def test_killed_writer_leaves_whole_batches(tmp_path: Path, batch: int, kills: i
     store = open_store(path)
 
     assert all(entity.label is not None and len(steps) == 1 for entity, steps in read_snapshot(store))
-    assert len(call_store(store, log.list_changes)) == len(call_store(store, list_entities))
+    assert len(call_store(store, select_changes)) == len(call_store(store, list_entities))
     assert len(call_store(store, list_entities)) == len(Start) + kills * batch
 
 
@@ -995,3 +1005,31 @@ def test_database_setting_names_the_file(
     """
     monkeypatch.setenv(variable, str(tmp_path / name))
     assert load_settings(DatabaseSettings).database == (tmp_path / name).resolve()
+
+
+@pytest.mark.parametrize("name", ["atlas.sqlite3"])
+def test_new_database_counts_no_ranges(tmp_path: Path, name: str) -> None:
+    """
+    Arrange: a database that holds only its start terms.
+    Act: count its ranges.
+    Assert: every count is zero.
+    """
+    open_store(tmp_path / name)
+
+    result = run_tool(tmp_path / name, count_ranges)
+
+    assert result == Counts(**dict.fromkeys(Counts.model_fields, 0))
+
+
+@pytest.mark.parametrize("name", ["atlas.sqlite3"])
+def test_new_database_can_be_exported(tmp_path: Path, name: str) -> None:
+    """
+    Arrange: a database that holds only its start terms.
+    Act: export it.
+    Assert: the export has triples.
+    """
+    store = open_store(tmp_path / name)
+
+    graph = call_store(store, build_graph)
+
+    assert len(graph) > 0

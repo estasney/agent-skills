@@ -42,10 +42,9 @@ def choose_tags(tags: list[Tag], blank: set[str]) -> list[Tag]:
 
 
 def build_checked(
-    tags: list[Tag], chosen: list[Tag], blank: set[str], latest: set[str] | None, unopened: list[str]
+    tags: list[Tag], chosen: list[Tag], blank: set[str], latest: set[str], unopened: list[str]
 ) -> Checked:
-    left = blank - {each.entry for each in chosen}
-    missing = sorted(left if latest is None else left & latest)
+    missing = sorted((blank - {each.entry for each in chosen}) & latest)
     return Checked(
         done=not missing,
         missing=missing,
@@ -58,7 +57,7 @@ def build_checked(
 def tag_entries(connection: Connection, root: Path, tags: list[Tag], now: datetime) -> Checked:
     source = find_source(connection, root)
     latest = read_latest_listing(connection, root)
-    if source is None and latest is None:
+    if latest is None:
         raise NotSurveyed(root)
     files = [] if source is None else list_files(connection, source)
     listed = {entry: entity for entity, entry, _ in files}

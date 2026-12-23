@@ -33,13 +33,11 @@ from agent_skills_mcp.atlas.git import GitMissing, GitRefused
 from agent_skills_mcp.atlas.ids import UnknownEntity, UnknownReference
 from agent_skills_mcp.atlas.leasing import NothingLeft
 from agent_skills_mcp.atlas.listing import ClosedRules, DatabaseLocation, NoLocation
-from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.merging import Inventoried, SameEntity
 from agent_skills_mcp.atlas.opening import NoDatabase, NoFolder, UnknownRevision
 from agent_skills_mcp.atlas.ownership import DatabaseSigns, ForeignDatabase, get_application_id
-from agent_skills_mcp.atlas.records import EntityId
 from agent_skills_mcp.atlas.tagging import NotSurveyed
 from agent_skills_mcp.models.base import UnknownHome
 from agent_skills_mcp.problems import end_sentence
@@ -78,15 +76,17 @@ def describe_database(error: Exception) -> str | None:
     match error:
         case ForeignDatabase(path=path, found=found):
             return (
-                f"{path} is a SQLite database of another program. {describe_stamp(found)}. "
-                f"It has no Data Atlas base setting. {describe_names(found)}"
+                f"{path} does not have the application id of Data Atlas, which is {get_application_id()}. "
+                f"{describe_stamp(found)}. {describe_names(found)}"
             )
         case NoDatabase(path=path):
             return f"There is no database at {path}"
         case NoFolder(path=path):
             return f"There is no folder at {path}, so no database can be made in it"
+        case UnknownRevision(path=path, revision=None):
+            return f"Another version of Data Atlas wrote {path}. It has no revision"
         case UnknownRevision(path=path, revision=revision):
-            return f"A newer version of Data Atlas wrote {path}. This version does not know its revision {revision}"
+            return f"Another version of Data Atlas wrote {path}. This version does not know its revision {revision}"
         case _:
             return None
 
@@ -96,7 +96,7 @@ def describe_stamp(found: DatabaseSigns) -> str:
         case 0:
             return "It has no application id"
         case stamp:
-            return f"Its application id is {stamp} and the Data Atlas id is {get_application_id()}"
+            return f"Its application id is {stamp}"
 
 
 def describe_names(found: DatabaseSigns) -> str:
@@ -159,17 +159,8 @@ def describe_entity(error: Exception) -> str | None:
             return f"Every id in the list leads to {entity}"
         case NothingToEdit():
             return "An edit needs a label, a description or aliases"
-        case NoLine(missing=missing):
-            return ". ".join(describe_lost_line(entity, file, quote) for entity, file, quote in missing)
         case _:
             return None
-
-
-def describe_lost_line(entity: EntityId, file: str, quote: str) -> str:
-    return (
-        f"{entity} is mentioned as {quote!r} in {file}. The mention was marked before lines were stored. "
-        "The file has changed since then, is gone or cannot be read, so the line is not known"
-    )
 
 
 def describe_range(error: Exception) -> str | None:

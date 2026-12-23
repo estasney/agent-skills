@@ -4,6 +4,7 @@ from agent_skills_mcp.atlas.decisions import Created, Match, Matched, New
 from agent_skills_mcp.atlas.leasing import Leased, NothingLeft
 from agent_skills_mcp.atlas.mcp import commit_range, lease_range, mark_range, resolve_range
 
+from .files import survey_files
 from .tools import run_tool
 
 
@@ -52,3 +53,11 @@ def resolve_every_range(database: Path, directives: list[str], label: str | None
                     decisions.append(Created(create=New(item=item.id, label=name, description=description)))
         run_tool(database, resolve_range, leased.range, decisions)
         run_tool(database, commit_range, leased.range)
+
+
+def fill_database(folder: Path) -> tuple[Path, Path]:
+    database, location = survey_files(
+        folder, {"a.sql": "a\nsee ledger\n", "b.sql": "see orders\n", "c.bin": b"\x00\xff"}
+    )
+    resolve_every_range(database, ["text=ledger", "text=orders"], None, "a database table")
+    return database, location

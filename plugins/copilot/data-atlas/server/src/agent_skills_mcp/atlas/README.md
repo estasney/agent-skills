@@ -77,13 +77,9 @@ The output is UTF-8. A failure ends with exit code 1 and says what is wrong on s
 | merged id | `owl:sameAs` |
 | mention | `oa:Annotation` |
 
-## Older databases
+## Databases of other versions
 
-A database from an older version is updated when it is opened. An update that fails leaves every table and row as it was.
-
-A database from a newer version is refused and stays unchanged.
-
-Older mentions have no line number. They get one when the file still has the same bytes. `get_mentions` refuses an entity whose mentions cannot get one.
+A database at a revision that this version does not know is refused and stays unchanged. The refusal names its path.
 
 ## Settings
 
@@ -103,8 +99,7 @@ The other settings are environment variables.
 | `DATA_ATLAS_CANDIDATE_LIMIT` | the most candidates for a name | in `SearchSettings` |
 | `DATA_ATLAS_BUSY_TIMEOUT_SECONDS` | how long SQLite waits for a lock | in `DatabaseSettings` |
 | `DATA_ATLAS_START_TIMEOUT_SECONDS` | how long the start waits for a lock before it goes on without a new database | in `DatabaseSettings` |
-| `DATA_ATLAS_WRITE_AHEAD_TIMEOUT_SECONDS` | how long an open tries to turn on write-ahead logging | in `DatabaseSettings` |
-| `DATA_ATLAS_WRITE_AHEAD_RETRY_SECONDS` | the wait between tries | in `DatabaseSettings` |
+| `DATA_ATLAS_WRITE_AHEAD_RETRY_SECONDS` | the wait between tries to turn on write-ahead logging | in `DatabaseSettings` |
 
 ## Tests
 

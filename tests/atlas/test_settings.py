@@ -1,4 +1,5 @@
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -6,10 +7,11 @@ import pytest
 
 from agent_skills_mcp.atlas.db import build_engine
 from agent_skills_mcp.atlas.editing import Create
+from agent_skills_mcp.atlas.export_command import export_atlas
 from agent_skills_mcp.atlas.records import build_worker_agent
 from agent_skills_mcp.atlas.settings import get_variable_prefix
 
-from .old import get_old_contents, restore_old_database, run_statement
+from .ranges import fill_database
 from .tools import open_store, run_export
 from .writes import create_foreign_table, write_edits
 
@@ -103,31 +105,40 @@ def test_the_export_of_a_missing_path_makes_nothing(tmp_path: Path, variable: st
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize(
-    ("variable", "waits"),
-    [
-        (
-            "DATA_ATLAS_DATABASE",
-            {"DATA_ATLAS_BUSY_TIMEOUT_SECONDS": "0.05", "DATA_ATLAS_WRITE_AHEAD_TIMEOUT_SECONDS": "0.05"},
-        )
-    ],
-)
+def fail_export(
+    monkeypatch: pytest.MonkeyPatch, capsysbinary: pytest.CaptureFixture[bytes], variables: dict[str, str]
+) -> tuple[object, bytes]:
+    monkeypatch.setattr(sys, "argv", ["export"])
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(SystemExit) as ended:
+        export_atlas()
+    return ended.value.code, capsysbinary.readouterr().out
+
+
+@pytest.mark.parametrize(("variable", "waits"), [("DATA_ATLAS_DATABASE", {"DATA_ATLAS_BUSY_TIMEOUT_SECONDS": "0.05"})])
 @pytest.mark.parametrize("said", ["{database} cannot be used. database is locked."])
 def test_the_export_of_a_locked_database_says_so_in_one_line(
-    tmp_path: Path, variable: str, waits: dict[str, str], said: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsysbinary: pytest.CaptureFixture[bytes],
+    release_revision: Callable[..., Path],
+    variable: str,
+    waits: dict[str, str],
+    said: str,
 ) -> None:
     """
-    Arrange: a database that an older version wrote, another program that holds its write lock, and short waits.
-    Act: run the export command.
+    Arrange: a database, a later version, another program that holds the write lock, and short waits.
+    Act: export with the later version, which has to update the database first.
     Assert: it fails with one line that has the path and the words of SQLite. It writes no RDF.
     """
-    database, _ = restore_old_database(tmp_path, get_old_contents())
+    database, _ = fill_database(tmp_path)
+    release_revision()
 
-    with build_engine(database, "rwc", 60).begin():
-        done = run_export({**waits, variable: str(database)})
+    with build_engine(database, "rw", 60).begin():
+        ended = fail_export(monkeypatch, capsysbinary, {**waits, variable: str(database)})
 
-    assert (done.returncode, done.stdout) == (1, b"")
-    assert done.stderr.decode().splitlines() == [said.format(database=database)]
+    assert ended == (said.format(database=database), b"")
 
 
 @pytest.mark.parametrize("variable", ["DATA_ATLAS_DATABASE"])
@@ -160,30 +171,34 @@ def test_the_export_of_a_closed_path_says_so_in_one_line(
 
 @pytest.mark.parametrize("variable", ["DATA_ATLAS_DATABASE"])
 @pytest.mark.parametrize(
-    ("script", "broken", "said"),
+    ("broken", "said"),
     [
         (
-            "before_alembic.sql",
             "INSERT INTO mention VALUES (1, 99)",
             "{database} cannot be used. Row 3 of the table mention points at a row that is not there.",
         )
     ],
 )
 def test_the_export_of_a_database_with_a_broken_key_says_so_in_one_line(
-    tmp_path: Path, variable: str, script: str, broken: str, said: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsysbinary: pytest.CaptureFixture[bytes],
+    release_revision: Callable[..., Path],
+    variable: str,
+    broken: str,
+    said: str,
 ) -> None:
     """
-    Arrange: a database from before Alembic, with a mention of an annotation that is not there.
-    Act: run the export command.
+    Arrange: a database, and a later version whose revision adds a mention of an annotation that is not there.
+    Act: export with the later version.
     Assert: it fails with one line that has the path, the table and the row. It writes no RDF.
     """
-    database, _ = restore_old_database(tmp_path, get_old_contents(), script)
-    run_statement(database, broken)
+    database, _ = fill_database(tmp_path)
+    release_revision(broken)
 
-    done = run_export({variable: str(database)})
+    ended = fail_export(monkeypatch, capsysbinary, {variable: str(database)})
 
-    assert (done.returncode, done.stdout) == (1, b"")
-    assert done.stderr.decode().splitlines() == [said.format(database=database)]
+    assert ended == (said.format(database=database), b"")
 
 
 @pytest.mark.parametrize("variables", [{"PYTHONIOENCODING": "cp1252"}])

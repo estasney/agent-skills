@@ -9,8 +9,11 @@ from pathlib import Path
 import pytest
 import time_machine
 
+from agent_skills_mcp.atlas import db
 from agent_skills_mcp.atlas.settings import RangeSettings, SearchSettings, get_variable_name
 from agent_skills_mcp.models.settings import UserSettings
+
+from .later import read_revisions_in, write_later_revision
 
 
 @pytest.fixture(scope="package", autouse=True)
@@ -62,3 +65,18 @@ def build_close_path(user_path: Path) -> Generator[Callable[[Path], Callable[[],
     yield close
     for path, mode in closed:
         path.chmod(mode)
+
+
+@pytest.fixture(name="release_revision")
+def build_release_revision(tmp_path_factory: pytest.TempPathFactory) -> Generator[Callable[..., Path]]:
+    """Give Data Atlas one more revision, as a later version has. It runs the statements after it changes a table."""
+    folder = tmp_path_factory.mktemp("later")
+    with pytest.MonkeyPatch.context() as patched:
+
+        def release(*statements: str) -> Path:
+            write_later_revision(folder, statements)
+            read_revisions_in(patched, folder)
+            return folder
+
+        yield release
+    db.read_scripts.cache_clear()

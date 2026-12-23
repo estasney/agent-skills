@@ -29,7 +29,7 @@ from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.models.base import UnknownHome
 
 from .files import create_location, run_git, write_files
-from .reads import read_inventory
+from .reads import read_inventory, select_changes
 from .tools import build_environment_server, call_store, open_store, run_tool, survey_location
 
 
@@ -409,7 +409,7 @@ def test_broken_git_file_inside_repository_refused(
         survey_location(database, str(repo / inner))
     assert refused.value.output
     assert refused.value.output == read_git_error(repo / inner)
-    assert len(call_store(open_store(database), log.list_changes)) == len(Start)
+    assert len(call_store(open_store(database), select_changes)) == len(Start)
 
 
 @pytest.mark.parametrize("name", ["bare.git", "store"])
@@ -428,7 +428,7 @@ def test_bare_repository_refused(tmp_path: Path, name: str, inner: str) -> None:
         survey_location(database, str(bare / inner))
     assert refused.value.output
     assert refused.value.output == read_git_error(bare / inner)
-    assert len(call_store(open_store(database), log.list_changes)) == len(Start)
+    assert len(call_store(open_store(database), select_changes)) == len(Start)
 
 
 @pytest.mark.parametrize(
@@ -649,7 +649,7 @@ def test_refused_repository_fails_without_fallback(
     with pytest.raises(GitRefused) as refused:
         survey_location(database, str(repo))
     assert message in describe_error(refused.value)
-    assert len(call_store(open_store(database), log.list_changes)) == len(Start)
+    assert len(call_store(open_store(database), select_changes)) == len(Start)
 
 
 @pytest.mark.parametrize(
@@ -729,7 +729,7 @@ def test_missing_location_refused(tmp_path: Path, files: dict[str, str], missing
     database, repo = create_location(tmp_path, files)
     with pytest.raises(FileNotFoundError):
         survey_location(database, str(repo / missing))
-    assert len(call_store(open_store(database), log.list_changes)) == len(Start)
+    assert len(call_store(open_store(database), select_changes)) == len(Start)
 
 
 @pytest.mark.parametrize(
@@ -1264,4 +1264,4 @@ def test_a_tag_for_an_unknown_home_records_nothing(tmp_path: Path, name: str, lo
     with pytest.raises(UnknownHome):
         run_tool(database, tag_inventory, str(Path(location)), [])
 
-    assert len(call_store(open_store(database), log.list_changes)) == len(Start)
+    assert len(call_store(open_store(database), select_changes)) == len(Start)

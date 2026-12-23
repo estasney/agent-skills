@@ -43,8 +43,8 @@ def decode_value(kind: str, text: str) -> EntityValue | StringValue | DecimalVal
 
 
 def remove_statement(connection: Connection, statement: str, seq: int) -> None:
-    connection.execute(delete(orm.Current).where(orm.Current.statement == statement))
     connection.execute(delete(orm.CurrentReference).where(orm.CurrentReference.statement == statement))
+    connection.execute(delete(orm.Current).where(orm.Current.statement == statement))
     connection.execute(update(orm.History).where(orm.History.statement == statement).values(to_seq=seq))
 
 

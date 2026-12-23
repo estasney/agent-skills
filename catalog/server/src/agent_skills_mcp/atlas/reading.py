@@ -9,7 +9,7 @@ from sqlalchemy import Connection, Select, bindparam, insert, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import execute_each
-from agent_skills_mcp.atlas.places import find_path
+from agent_skills_mcp.atlas.places import read_path
 from agent_skills_mcp.atlas.records import Closed, EntityId
 
 
@@ -90,26 +90,16 @@ def build_listed_select() -> Select[int]:
     )
 
 
-def was_listed_as_text(connection: Connection, file: EntityId, version: str) -> bool | None:
-    match connection.scalar(build_listed_select(), {"file": file, "version": version}):
-        case None:
-            return None
-        case found:
-            return bool(found)
+def was_listed_as_text(connection: Connection, file: EntityId, version: str) -> bool:
+    return bool(connection.execute(build_listed_select(), {"file": file, "version": version}).scalar_one())
 
 
-def read_current_file(connection: Connection, file: EntityId, version: str) -> tuple[Path | None, str | State]:
-    path = find_path(connection, file)
-    listed = was_listed_as_text(connection, file, version)
-    if listed is False:
+def read_current_file(connection: Connection, file: EntityId, version: str) -> tuple[Path, str | State]:
+    path = read_path(connection, file)
+    if not was_listed_as_text(connection, file, version):
         return path, State.NOT_TEXT
-    if path is None:
-        return path, State.MISSING
     try:
-        mode = path.lstat().st_mode
-        if stat.S_ISLNK(mode):
-            return path, State.NOT_TEXT if listed is None else State.CHANGED
-        if not stat.S_ISREG(mode):
+        if not stat.S_ISREG(path.lstat().st_mode):
             return path, State.CHANGED
         found = path.read_bytes()
     except (FileNotFoundError, NotADirectoryError):
@@ -118,6 +108,4 @@ def read_current_file(connection: Connection, file: EntityId, version: str) -> t
         return path, State.UNREADABLE
     if hashlib.sha256(found).hexdigest() != version:
         return path, State.CHANGED
-    if listed is None and not is_utf8(found):
-        return path, State.NOT_TEXT
     return path, found.decode("utf-8")

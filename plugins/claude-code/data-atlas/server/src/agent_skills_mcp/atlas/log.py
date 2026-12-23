@@ -27,19 +27,3 @@ def record_change(connection: Connection, agent: Agent, now: datetime, entity: E
         {"entity": entity, "seq": seq, "agent": agent, "at": now.isoformat(), "body": body},
     ).scalar_one()
     apply_change(connection, Change(number=number, entity=entity, seq=seq, agent=agent, at=now, body=body))
-
-
-def list_changes(connection: Connection) -> list[Change]:
-    return [
-        Change(number=number, entity=entity, seq=seq, agent=agent, at=datetime.fromisoformat(at), body=body)
-        for number, entity, seq, agent, at, body in connection.execute(
-            select(
-                orm.Change.number,
-                orm.Change.entity,
-                orm.Change.seq,
-                orm.Change.agent,
-                orm.Change.at,
-                orm.Change.body,
-            ).order_by(orm.Change.number)
-        )
-    ]

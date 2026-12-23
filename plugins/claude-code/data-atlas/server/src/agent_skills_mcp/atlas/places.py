@@ -1,9 +1,7 @@
-from functools import cache
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TypedDict
-from urllib.parse import unquote, urlparse
 
-from sqlalchemy import Connection, Select, and_, bindparam, func, select
+from sqlalchemy import Connection, and_, func, select
 from sqlalchemy.orm import aliased
 
 from agent_skills_mcp.atlas import orm
@@ -13,7 +11,6 @@ from agent_skills_mcp.atlas.queries.folders import build_files_select
 from agent_skills_mcp.atlas.queries.ordering import build_number_order
 from agent_skills_mcp.atlas.records import EntityId, EntityValue, StringValue
 from agent_skills_mcp.atlas.statements import find_subjects, list_statements
-from agent_skills_mcp.atlas.terms import read_label
 from agent_skills_mcp.atlas.vocabulary import Start
 
 
@@ -32,39 +29,8 @@ def build_inventory_terms(path: Path, start: Start) -> InventoryTerms:
     )
 
 
-def make_relative(top: str | None, label: str | None, path: str) -> str:
-    match top, label:
-        case str(), str():
-            return str(PurePosixPath(label).relative_to(top))
-        case _:
-            return path
-
-
-@cache
-def build_path_select() -> Select[str, str, str]:
-    return (
-        select(orm.Reference.material, orm.Current.property, orm.Current.value)
-        .select_from(orm.Current)
-        .join(orm.CurrentReference, orm.CurrentReference.statement == orm.Current.statement)
-        .join(orm.Reference, orm.Reference.id == orm.CurrentReference.reference)
-        .where(
-            orm.Current.subject == bindparam("entity"),
-            orm.Current.property.in_((Start.PATH.value, Start.LOCATION.value)),
-            orm.Current.value_type == "string",
-        )
-        .order_by(build_number_order(orm.Current.statement), build_number_order(orm.Reference.id))
-        .limit(1)
-    )
-
-
-def find_path(connection: Connection, entity: str) -> Path | None:
-    match connection.execute(build_path_select(), {"entity": entity}).one_or_none():
-        case None:
-            return None
-        case (survey, Start.PATH, path):
-            return Path(unquote(urlparse(survey).path)) / path
-        case (survey, _, _):
-            return Path(unquote(urlparse(survey).path))
+def read_path(connection: Connection, entity: EntityId) -> Path:
+    return Path(connection.execute(select(orm.Label.label).where(orm.Label.entity == entity)).scalar_one())
 
 
 def read_kind(connection: Connection, entity: str) -> Start:
@@ -94,10 +60,10 @@ def is_inventoried(connection: Connection, entity: str) -> bool:
 
 
 def list_files(connection: Connection, source: str) -> list[tuple[EntityId, str, str | None]]:
-    top = read_label(connection, source)
+    top = read_path(connection, source)
     found = [
-        (entity, make_relative(top, label, path), reason)
-        for entity, label, path, reason in connection.execute(build_files_select(source))
+        (entity, Path(label).relative_to(top).as_posix(), reason)
+        for entity, label, reason in connection.execute(build_files_select(source))
     ]
     return sorted(found, key=lambda each: each[1])
 

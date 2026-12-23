@@ -20,7 +20,7 @@ from agent_skills_mcp.atlas.decisions import Decided, Decision, Resolved
 from agent_skills_mcp.atlas.deps import CallSettings, ReadingEngine, WritingEngine, build_atlas_lifespan
 from agent_skills_mcp.atlas.leasing import Leased, lease_next_range
 from agent_skills_mcp.atlas.listing import resolve_location
-from agent_skills_mcp.atlas.lookup import Found, Mentioned, find_mentions, read_entity, require_lines
+from agent_skills_mcp.atlas.lookup import Found, Mentioned, find_mentions, read_entity
 from agent_skills_mcp.atlas.marking import Item, mark_directives
 from agent_skills_mcp.atlas.marks import read_finished_item
 from agent_skills_mcp.atlas.merging import merge_targets, require_targets
@@ -33,7 +33,6 @@ from agent_skills_mcp.atlas.surveying import Survey, survey_location
 from agent_skills_mcp.atlas.tagging import Checked, Tag, tag_entries
 from agent_skills_mcp.atlas.tools import ToolText, describe_parameters, read_tool_texts
 from agent_skills_mcp.atlas.trimming import Lean
-from agent_skills_mcp.atlas.upgrading import fill_lines
 from agent_skills_mcp.problems import Problems
 from agent_skills_mcp.schema import compact_schema
 
@@ -154,12 +153,10 @@ def search_entities(
 
 def get_mentions(
     entities: list[EntityId],
-    engine: Engine = WritingEngine,
+    engine: Engine = ReadingEngine,
 ) -> list[Mentioned]:
     with engine.begin() as connection:
-        fill_lines(connection, entities)
-        found = [each for entity in dict.fromkeys(entities) for each in find_mentions(connection, entity)]
-    return require_lines(found)
+        return [each for entity in dict.fromkeys(entities) for each in find_mentions(connection, entity)]
 
 
 def merge_entities(
