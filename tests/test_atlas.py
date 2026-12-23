@@ -33,11 +33,6 @@ from skillbuild.models import ServerUse
 from skillbuild.render import create_environment, render_hooks
 
 
-@pytest.fixture(name="repo_root")
-def find_repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
-
-
 @pytest.fixture(name="probe")
 def write_probe(tmp_path: Path) -> Path:
     script = tmp_path / "probe.py"
@@ -342,12 +337,10 @@ def test_the_start_hooks_install_every_bundled_project(
     Assert: there is one `uv sync` hook for each project the plugin holds, and no other hook.
     """
     catalog = repo_root / "catalog"
-    [source] = [
-        each.server_hooks.source for each in load_harnesses(catalog) if each.name == harness and each.server_hooks
-    ]
+    [hooks] = [each.server_hooks for each in load_harnesses(catalog) if each.name == harness and each.server_hooks]
 
     text = json.dumps(
-        render_hooks(create_environment(catalog), source, list_server_projects(catalog, ServerUse(tool_groups=groups)))
+        render_hooks(create_environment(catalog), hooks, list_server_projects(catalog, ServerUse(tool_groups=groups)))
     )
 
     assert text.count('"type": "command"') == len(projects)
@@ -406,8 +399,8 @@ def test_atlas_proxy_sets_the_database(
     Arrange: atlas_database unset, null, absolute or relative in the user settings, DATA_ATLAS_DATABASE set to another file
     in the parent environment, and a working directory other than the data directory.
     Act: start the atlas proxy on a probe server and read DATA_ATLAS_DATABASE inside it.
-    Assert: the child sees an absolute path: the chosen file, a relative choice under the data directory, or
-    data-atlas.sqlite3 in the data directory when unset or null.
+    Assert: the child sees an absolute path. It is the chosen file, or a relative choice under the data directory. It is
+    data-atlas.sqlite3 in the data directory when the setting is unset or null.
     """
     data_dir = tmp_path / "data"
     elsewhere = tmp_path / "project"
@@ -573,16 +566,15 @@ def test_the_start_hooks_and_the_server_install_with_the_same_command(
 ) -> None:
     """
     Arrange: the start hooks of one harness for one project.
-    Act: read their commands.
-    Assert: each one is the command that the server builds for that project.
+    Act: read their commands and split each shell line into words.
+    Assert: the template splits the words, adds the project folder and quotes it. Each command is the one that the
+    server builds for that project.
     """
     catalog = repo_root / "catalog"
-    [source] = [
-        each.server_hooks.source for each in load_harnesses(catalog) if each.name == harness and each.server_hooks
-    ]
+    [hooks] = [each.server_hooks for each in load_harnesses(catalog) if each.name == harness and each.server_hooks]
 
     commands = list_commands(
-        TypeAdapter(JsonValue).validate_python(render_hooks(create_environment(catalog), source, [folder]))
+        TypeAdapter(JsonValue).validate_python(render_hooks(create_environment(catalog), hooks, [folder]))
     )
 
     assert commands == [build_uv_sync(Path(root) / folder) for root in roots]

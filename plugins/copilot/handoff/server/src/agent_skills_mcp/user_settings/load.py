@@ -8,5 +8,4 @@ from agent_skills_mcp.user_settings.read import read_settings
 
 
 def load_user_settings(path: Path, groups: Collection[ToolGroup]) -> UserSettings:
-    """Missing or empty files give the defaults."""
     return check_settings(path, read_settings(path), groups)

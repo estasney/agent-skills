@@ -50,7 +50,7 @@ def run_command(command: Sequence[str], seconds: float, variables: Mapping[str, 
 def start_command(
     command: Sequence[str], variables: Mapping[str, str] | None = None, log: BinaryIO | None = None
 ) -> subprocess.Popen[bytes]:
-    """Runs apart from any request, so a client that cancels a slow `tools/list` does not stop the program."""
+    # The program runs apart from any request, so a client that cancels a slow `tools/list` does not stop it.
     return subprocess.Popen(
         command,
         env=variables,

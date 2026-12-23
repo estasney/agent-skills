@@ -161,7 +161,7 @@ def test_a_range_waiting_for_resolve_is_leased_before_new_marking(
     file: str,
 ) -> None:
     """
-    Arrange: a file of two ranges; the first range's mark stage is committed and its lease ended.
+    Arrange: a file of two ranges. The first range's mark stage is committed and its lease ended.
     Act: ask for a range.
     Assert: the first range comes back at stage resolve, before the second range is marked.
     """
@@ -391,7 +391,7 @@ def test_a_revised_decision_moves_the_mentions_and_removes_no_alias(
     Arrange: a range at stage resolve whose item is matched to an entity, which gave it the item's spellings as
     aliases.
     Act: match the item to another entity, or create one for it.
-    Assert: the mentions are on the entity of the new decision, which has the spellings; the first entity keeps every
+    Assert: the mentions are on the entity of the new decision, which has the spellings. The first entity keeps every
     alias, and its change log has none removed.
     """
     database, leased, [item] = mark_text(tmp_path, text, directives)
@@ -424,7 +424,7 @@ def test_a_spelling_finds_both_entities_after_a_revision(
     tmp_path: Path, contents: list[str], directives: list[str], spelling: str, label: str, first: str, second: str
 ) -> None:
     """
-    Arrange: two files that name a thing; a worker created an entity for the first file's item and matched the second
+    Arrange: two files that name a thing. A worker created an entity for the first file's item and matched the second
     file's item to it.
     Act: revise the first decision to a match on another entity.
     Assert: a search for the first file's spelling gives both entities, each with its description.
@@ -493,7 +493,7 @@ def test_a_created_entity_without_mentions_is_not_found(
     """
     Arrange: an entity created for an item, and another entity with the same label.
     Act: revise the create to a match on the other entity.
-    Assert: candidates and search give only the other entity, by same name, full text and trigram; the created entity
+    Assert: candidates and search give only the other entity, by same name, full text and trigram. The created entity
     keeps its label and description.
     """
     database, leased, [item] = mark_text(tmp_path, text, [directive])
@@ -838,8 +838,8 @@ def test_parallel_workers_resolve_each_name_to_one_entity(
 ) -> None:
     """
     Arrange: several files whose every line names the same things, one line per range.
-    Act: run workers in parallel; each leases, marks, commits, resolves and commits until nothing is left, and
-    matches the entity a refused create names.
+    Act: run workers in parallel. Each leases, marks, commits, resolves and commits until nothing is left. Each matches
+    the entity that a refused create names.
     Assert: every range is done once, each name is one entity, and that entity holds every mention of the name.
     """
     line = " ".join(names) + "\n"
@@ -906,7 +906,7 @@ def test_resolve_replies_through_the_server(
     """
     Arrange: a surveyed file and the database setting.
     Act: lease, mark, commit and resolve through the MCP server with a create, then send the same create again.
-    Assert: the first reply gives the new entity; the second is refused in plain language and names that entity.
+    Assert: the first reply gives the new entity. The second is refused in plain language and names that entity.
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))

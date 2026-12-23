@@ -26,7 +26,6 @@ class Terms(Closed):
     label: Text | None = None
     description: Text | None = None
     add_aliases: list[Text] = Field(default_factory=list)
-    remove_aliases: list[str] = Field(default_factory=list)
 
 
 class Update(Closed):
@@ -50,13 +49,6 @@ class EmptyEntity(ValueError):
 
 
 class UnknownStatement(KeyError):
-    def __init__(self, entity: EntityId, unknown: list[str]) -> None:
-        super().__init__(entity, unknown)
-        self.entity = entity
-        self.unknown = unknown
-
-
-class UnknownAlias(KeyError):
     def __init__(self, entity: EntityId, unknown: list[str]) -> None:
         super().__init__(entity, unknown)
         self.entity = entity
@@ -99,62 +91,65 @@ class Editor:
             touched.append(entity)
         return touched
 
-    def build_body(self, edit: Create | Update | Terms | Mentions) -> tuple[EntityId, Body]:
+    def build_body(self, edit: Edits) -> tuple[EntityId, Body]:
         match edit:
-            case Create(
-                prefix=prefix, label=label, description=description, aliases=aliases, claims=claims, mentions=mentions
-            ):
-                if label is None and description is None and not aliases and not claims:
-                    raise EmptyEntity
-                self.terms.check_unique(label, description, set())
-                entity = self.log.add_entity(prefix)
-                merged = self.merge_claims(entity, claims, [], {})
-                return entity, merged.model_copy(
-                    update={
-                        "label": label,
-                        "set_label": label is not None,
-                        "description": description,
-                        "set_description": description is not None,
-                        "aliases_added": sorted({each for each in aliases if each != label}),
-                        "mentions_added": sorted(set(mentions)),
-                    }
-                )
-            case Mentions(entity=entity, add=added, remove=dropped, add_aliases=spellings):
-                self.entities.check_live(entity)
-                held = set(self.mentions.list_annotations(entity))
-                names = {*self.terms.list_aliases(entity), self.terms.read_label(entity)}
-                return entity, Body(
-                    aliases_added=sorted({each for each in spellings if each not in names}),
-                    mentions_added=sorted(set(added) - held),
-                    mentions_removed=sorted(set(dropped) & held),
-                )
-            case Update(entity=entity, add=claims, remove=removed):
-                self.entities.check_live(entity)
-                held = {statement.id: statement for statement in self.statements.list_statements(entity)}
-                unknown = [each for each in removed if each not in held]
-                if unknown:
-                    raise UnknownStatement(entity, unknown)
-                return entity, self.merge_claims(entity, claims, removed, held)
-            case Terms(entity=entity, label=label, description=description, add_aliases=added, remove_aliases=dropped):
-                self.entities.check_live(entity)
-                held = set(self.terms.list_aliases(entity))
-                unknown = sorted(set(dropped) - held)
-                if unknown:
-                    raise UnknownAlias(entity, unknown)
-                old_label, old_description = self.terms.read_label(entity), self.terms.read_description(entity)
-                new_label = old_label if label is None else label
-                new_description = old_description if description is None else description
-                if (new_label, new_description) != (old_label, old_description):
-                    self.terms.check_unique(new_label, new_description, {entity})
-                kept = held - set(dropped)
-                return entity, Body(
-                    label=new_label,
-                    set_label=new_label != old_label,
-                    description=new_description,
-                    set_description=new_description != old_description,
-                    aliases_added=sorted({each for each in added if each not in kept and each != new_label}),
-                    aliases_removed=sorted(set(dropped)),
-                )
+            case Create():
+                return self.create_entity(edit)
+            case Mentions(entity=entity):
+                return entity, self.build_mention_body(edit)
+            case Update(entity=entity):
+                return entity, self.build_statement_body(edit)
+            case Terms(entity=entity):
+                return entity, self.build_term_body(edit)
+
+    def create_entity(self, edit: Create) -> tuple[EntityId, Body]:
+        if edit.label is None and edit.description is None and not edit.aliases and not edit.claims:
+            raise EmptyEntity
+        self.terms.check_unique(edit.label, edit.description, set())
+        entity = self.log.add_entity(edit.prefix)
+        return entity, self.merge_claims(entity, edit.claims, [], {}).model_copy(
+            update={
+                "label": edit.label,
+                "set_label": edit.label is not None,
+                "description": edit.description,
+                "set_description": edit.description is not None,
+                "aliases_added": sorted({each for each in edit.aliases if each != edit.label}),
+                "mentions_added": sorted(set(edit.mentions)),
+            }
+        )
+
+    def build_mention_body(self, edit: Mentions) -> Body:
+        self.entities.check_live(edit.entity)
+        held = set(self.mentions.list_annotations(edit.entity))
+        names = {*self.terms.list_aliases(edit.entity), self.terms.read_label(edit.entity)}
+        return Body(
+            aliases_added=sorted({each for each in edit.add_aliases if each not in names}),
+            mentions_added=sorted(set(edit.add) - held),
+            mentions_removed=sorted(set(edit.remove) & held),
+        )
+
+    def build_statement_body(self, edit: Update) -> Body:
+        self.entities.check_live(edit.entity)
+        held = {statement.id: statement for statement in self.statements.list_statements(edit.entity)}
+        if unknown := [each for each in edit.remove if each not in held]:
+            raise UnknownStatement(edit.entity, unknown)
+        return self.merge_claims(edit.entity, edit.add, edit.remove, held)
+
+    def build_term_body(self, edit: Terms) -> Body:
+        self.entities.check_live(edit.entity)
+        held = self.terms.list_aliases(edit.entity)
+        old_label, old_description = self.terms.read_label(edit.entity), self.terms.read_description(edit.entity)
+        new_label = old_label if edit.label is None else edit.label
+        new_description = old_description if edit.description is None else edit.description
+        if (new_label, new_description) != (old_label, old_description):
+            self.terms.check_unique(new_label, new_description, {edit.entity})
+        return Body(
+            label=new_label,
+            set_label=new_label != old_label,
+            description=new_description,
+            set_description=new_description != old_description,
+            aliases_added=sorted({each for each in edit.add_aliases if each not in held and each != new_label}),
+        )
 
     def merge_claims(
         self, entity: EntityId, claims: list[Claim], removed: list[str], held: dict[str, Statement]

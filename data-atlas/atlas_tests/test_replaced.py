@@ -222,8 +222,8 @@ def test_a_path_that_changes_kind_keeps_its_entity_and_history(
     """
     Arrange: a surveyed path, with an alias that an agent added.
     Act: replace the path with each content in turn and survey after each, from the folder above or the path itself.
-    Assert: it stays one entity with its alias; every step of its history has one kind, and a content hash only as a
-    file; the kinds and the descriptions in the history are those of the contents, in order.
+    Assert: it stays one entity with its alias. Every step of its history has one kind, and a content hash only as a
+    file. The kinds and the descriptions in the history are those of the contents, in order.
     """
     database, path, location = tmp_path / "atlas.sqlite3", tmp_path / "repo" / name, tmp_path / place
     replace_path(path, contents[0])
@@ -345,8 +345,8 @@ def test_a_file_that_left_the_listing_is_not_asked_for_and_keeps_its_records(
     """
     Arrange: a surveyed folder with an untagged, finished file that has a mention.
     Act: delete the file, or ignore it, and survey again.
-    Assert: inventory_tag no longer asks for it; its history and its mention are unchanged, and status counts it as
-    missing only when it is not on disk.
+    Assert: inventory_tag no longer asks for it. Its history and its mention are unchanged. Status counts it as missing
+    only when it is not on disk.
     """
     database, repo = survey_files(tmp_path, {name: text})
     entity = create_entity(database, label, description)

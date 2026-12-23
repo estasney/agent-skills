@@ -12,6 +12,11 @@ from agent_skills_mcp.settings import ServerSettings
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
 
+@pytest.fixture(name="repo_root")
+def get_repo_root(pytestconfig: pytest.Config) -> Path:
+    return pytestconfig.rootpath
+
+
 @pytest.fixture(name="data_dir")
 def create_data_dir(tmp_path: Path) -> Path:
     """A data directory whose settings turn vexicon off, so no test starts a vexicon process."""

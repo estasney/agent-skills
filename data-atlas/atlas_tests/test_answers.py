@@ -104,7 +104,7 @@ def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonVal
                 {"id": "Q3", "label": "account", "description": "table of customer accounts", "match": "account"},
                 {"id": "Q4", "label": "account", "description": "login account of a user", "match": "account"},
             ],
-            id="spec-shape-shared-label",
+            id="shared-label",
         ),
         pytest.param(
             [("ledger", "database table of postings", ["ledger_tbl"])],
@@ -143,8 +143,8 @@ def test_search_returns_every_exact_match_and_nothing_else(
     """
     Arrange: entities, some of which share a label or alias with the search after name normalization.
     Act: call search_entities on the server.
-    Assert: the reply is the specification's shape and lists every exact match, each with the name it matched, and
-    no entity that matches only by full text.
+    Assert: the reply lists every exact match. Each one has its id, label, description and the name that matched. No
+    entity that matches only by full text is in the list.
     """
     database = create_database(tmp_path)
     for each in entities:
@@ -317,8 +317,8 @@ def test_get_mentions_gives_item_absolute_file_line_and_quote(
     """
     Arrange: a surveyed file whose ranges are marked and resolved to one entity, with ranges smaller than the file.
     Act: call get_mentions on the server for the entity.
-    Assert: each mention is one row in the specification's shape: entity, item, the absolute path, the line in
-    the file and the exact quote.
+    Assert: each mention is one row. It has the entity, the item, the absolute path, the line in the file and the
+    exact quote.
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, location = survey_files(tmp_path, contents)
@@ -485,10 +485,10 @@ def test_database_marked_before_lines_keeps_working_after_a_file_changed(
     said: str,
 ) -> None:
     """
-    Arrange: a database whose annotations have no line, with a resolved mention in each of two files; one file has a
+    Arrange: a database whose annotations have no line, with a resolved mention in each of two files. One file has a
     new line added since.
     Act: call status, then get_mentions for the entity of each file.
-    Assert: status answers; the mention in the unchanged file has its line; the call for the changed file fails with a
+    Assert: status answers. The mention in the unchanged file has its line. The call for the changed file fails with a
     plain-language line that names its file and quote.
     """
     database, location = survey_files(tmp_path, {kept[0]: kept[1], edited[0]: edited[1]})

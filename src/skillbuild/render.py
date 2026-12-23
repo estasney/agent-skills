@@ -5,6 +5,9 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from pydantic import TypeAdapter
 
+from agent_skills_mcp.uv_commands import build_sync_command
+from skillbuild.models import ServerHooks
+
 
 def create_environment(catalog: Path) -> Environment:
     return Environment(
@@ -50,6 +53,8 @@ def render_agent(env: Environment, catalog: Path, name: str, dest: Path, context
     dest.write_text(env.get_template(source.relative_to(catalog).as_posix()).render(context), encoding="utf-8")
 
 
-def render_hooks(env: Environment, source: Path, projects: list[str]) -> dict[str, object]:
-    text = env.get_template(source.as_posix()).render(projects=projects)
+def render_hooks(env: Environment, hooks: ServerHooks, projects: list[str]) -> dict[str, object]:
+    text = env.get_template(hooks.source.as_posix()).render(
+        projects=projects, sync_command=build_sync_command(), sync_seconds=hooks.sync_seconds
+    )
     return TypeAdapter(dict[str, object]).validate_json(text)

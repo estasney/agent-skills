@@ -174,9 +174,7 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
                 wrong=describe_error(error),
                 accepted="at least one of label, description and aliases",
             )
-        case SameEntity():
-            return build_refusal("entities", arguments, error, read_accepted(("entities",), schema))
-        case UnknownEntity():
+        case SameEntity() | UnknownEntity():
             return build_refusal("entities", arguments, error, read_accepted(("entities",), schema))
         case NoLine():
             return build_refusal(
@@ -192,12 +190,10 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
                 wrong=describe_error(error),
                 accepted="a database that inventory_list has written",
             )
-        case NoLocation():
+        case NoLocation() | NotSurveyed():
             return build_refusal("location", arguments, error, read_accepted(("location",), schema))
         case DatabaseLocation():
             return build_refusal("location", arguments, error, "a folder or file other than the database")
-        case NotSurveyed():
-            return build_refusal("location", arguments, error, read_accepted(("location",), schema))
         case GitRefused() | GitMissing():
             return build_refusal("location", arguments, error, "a folder that git can read")
         case NothingLeft():

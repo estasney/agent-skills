@@ -13,18 +13,20 @@ manifest_fields: {}
 server_hooks:
   source: hooks/claude-code.json.j2
 agents:
-  # code.claude.com/docs/en/sub-agents, 'Choose the subagent scope': a plugin's subagents are the files in its
-  # agents/ directory, named <plugin>:<name>. 'Frontmatter reference': name and description are required; tools is
-  # a comma-separated string or a YAML list, and an MCP tool is mcp__<server>__<tool>; model is an alias (haiku, sonnet, opus), a full
-  # model ID or inherit. Plugin subagents ignore hooks, mcpServers and permissionMode.
+  # A plugin's subagents are the files in its agents/ directory. Claude Code names each one <plugin>:<name>.
+  # The name and description fields are required.
+  # The tools field is a string with commas or a YAML list. An MCP tool is named mcp__<server>__<tool>.
+  # The model field takes haiku, sonnet, opus, a full model ID or inherit.
+  # Plugin subagents ignore hooks, mcpServers and permissionMode.
+  # Source is code.claude.com/docs/en/sub-agents under 'Choose the subagent scope' and 'Frontmatter reference'.
   directory: agents
   suffix: .md
   models:
     small: haiku
     mid: sonnet
     top: opus
-    # Claude Haiku 5.5 bills a prompt of up to 100,000 tokens at its base rate and a larger one at 5 times it.
-    # 100,000 less 10,000 held for the subagent's system prompt, tool definitions and its own messages.
+    # Claude Haiku 5.5 bills a prompt of up to 100,000 tokens at its base rate. It bills a larger one at 5 times it.
+    # This is 100,000 less 10,000. The 10,000 is held for the subagent's system prompt, tool definitions and messages.
     small_batch_tokens: 90000
 # code.claude.com/docs/en/plugins/manifest-reference#user-configuration: Claude Code asks for userConfig values when
 # the plugin is enabled and lists them in /config. MCP config reads a saved value as ${user_config.KEY}.

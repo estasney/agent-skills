@@ -10,7 +10,7 @@ from pydantic import JsonValue, TypeAdapter
 from data_atlas.chunks import RangeDone, Stage
 from data_atlas.committing import Undecided
 from data_atlas.database import ForeignDatabase
-from data_atlas.editing import EmptyEntity, UnknownAlias, UnknownStatement
+from data_atlas.editing import EmptyEntity, UnknownStatement
 from data_atlas.entities import Redirected
 from data_atlas.leasing import Leased
 from data_atlas.log import UnknownEntity
@@ -425,7 +425,6 @@ def test_a_database_of_another_program_is_one_plain_line(
             EmptyEntity(), "A new entity needs a label, a description, an alias or a statement", id="empty-entity"
         ),
         pytest.param(UnknownStatement("Q5", ["S9"]), "Q5 has no statements ['S9']", id="unknown-statement"),
-        pytest.param(UnknownAlias("Q5", ["zeta"]), "Q5 has no aliases ['zeta']", id="unknown-alias"),
         pytest.param(UnknownEntity("Q999"), "Q999 is not an entity in the database", id="unknown-entity"),
         pytest.param(
             ForeignDatabase(Path("/x.db"), Found(stamp=7, names=frozenset(), atlas_base=False)),

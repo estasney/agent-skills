@@ -9,7 +9,7 @@ from agent_skills_mcp.vexicon.paths import find_hub_cache
 
 
 def create_vexicon_folders(command: VexiconCommand, paths: VexiconPaths) -> None:
-    """Creates the data directory and the hub cache, which vexicon 0.7.2 needs before its first download."""
+    # Vexicon 0.7.2 needs both folders before its first download.
     Path(paths.index_db).parent.mkdir(parents=True, exist_ok=True)
     # Without the cache folder, vexicon still starts. Only its model download fails.
     with suppress(OSError):

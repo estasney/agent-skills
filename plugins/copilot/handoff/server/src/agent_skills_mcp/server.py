@@ -12,7 +12,7 @@ from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.plain_errors import PlainErrors
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
-from agent_skills_mcp.tools.get_settings import SETTINGS_TOOLS
+from agent_skills_mcp.tools.get_settings import get_settings
 from agent_skills_mcp.tools.handoffs import HANDOFF_TOOLS
 from agent_skills_mcp.tools.update_settings import build_settings_file_tools
 from agent_skills_mcp.user_settings.errors import BadSettings
@@ -52,7 +52,7 @@ def build_server(settings: ServerSettings) -> FastMCP:
         lifespan=build_server_lifespan(settings, HandoffStore(settings.data_dir / settings.handoffs_dir)),
         middleware=[PlainErrors()],
     )
-    add_tools(mcp, SETTINGS_TOOLS)
+    add_tools(mcp, [get_settings])
     if settings.user_settings is None:
         add_tools(mcp, build_settings_file_tools(settings))
     for group in sorted(settings.tool_groups):
@@ -68,7 +68,7 @@ def parse_tool_groups(text: str) -> frozenset[ToolGroup]:
 
 
 def parse_arguments() -> dict[str, object]:
-    """An argument that is not given is left out, so that the environment or the default sets it."""
+    # An argument that is not given is left out, so that the environment or the default sets it.
     parser = argparse.ArgumentParser(
         description="MCP server for the agent-skills plugins.", argument_default=argparse.SUPPRESS
     )

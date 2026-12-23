@@ -69,13 +69,15 @@ def test_unknown_key_or_value_fails(tmp_path: Path, text: str) -> None:
         load_user_settings(path, ToolGroup)
 
 
-def test_settings_come_from_pyproject_and_the_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_settings_come_from_pyproject_and_the_environment(
+    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """
     Arrange: the server's directory as the working directory, as the MCP config starts it, and AGENT_SKILLS_DATA_DIR set.
     Act: read the server settings.
     Assert: the vexicon pin comes from `[tool.agent-skills-mcp]`, and the data directory follows the variable.
     """
-    monkeypatch.chdir(Path(__file__).resolve().parents[1] / "catalog" / "server")
+    monkeypatch.chdir(repo_root / "catalog" / "server")
     monkeypatch.setenv("AGENT_SKILLS_DATA_DIR", str(tmp_path))
 
     settings = ServerSettings()
@@ -321,8 +323,8 @@ def test_get_settings_reports_the_atlas_database(
     """
     Arrange: a settings file with no atlas_database, an absolute one or a relative one.
     Act: call get_settings.
-    Assert: the record names the absolute database file in use: data-atlas.sqlite3 in the data directory when unset,
-    and a relative value under the data directory.
+    Assert: the record names the absolute database file in use. That is data-atlas.sqlite3 in the data directory when
+    unset. A relative value is under the data directory.
     """
     (data_dir / "settings.yaml").write_text(settings_text.format(data_dir=data_dir))
 
@@ -623,7 +625,7 @@ def test_remove_deletes_only_keys_that_are_not_settings(
     """
     Arrange: a server of one tool group, and a settings file with settings of either group and unknown keys.
     Act: call update_settings to remove keys.
-    Assert: a call that names a setting or an absent key is refused and leaves the file as it was; an unknown key goes.
+    Assert: a call that names a setting or an absent key is refused and leaves the file as it was. An unknown key goes.
     """
     path = data_dir / "settings.yaml"
     path.write_text(text)
@@ -704,6 +706,13 @@ def test_remove_deletes_only_keys_that_are_not_settings(
         ),
         pytest.param(
             ToolGroup.handoffs,
+            "save_handoff",
+            {"project_dir": "/repo", "slug": "!" * 500, "content": "x"},
+            [f'- slug is "{"!" * 500}". It must have at least one letter or digit. Use a string.'],
+            id="long-value-in-full",
+        ),
+        pytest.param(
+            ToolGroup.handoffs,
             "read_handoff",
             {"project_dir": "/repo", "name": "x"},
             ['- name is "x". It must be a handoff name such as 20261201T093000-fix-the-build. Use a string.'],
@@ -717,7 +726,8 @@ def test_a_bad_argument_is_one_plain_line_for_each_problem(
     """
     Arrange: a server that serves one tool group.
     Act: call one of its tools with arguments that it does not accept.
-    Assert: the call is an error with one line for each problem: what was sent, what is wrong, what is accepted.
+    Assert: the call is an error with one line for each problem. The line says what was sent, what is wrong and what is
+    accepted.
     """
     before = (data_dir / "settings.yaml").read_text()
     settings = ServerSettings(data_dir=data_dir, atlas_dir=data_dir, tool_groups=frozenset({group}))
