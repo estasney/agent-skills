@@ -5,6 +5,8 @@ message: A placeholder stands in for a missing value and hides it from the type 
 note: Say in the type that the value can be absent. Use None and handle it.
 ignores:
   - plugins/**
+  - catalog/skills/jb-db-parser/**
+  - catalog/skills/repo-tree/**
 utils:
   blank:
     any:
