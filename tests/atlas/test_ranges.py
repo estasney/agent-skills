@@ -17,7 +17,7 @@ from agent_skills_mcp.atlas.directives import Refused
 from agent_skills_mcp.atlas.leasing import Leased, NothingLeft
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.refusals import explain_settings
-from agent_skills_mcp.atlas.settings import BadRuntimeSettings
+from agent_skills_mcp.atlas.settings import BadRuntimeSettings, get_variable_name
 
 from .commands import build_environment_server, commit, count_ranges, lease_range, list_items, mark, survey
 
@@ -666,7 +666,7 @@ def test_a_bad_limit_is_refused(
     with pytest.raises(BadRuntimeSettings) as refused:
         lease_range(database)
 
-    assert [each.name for each in explain_settings(refused.value)] == [name]
+    assert [each.name for each in explain_settings(refused.value, get_variable_name)] == [name]
 
 
 def run_worker(database: Path) -> list[str]:

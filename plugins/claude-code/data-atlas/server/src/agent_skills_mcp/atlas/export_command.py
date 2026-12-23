@@ -14,7 +14,7 @@ def export_atlas() -> None:
             try:
                 atlas = open_atlas(load_settings(DatabaseSettings))
             except BadRuntimeSettings as error:
-                sys.exit("\n".join(each.format_line() for each in explain_settings(error)))
+                sys.exit("\n".join(each.format_line() for each in explain_settings(error, get_variable_name)))
             except ForeignDatabase as error:
                 sys.exit(end_sentence(describe_error(error)))
             with read_atlas(atlas):

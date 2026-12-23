@@ -24,6 +24,12 @@ from skillbuild.render import create_environment, render_hooks
 from tests.replies import join_text
 
 
+async def call_tool(settings: ServerSettings, tool: str) -> tuple[bool, list[str]]:
+    async with Client(build_server(settings)) as client:
+        result = await client.call_tool(tool, {}, raise_on_error=False)
+        return result.is_error, join_text(result.content).splitlines()
+
+
 @pytest.fixture(name="built", scope="module")
 def build_plugins(pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory) -> Path:
     out = tmp_path_factory.mktemp("built")
@@ -154,6 +160,53 @@ def test_the_atlas_limits_come_from_the_settings_file(
     found = read_atlas_settings(settings)
 
     assert {name: getattr(found, name) for name in expected} == expected
+
+
+@pytest.mark.parametrize(
+    ("chosen", "said"),
+    [
+        pytest.param("~nobodyhere/x.db", "The home folder in ~nobodyhere/x.db is not known.", id="unknown-home"),
+        pytest.param(".", "{data_dir} is a folder.", id="folder"),
+    ],
+)
+@pytest.mark.parametrize("tool", ["atlas_status"])
+def test_a_refusal_names_the_setting_that_the_user_wrote(tmp_path: Path, chosen: str, said: str, tool: str) -> None:
+    """
+    Arrange: a settings file whose atlas_database is in the home folder of an unknown user or is a folder.
+    Act: call a Data Atlas tool.
+    Assert: the refusal names atlas_database and says what is wrong and what to use. It names no variable.
+    """
+    settings = ServerSettings(data_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
+    find_settings_file(settings).write_text(f"atlas_database: {chosen}\n")
+
+    failed, lines = asyncio.run(call_tool(settings, tool))
+
+    assert failed
+    assert not lines[0].startswith("Error calling tool")
+    assert [line for line in lines if line.startswith("- atlas_database is ") and " Use " in line] == lines[1:]
+    assert said.format(data_dir=tmp_path) in lines[1]
+    assert get_variable_name("database") not in " ".join(lines)
+
+
+@pytest.mark.parametrize("chosen", ["~nobodyhere/x.db"])
+@pytest.mark.parametrize("tool", ["get_settings"])
+def test_get_settings_names_a_database_in_an_unknown_home_folder(tmp_path: Path, chosen: str, tool: str) -> None:
+    """
+    Arrange: a settings file whose atlas_database is in the home folder of an unknown user.
+    Act: call get_settings.
+    Assert: it fails with one line that names atlas_database, its value and what to use.
+    """
+    settings = ServerSettings(data_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
+    find_settings_file(settings).write_text(f"atlas_database: {chosen}\n")
+
+    failed, lines = asyncio.run(call_tool(settings, tool))
+
+    assert failed
+    assert not lines[0].startswith("Error calling tool")
+    assert lines[1:] == [
+        f'- atlas_database is "{chosen}". The home folder in {chosen} is not known. '
+        "Use a full path or a path in the data directory."
+    ]
 
 
 @pytest.mark.parametrize(

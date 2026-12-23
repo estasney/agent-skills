@@ -18,6 +18,7 @@ from agent_skills_mcp.atlas.ownership import Found
 from agent_skills_mcp.atlas.tools import read_first_sentence, read_tool_texts
 from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.problems import Problem
+from tests.replies import join_text
 
 from .commands import build_environment_server, lease_range, list_items, read_inventory, survey
 
@@ -45,7 +46,7 @@ async def call_refused_tool(tool: str, arguments: JsonValue) -> tuple[bool, str]
         result = await client.call_tool(
             tool, TypeAdapter(dict[str, JsonValue]).validate_python(arguments), raise_on_error=False
         )
-        return result.is_error, "\n".join(getattr(each, "text", "") for each in result.content)
+        return result.is_error, join_text(result.content)
 
 
 def read_parameter_text(tool: str, parameter: str) -> str:
@@ -328,20 +329,20 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     [
         pytest.param(
             "",
-            "- DATA_ATLAS_DATABASE is missing. Use the path of a Data Atlas database file or of one that "
+            "- atlas_database is missing. Use the path of a Data Atlas database file or of one that "
             "does not exist yet.",
             id="not set",
         ),
         pytest.param(
             "<elsewhere>",
-            '- DATA_ATLAS_DATABASE is "<elsewhere>". DATA_ATLAS_DATABASE names <elsewhere>, which is a '
-            "folder. Use the path of a Data Atlas database file or of one that does not exist yet.",
+            '- atlas_database is "<elsewhere>". <elsewhere> is a folder. '
+            "Use the path of a Data Atlas database file or of one that does not exist yet.",
             id="a folder",
         ),
         pytest.param(
             "<text file>",
-            '- DATA_ATLAS_DATABASE is "<text file>". DATA_ATLAS_DATABASE names <text file>, which is not a '
-            "SQLite database file. Use the path of a Data Atlas database file or of one that does not "
+            '- atlas_database is "<text file>". <text file> is not a SQLite '
+            "database file. Use the path of a Data Atlas database file or of one that does not "
             "exist yet.",
             id="not a database",
         ),
@@ -378,7 +379,7 @@ def test_a_bad_database_setting_is_one_plain_line(
 @pytest.mark.parametrize(
     "line",
     [
-        '- DATA_ATLAS_DATABASE is "<other>". <other> is a SQLite database of another program. It has no '
+        '- atlas_database is "<other>". <other> is a SQLite database of another program. It has no '
         "application id. It has no Data Atlas base setting. Its tables and indexes are notes. Use the path "
         "of a Data Atlas database file or of one that does not exist yet."
     ],

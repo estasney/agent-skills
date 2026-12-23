@@ -42,7 +42,7 @@ from agent_skills_mcp.atlas.records import (
     build_server_agent,
 )
 from agent_skills_mcp.atlas.refusals import explain_settings
-from agent_skills_mcp.atlas.settings import BadRuntimeSettings, DatabaseSettings, load_settings
+from agent_skills_mcp.atlas.settings import BadRuntimeSettings, DatabaseSettings, get_variable_name, load_settings
 from agent_skills_mcp.atlas.tagging import Tag
 from agent_skills_mcp.atlas.vocabulary import Start, is_in_scope
 
@@ -1081,7 +1081,7 @@ def test_database_setting_unset_refused(monkeypatch: pytest.MonkeyPatch, variabl
     monkeypatch.setenv(variable, value)
     with pytest.raises(BadRuntimeSettings) as refused:
         load_settings(DatabaseSettings)
-    assert [each.name for each in explain_settings(refused.value)] == [variable]
+    assert [each.name for each in explain_settings(refused.value, get_variable_name)] == [variable]
 
 
 @pytest.mark.parametrize(
