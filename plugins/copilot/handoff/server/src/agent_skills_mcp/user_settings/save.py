@@ -7,8 +7,8 @@ import yaml
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.settings import ToolGroup
 from agent_skills_mcp.user_settings.check import check_settings
-from agent_skills_mcp.user_settings.errors import BadRemoval, BrokenFile
-from agent_skills_mcp.user_settings.read import read_settings
+from agent_skills_mcp.user_settings.errors import BadRemoval
+from agent_skills_mcp.user_settings.read import read_repairable
 
 
 def check_removal(current: Mapping[object, object], remove: Collection[str]) -> None:
@@ -49,18 +49,19 @@ def write_settings(path: Path, settings: Mapping[object, object]) -> None:
     path.write_text(yaml.safe_dump(dict(settings), sort_keys=False), encoding="utf-8")
 
 
+def merge_settings(
+    current: Mapping[object, object], changes: Mapping[str, object], remove: Collection[str]
+) -> dict[object, object]:
+    return {**{key: value for key, value in current.items() if str(key) not in remove}, **changes}
+
+
 def save_user_settings(
     path: Path, changes: Mapping[str, object], remove: Collection[str], groups: Collection[ToolGroup]
 ) -> Path | None:
-    try:
-        current = read_settings(path)
-        broken = False
-    except BrokenFile:
-        current = {}
-        broken = True
-    check_removal(current, remove)
-    merged = {**{key: value for key, value in current.items() if str(key) not in remove}, **changes}
+    current = read_repairable(path)
+    check_removal(current.values, remove)
+    merged = merge_settings(current.values, changes, remove)
     check_settings(path, merged, groups)
-    moved = move_aside(path) if broken else None
+    moved = move_aside(path) if current.broken else None
     write_settings(path, merged)
     return moved

@@ -2,7 +2,13 @@ from pathlib import Path
 
 import yaml
 
+from agent_skills_mcp.models.base import Model
 from agent_skills_mcp.user_settings.errors import BrokenFile
+
+
+class CurrentSettings(Model):
+    values: dict[object, object]
+    broken: bool
 
 
 def read_settings(path: Path) -> dict[object, object]:
@@ -27,3 +33,10 @@ def read_settings(path: Path) -> dict[object, object]:
             return {**found}
         case _:
             raise BrokenFile(path, ["- It must have one `key: value` line for each setting."])
+
+
+def read_repairable(path: Path) -> CurrentSettings:
+    try:
+        return CurrentSettings(values=read_settings(path), broken=False)
+    except BrokenFile:
+        return CurrentSettings(values={}, broken=True)

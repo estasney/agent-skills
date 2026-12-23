@@ -6,8 +6,7 @@ from agent_skills_mcp.user_settings.groups import list_served_settings
 from agent_skills_mcp.vexicon.paths import build_vexicon_paths
 
 
-def select_used_settings(settings: ServerSettings) -> UsedSettings:
-    current = find_user_settings(settings)
+def select_used_settings(settings: ServerSettings, current: UserSettings) -> UsedSettings:
     served = list_served_settings(settings.tool_groups)
     return UsedSettings.model_validate(
         {
@@ -19,12 +18,11 @@ def select_used_settings(settings: ServerSettings) -> UsedSettings:
 
 
 def build_settings_report(settings: ServerSettings) -> SettingsReport:
+    current = find_user_settings(settings)
     return SettingsReport(
         settings_file=None if settings.user_settings is not None else str(find_settings_file(settings)),
         data_dir=str(settings.data_dir),
-        settings=select_used_settings(settings),
+        settings=select_used_settings(settings, current),
         vexicon=build_vexicon_paths(settings),
-        atlas_database=str(find_atlas_database(settings, find_user_settings(settings)))
-        if ToolGroup.atlas in settings.tool_groups
-        else None,
+        atlas_database=str(find_atlas_database(settings, current)) if ToolGroup.atlas in settings.tool_groups else None,
     )

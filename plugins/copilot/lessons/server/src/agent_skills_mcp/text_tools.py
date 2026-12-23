@@ -16,11 +16,6 @@ def require_row_model(return_type: object) -> type[BaseModel]:
     raise TypeError(f"build_table_tool requires a list[BaseModel] return annotation, got {return_type!r}")
 
 
-def check_lines_type(return_type: object) -> None:
-    if return_type != list[str]:
-        raise TypeError(f"build_lines_tool requires a list[str] return annotation, got {return_type!r}")
-
-
 def require_record_model(return_type: object) -> type[BaseModel]:
     if isinstance(return_type, type) and issubclass(return_type, BaseModel):
         return return_type
@@ -53,10 +48,6 @@ def indent(text: str) -> str:
     return "\n".join(f"  {line}" if line else line for line in text.splitlines())
 
 
-def render_records(records: Iterable[BaseModel]) -> str:
-    return "\n\n".join(render_record(record) for record in records)
-
-
 def render_record(record: BaseModel) -> str:
     lines: list[str] = []
     dumped = record.model_dump(mode="json")
@@ -64,7 +55,7 @@ def render_record(record: BaseModel) -> str:
         match getattr(record, field):
             case [BaseModel(), *_] as models:
                 lines.append(f"{field}:")
-                lines.append(indent(render_records(models)))
+                lines.append(indent("\n\n".join(render_record(each) for each in models)))
             case BaseModel() as model:
                 lines.append(f"{field}:")
                 lines.append(indent(render_record(model)))
@@ -89,19 +80,9 @@ class TableTool(TextTool):
         return render_table(require_row_model(self.return_type), TypeAdapter(list[BaseModel]).validate_python(value))
 
 
-class LinesTool(TextTool):
-    def render(self, value: object) -> str:
-        return "\n".join(TypeAdapter(list[str]).validate_python(value))
-
-
 class RecordTool(TextTool):
     def render(self, value: object) -> str:
         return render_record(TypeAdapter(BaseModel).validate_python(value))
-
-
-class RecordsTool(TextTool):
-    def render(self, value: object) -> str:
-        return "\n\n".join(render_record(record) for record in TypeAdapter(list[BaseModel]).validate_python(value))
 
 
 def build_plain_tool(fn: Callable[..., object]) -> FunctionTool:
@@ -114,19 +95,7 @@ def build_table_tool(fn: Callable[..., object]) -> FunctionTool:
     return tool
 
 
-def build_lines_tool(fn: Callable[..., object]) -> FunctionTool:
-    tool = LinesTool.from_function(fn, output_schema=None)
-    check_lines_type(tool.return_type)
-    return tool
-
-
 def build_record_tool(fn: Callable[..., object]) -> FunctionTool:
     tool = RecordTool.from_function(fn, output_schema=None)
     require_record_model(tool.return_type)
-    return tool
-
-
-def build_records_tool(fn: Callable[..., object]) -> FunctionTool:
-    tool = RecordsTool.from_function(fn, output_schema=None)
-    require_row_model(tool.return_type)
     return tool

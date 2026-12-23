@@ -22,12 +22,6 @@ def parse_project_name(project_dir: str) -> ProjectName:
     return ProjectName(name)
 
 
-def parse_absolute_path(path: Path) -> Path:
-    if not path.is_absolute():
-        raise ValueError("It must be an absolute path")
-    return path
-
-
 class UnknownHome(ValueError):
     def __init__(self, path: Path) -> None:
         super().__init__(f"The home folder in {path} is not known")
@@ -64,6 +58,3 @@ HandoffSlug = Annotated[
 ]
 
 SavedHandoffName = Annotated[HandoffName, AfterValidator(parse_handoff_name)]
-
-
-AbsolutePath = Annotated[Path, AfterValidator(parse_absolute_path)]

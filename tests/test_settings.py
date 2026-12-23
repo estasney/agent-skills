@@ -17,7 +17,7 @@ from agent_skills_mcp.processes import Ended, Outcome
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from agent_skills_mcp.tools.update_settings import build_settings_file_tools
-from agent_skills_mcp.user_settings.errors import BadSettings
+from agent_skills_mcp.user_settings.errors import BadRemoval, BadSettings
 from agent_skills_mcp.user_settings.find import find_settings_file, find_user_settings
 from agent_skills_mcp.user_settings.groups import list_group_settings
 from agent_skills_mcp.user_settings.load import load_user_settings
@@ -473,6 +473,144 @@ def test_a_repair_keeps_the_file_that_is_not_yaml(tmp_path: Path, wrong: str, ch
     assert kept is not None
     assert kept.read_text() == wrong
     assert load_user_settings(path, ToolGroup) == UserSettings.model_validate(changes)
+
+
+@pytest.mark.parametrize("wrong", ["device: [cpu\n"])
+@pytest.mark.parametrize(
+    ("changes", "remove", "error"), [({"device": "tpu"}, [], BadSettings), ({"device": "cpu"}, ["devise"], BadRemoval)]
+)
+def test_a_refused_repair_leaves_the_broken_file_where_it_was(
+    tmp_path: Path, wrong: str, changes: dict[str, object], remove: list[str], error: type[ValueError]
+) -> None:
+    """
+    Arrange: a settings file that is not valid YAML.
+    Act: save a wrong value, or remove a key that is not in the file.
+    Assert: the save is refused, and the folder has the same one file with the same text.
+    """
+    path = tmp_path / "settings.yaml"
+    path.write_text(wrong)
+
+    with pytest.raises(error):
+        save_user_settings(path, changes, remove, ToolGroup)
+
+    assert {each: each.read_text() for each in tmp_path.iterdir()} == {path: wrong}
+
+
+async def call_server(settings: ServerSettings, name: str, arguments: dict[str, object]) -> tuple[bool, str]:
+    async with Client(build_server(settings)) as client:
+        result = await client.call_tool(name, arguments, raise_on_error=False)
+        return result.is_error, join_text(result.content)
+
+
+def choose_default_folder(folder: Path, monkeypatch: pytest.MonkeyPatch) -> ServerSettings:
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("XDG_DATA_HOME", str(folder))
+    return ServerSettings(tool_groups=frozenset({ToolGroup.atlas, ToolGroup.handoffs}))
+
+
+def choose_named_folder(folder: Path, monkeypatch: pytest.MonkeyPatch) -> ServerSettings:
+    return ServerSettings(
+        data_dir=folder / "agent-skills", tool_groups=frozenset({ToolGroup.atlas, ToolGroup.handoffs})
+    )
+
+
+def fill_location(arguments: dict[str, object], location: Path) -> dict[str, object]:
+    return {key: str(location) if value == "{repo}" else value for key, value in arguments.items()}
+
+
+@pytest.mark.parametrize("choose", [choose_default_folder, choose_named_folder])
+def test_start_up_makes_no_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, choose: Callable[[Path, pytest.MonkeyPatch], ServerSettings]
+) -> None:
+    """
+    Arrange: a data folder that is not there, the default one or a chosen one, and no vexicon.
+    Act: build the server and call get_settings.
+    Assert: the report names the data folder, and nothing was made.
+    """
+    settings = choose(tmp_path / "data", monkeypatch)
+
+    failed, said = asyncio.run(call_server(settings, "get_settings", {}))
+
+    assert not failed
+    assert f"data_dir: {tmp_path / 'data' / 'agent-skills'}" in said.splitlines()
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("choose", [choose_default_folder, choose_named_folder])
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("update_settings", {"atlas_range_max": 100}),
+        ("save_handoff", {"project_dir": "/work/shop", "slug": "first", "content": "note"}),
+        ("list_handoffs", {"project_dir": "/work/shop"}),
+        ("atlas_inventory_list", {"location": "{repo}"}),
+    ],
+)
+def test_first_call_works_without_a_data_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    choose: Callable[[Path, pytest.MonkeyPatch], ServerSettings],
+    tool: str,
+    arguments: dict[str, object],
+) -> None:
+    """
+    Arrange: a folder with one file, and a data folder that is not there.
+    Act: call a tool.
+    Assert: the call works, and the data folder is there.
+    """
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / "a.txt").write_text("text\n")
+    settings = choose(tmp_path / "data", monkeypatch)
+
+    failed, said = asyncio.run(call_server(settings, tool, fill_location(arguments, tmp_path / "repo")))
+
+    assert not failed, said
+    assert settings.data_dir.is_dir()
+
+
+@pytest.mark.parametrize("name", ["data"])
+def test_get_settings_names_a_data_folder_that_cannot_be_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """
+    Arrange: a file where the parent of the data folder has to be, and no vexicon.
+    Act: build the server and call get_settings.
+    Assert: the server starts, and the report names the data folder.
+    """
+    (tmp_path / name).write_text(name)
+    settings = choose_named_folder(tmp_path / name, monkeypatch)
+
+    failed, said = asyncio.run(call_server(settings, "get_settings", {}))
+
+    assert not failed
+    assert f"data_dir: {settings.data_dir}" in said.splitlines()
+
+
+@pytest.mark.parametrize("name", ["data"])
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("update_settings", {"atlas_range_max": 100}),
+        ("save_handoff", {"project_dir": "/work/shop", "slug": "first", "content": "note"}),
+        ("atlas_inventory_list", {"location": "{repo}"}),
+    ],
+)
+def test_a_write_says_that_the_data_folder_cannot_be_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, tool: str, arguments: dict[str, object]
+) -> None:
+    """
+    Arrange: a file where the parent of the data folder has to be, and no vexicon.
+    Act: call a tool that writes.
+    Assert: the call fails and names that file.
+    """
+    (tmp_path / "repo").mkdir()
+    (tmp_path / name).write_text(name)
+    settings = choose_named_folder(tmp_path / name, monkeypatch)
+
+    failed, said = asyncio.run(call_server(settings, tool, fill_location(arguments, tmp_path / "repo")))
+
+    assert failed
+    assert str(tmp_path / name) in said
 
 
 @pytest.mark.parametrize(
