@@ -6,7 +6,10 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import ToolResult
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
-from agent_skills_mcp.problems import Problem, Problems, compact, field_names, invalid, shown
+from agent_skills_mcp.accepted import field_names
+from agent_skills_mcp.problems import Problem, Problems, shown
+from agent_skills_mcp.schema import compact
+from agent_skills_mcp.validation import invalid
 
 
 def unknown(arguments: dict[str, object], schema: JsonValue) -> list[Problem]:

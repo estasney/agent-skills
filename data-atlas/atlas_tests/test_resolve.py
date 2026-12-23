@@ -9,45 +9,27 @@ from fastmcp.exceptions import ToolError
 from pydantic import JsonValue
 from rdflib import RDF, Literal, URIRef
 
+from data_atlas.chunks import RangeDone, Stage
+from data_atlas.committing import Undecided
+from data_atlas.deciding import DecisionsRefused, MarkOpen, Repeated, UnknownItem
+from data_atlas.decisions import Created, Decision, Match, Matched, New
+from data_atlas.editing import Create, Update
+from data_atlas.entities import BuiltIn, RemovedEntity
+from data_atlas.export import web_annotation
+from data_atlas.leasing import Leased, NothingLeft
+from data_atlas.log import UnknownEntity
+from data_atlas.marking import Item, MarkClosed
 from data_atlas.mcp import build_server
-from data_atlas.ranges import (
-    Created,
-    Decision,
-    DecisionsRefused,
-    Item,
-    Leased,
-    MarkClosed,
-    MarkOpen,
-    Match,
-    Matched,
-    New,
-    NothingLeft,
-    RangeDone,
-    Repeated,
-    Stage,
-    Undecided,
-    UnknownItem,
-)
-from data_atlas.rdf import exported, web_annotation
-from data_atlas.store import (
-    BuiltIn,
-    Claim,
-    Create,
-    Duplicate,
-    Merge,
-    RemovedEntity,
-    Start,
-    StringValue,
-    UnknownEntity,
-    Update,
-    server_agent,
-    worker_agent,
-)
+from data_atlas.merging import Merge
+from data_atlas.records import Claim, StringValue, server_agent, worker_agent
+from data_atlas.terms import Duplicate
+from data_atlas.vocabulary import Start
 
 from .commands import commit, lease_range, mark, open_store, resolve, search, survey
 from .commands import count_ranges as status
 from .commands import find_candidates as candidates
 from .commands import find_entities as lookup
+from .reads import write_edits
 
 
 class Clock:
@@ -61,7 +43,7 @@ class Clock:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     fake = Clock(1000.0)
-    monkeypatch.setattr("data_atlas.ranges.moment", fake)
+    monkeypatch.setattr("data_atlas.chunks.moment", fake)
     return fake
 
 
@@ -86,9 +68,9 @@ def marked(tmp_path: Path, text: str, directives: list[str]) -> tuple[Path, Leas
 def made(database: Path, label: str, description: str) -> str:
     store = open_store(database)
     try:
-        [entity] = store.write(server_agent(), [Create(label=label, description=description)])
+        [entity] = write_edits(store, server_agent(), [Create(label=label, description=description)])
     finally:
-        store.close()
+        store.database.close()
     return entity
 
 
@@ -258,8 +240,8 @@ def test_a_match_on_a_merged_id_stores_on_the_kept_entity(
     database, leased, [item] = marked(tmp_path, text, [directive])
     kept, gone = (made(database, label, each) for each in descriptions)
     store = open_store(database)
-    store.write(server_agent(), [Merge(entities=frozenset({kept, gone}))])
-    store.close()
+    write_edits(store, server_agent(), [Merge(entities=frozenset({kept, gone}))])
+    store.database.close()
 
     result = resolve(database, leased.range, [matched(item, gone)])
 
@@ -358,18 +340,18 @@ def test_a_new_decision_is_a_revision(
 def aliased(database: Path, label: str, description: str, aliases: list[str]) -> str:
     store = open_store(database)
     try:
-        [entity] = store.write(server_agent(), [Create(label=label, description=description, aliases=aliases)])
+        [entity] = write_edits(store, server_agent(), [Create(label=label, description=description, aliases=aliases)])
     finally:
-        store.close()
+        store.database.close()
     return entity
 
 
 def aliases_removed(database: Path, entity: str) -> list[str]:
     store = open_store(database)
     try:
-        return [alias for each in store.log() if each.entity == entity for alias in each.body.aliases_removed]
+        return [alias for each in store.log.log() if each.entity == entity for alias in each.body.aliases_removed]
     finally:
-        store.close()
+        store.database.close()
 
 
 @pytest.mark.parametrize(("text", "directives"), [("cust_acct = CUST_ACCT\n", ["text=cust_acct", "text=CUST_ACCT"])])
@@ -474,8 +456,8 @@ def test_a_decision_revised_after_a_merge_removes_no_alias(
     low, high, right = (made(database, *each) for each in (kept, gone, other))
     resolve(database, leased.range, [matched(item, high)])
     store = open_store(database)
-    store.write(server_agent(), [Merge(entities=frozenset({low, high}))])
-    store.close()
+    write_edits(store, server_agent(), [Merge(entities=frozenset({low, high}))])
+    store.database.close()
 
     resolve(database, leased.range, [matched(item, right)])
 
@@ -748,10 +730,10 @@ def test_the_export_has_each_mention_as_a_web_annotation(
     [kept] = resolve(database, leased.range, [created(item, label, description)]).decided
     store = open_store(database)
 
-    graph = exported(store)
+    graph = store.exporter.exported()
 
-    base = store.base
-    store.close()
+    base = store.database.base
+    store.database.close()
     oa = web_annotation()
     [annotation] = graph.subjects(oa.hasBody, URIRef(f"{base}{kept.entity}"))
     [target] = graph.objects(annotation, oa.hasTarget)
@@ -778,9 +760,9 @@ def test_a_merge_moves_the_mentions_to_the_kept_entity(
     resolve(database, leased.range, [matched(item, gone)])
     store = open_store(database)
 
-    store.write(server_agent(), [Merge(entities=frozenset({kept, gone}))])
+    write_edits(store, server_agent(), [Merge(entities=frozenset({kept, gone}))])
 
-    store.close()
+    store.database.close()
     assert (mentions_of(database, kept), mentions_of(database, gone)) == ([directive.removeprefix("text=")], [])
 
 
@@ -970,12 +952,12 @@ def test_a_match_on_a_removed_entity_is_refused(
     """
     database, leased, [item] = marked(tmp_path, text, [directive])
     store = open_store(database)
-    references = frozenset({store.reference(server_agent(), material)})
+    references = frozenset({store.log.reference(server_agent(), material)})
     stated = Claim(property=Start.PATH, value=StringValue(value=path), references=references)
-    [entity] = store.write(server_agent(), [Create(claims=[stated])])
-    [statement] = store.statements(entity)
-    store.write(server_agent(), [Update(entity=entity, remove=[statement.id])])
-    store.close()
+    [entity] = write_edits(store, server_agent(), [Create(claims=[stated])])
+    [statement] = store.statements.statements(entity)
+    write_edits(store, server_agent(), [Update(entity=entity, remove=[statement.id])])
+    store.database.close()
 
     with pytest.raises(DecisionsRefused) as refused:
         resolve(database, leased.range, [matched(item, entity)])

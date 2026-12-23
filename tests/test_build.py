@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from skillbuild.build import build, check
+from skillbuild.build import build
+from skillbuild.check import check
 from skillbuild.models import Harness, load_yaml
 
 

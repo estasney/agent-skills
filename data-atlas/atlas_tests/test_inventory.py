@@ -11,9 +11,16 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, ValidationError
 
-from data_atlas.inventory import Checked, GitRefused, Reason, Row, Tag, source_of
-from data_atlas.mcp import build_server, lean
-from data_atlas.store import Change, Start, Store, StringValue
+from data_atlas.git import GitMissing, GitRefused
+from data_atlas.inventory import Reason, Row
+from data_atlas.listing import DatabaseLocation
+from data_atlas.mcp import build_server
+from data_atlas.records import Change, StringValue
+from data_atlas.tagging import Checked, Tag
+from data_atlas.terms import TermStore
+from data_atlas.trimming import lean
+from data_atlas.vocabulary import Start
+from data_atlas.wording import describe
 
 from .commands import open_store, survey, tag
 from .commands import read_inventory as inventory
@@ -515,8 +522,9 @@ def test_refused_repository_fails_without_fallback(
     database, repo = located(tmp_path, files)
     committed(repo, list(files))
     format_version(repo, version)
-    with pytest.raises(GitRefused, match=message):
+    with pytest.raises(GitRefused) as refused:
         survey(database, repo)
+    assert message in describe(refused.value)
     assert not database.exists()
 
 
@@ -533,13 +541,14 @@ def test_missing_git_fails_in_repository(
     """
     Arrange: a git repository and a PATH where git cannot be found.
     Act: survey the repository.
-    Assert: the survey raises GitRefused that says git is not installed.
+    Assert: the survey raises GitMissing, and its text says git is not installed.
     """
     database, repo = located(tmp_path, files)
     committed(repo, list(files))
     monkeypatch.setenv(variable, value)
-    with pytest.raises(GitRefused, match=message):
+    with pytest.raises(GitMissing) as refused:
         survey(database, repo)
+    assert message in describe(refused.value)
 
 
 @pytest.mark.parametrize(
@@ -593,12 +602,12 @@ def test_whole_reply_stores_every_reason(tmp_path: Path, reasons: dict[str, Reas
     survey(database, repo)
     assert tag(database, repo, tags(reasons)) == Checked(done=True, missing=[], extra=[], repeated=[])
     store = open_store(database)
-    source = source_of(store, repo.resolve())
+    source = store.places.source_of(repo.resolve())
     assert source is not None
     assert StringValue(value=repo.resolve().as_uri()) in [
-        each.value for each in store.statements(source) if each.property == Start.LOCATION
+        each.value for each in store.statements.statements(source) if each.property == Start.LOCATION
     ]
-    store.close()
+    store.database.close()
     assert inventory(database, repo) == sorted(rows(dict(reasons)), key=lambda row: row.entry)
 
 
@@ -728,9 +737,9 @@ def test_locations_sit_side_by_side(
 def labels(database: Path) -> dict[str, str]:
     store = open_store(database)
     try:
-        return {entity: label for entity in store.entities() if (label := store.label(entity)) is not None}
+        return {entity: label for entity in store.log.entities() if (label := store.terms.label(entity)) is not None}
     finally:
-        store.close()
+        store.database.close()
 
 
 @pytest.mark.parametrize(
@@ -971,7 +980,8 @@ def test_interrupted_write_keeps_previous_store(
     failing_call: int,
 ) -> None:
     """
-    Arrange: a surveyed directory with some files tagged, and a store that fails in the middle of the next write.
+    Arrange: a surveyed directory with some files tagged, and labels that fail to be written after the statements of the
+    same change.
     Act: tag the other files in one call.
     Assert: the call raises, and the inventory is the same as before the call.
     """
@@ -980,15 +990,15 @@ def test_interrupted_write_keeps_previous_store(
     tag(database, repo, tags(earlier))
     before = inventory(database, repo)
     calls: list[Change] = []
-    original = Store.project
+    original = TermStore.project
 
-    def cut(store: Store, change: Change) -> None:
+    def cut(terms: TermStore, change: Change) -> None:
         calls.append(change)
         if len(calls) == failing_call:
             raise OSError
-        original(store, change)
+        original(terms, change)
 
-    monkeypatch.setattr(Store, Store.project.__name__, cut)
+    monkeypatch.setattr(TermStore, TermStore.project.__name__, cut)
     with pytest.raises(OSError):
         tag(database, repo, tags(later))
     monkeypatch.undo()
@@ -1028,11 +1038,27 @@ def test_location_that_is_the_database_refused(
     """
     Arrange: a database that holds a survey, and a location that is the database file or one of its SQLite side files.
     Act: survey that location.
-    Assert: the survey raises ValueError that names the database.
+    Assert: the survey raises DatabaseLocation, and its text names the database.
     """
     _, repo = located(tmp_path, files)
     entries(repo / database, repo)
     side = repo / f"{database}{suffix}"
     side.touch()
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(DatabaseLocation) as refused:
         survey(repo / database, side)
+    assert message in describe(refused.value)
+
+
+@pytest.mark.parametrize(("name", "location"), [("atlas.sqlite3", "~no-such-user/repo")])
+def test_a_tag_for_an_unknown_home_creates_no_database(tmp_path: Path, name: str, location: str) -> None:
+    """
+    Arrange: no database, and a location in the home of a user that does not exist.
+    Act: tag the location.
+    Assert: the call is refused, and no database is created.
+    """
+    database = tmp_path / name
+
+    with pytest.raises(RuntimeError):
+        tag(database, Path(location), [])
+
+    assert not database.exists()

@@ -11,11 +11,13 @@ from fastmcp import Client, FastMCP
 from mcp.types import ContentBlock, TextContent, ToolListChangedNotification
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas import provider
+from agent_skills_mcp.atlas import build
+from agent_skills_mcp.atlas.command import build_atlas_command
 from agent_skills_mcp.atlas.install import AtlasInstaller
+from agent_skills_mcp.atlas.obstacle import Obstacle
 from agent_skills_mcp.atlas.provider import AtlasProvider
-from agent_skills_mcp.atlas.proxy import build_atlas_command, build_atlas_proxy
-from agent_skills_mcp.atlas.standin import Obstacle, list_atlas_tool_names
+from agent_skills_mcp.atlas.proxy import build_atlas_proxy
+from agent_skills_mcp.atlas.standin import list_atlas_tool_names
 from agent_skills_mcp.atlas.variables import build_atlas_variables
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.server import build_server
@@ -25,8 +27,10 @@ from agent_skills_mcp.uv_commands import build_uv_sync
 from data_atlas import mcp
 from data_atlas.directives import BadDirective, Directive, directive
 from data_atlas.tools import read_tool_texts
-from skillbuild.build import bundle_groups, create_environment, list_server_projects, load_harnesses, render_hooks
+from skillbuild.bundles import bundle_groups, list_server_projects
+from skillbuild.catalog import load_harnesses
 from skillbuild.models import ServerUse
+from skillbuild.render import create_environment, render_hooks
 
 
 @pytest.fixture
@@ -516,7 +520,7 @@ def test_a_wrong_settings_file_is_reported_and_can_be_repaired(
     (tmp_path / "pyproject.toml").touch()
     (tmp_path / "settings.yaml").write_text(wrong)
     monkeypatch.setattr(AtlasInstaller, "find_install_problem", report_installed)
-    monkeypatch.setattr(provider, "build_atlas_command", own_server)
+    monkeypatch.setattr(build, "build_atlas_command", own_server)
     settings = ServerSettings(data_dir=tmp_path, atlas_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
 
     async def call() -> tuple[set[str], list[str]]:

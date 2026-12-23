@@ -3,11 +3,14 @@ from pathlib import Path
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
+from agent_skills_mcp.accepted import field_names
 from agent_skills_mcp.models.settings import UserSettings
-from agent_skills_mcp.problems import Problem, compact, field_names, invalid, shown
+from agent_skills_mcp.problems import Problem, shown
+from agent_skills_mcp.schema import compact
 from agent_skills_mcp.settings import ToolGroup
 from agent_skills_mcp.user_settings.errors import BadSettings
 from agent_skills_mcp.user_settings.groups import list_served_settings
+from agent_skills_mcp.validation import invalid
 
 
 def check_settings(path: Path, found: Mapping[object, object], groups: Collection[ToolGroup]) -> UserSettings:

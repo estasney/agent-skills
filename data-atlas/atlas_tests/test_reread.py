@@ -7,13 +7,18 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from data_atlas.entities import Mentioned
-from data_atlas.ranges import Decided, FileChanged, Leased, Match, Matched, NothingLeft, Stage
-from data_atlas.store import Create, Start, StringValue, Value, server_agent
+from data_atlas.chunks import FileChanged, Stage
+from data_atlas.decisions import Decided, Match, Matched
+from data_atlas.editing import Create
+from data_atlas.leasing import Leased, NothingLeft
+from data_atlas.lookup import Mentioned
+from data_atlas.records import StringValue, Value, server_agent
+from data_atlas.vocabulary import Start
 
 from .commands import commit, lease_range, mark, open_store, resolve, revise, survey
 from .commands import count_ranges as status
 from .commands import find_mentions as mentions
+from .reads import write_edits
 
 
 def surveyed(tmp_path: Path, name: str, data: bytes) -> tuple[Path, Path]:
@@ -39,10 +44,10 @@ def linked(database: Path, file: Path, target: str) -> None:
 def made(database: Path, label: str, description: str) -> str:
     store = open_store(database)
     try:
-        [entity] = store.write(server_agent(), [Create(label=label, description=description)])
+        [entity] = write_edits(store, server_agent(), [Create(label=label, description=description)])
         return entity
     finally:
-        store.close()
+        store.database.close()
 
 
 def matched(item: str, entity: str) -> Matched:
@@ -95,19 +100,21 @@ def string(value: Value) -> str:
 def hashes(database: Path, file: Path) -> tuple[list[str], list[str]]:
     store = open_store(database)
     try:
-        entity = store.inventoried_at(str(file.resolve()))
+        entity = store.places.inventoried_at(str(file.resolve()))
         assert entity is not None
         logged = [
             string(each.value)
-            for change in store.log()
+            for change in store.log.log()
             if change.entity == entity
             for each in change.body.added
             if each.property == Start.CONTENT_HASH
         ]
-        held = [string(each.value) for each in store.statements(entity) if each.property == Start.CONTENT_HASH]
+        held = [
+            string(each.value) for each in store.statements.statements(entity) if each.property == Start.CONTENT_HASH
+        ]
         return held, logged
     finally:
-        store.close()
+        store.database.close()
 
 
 def terms() -> pytest.MarkDecorator:

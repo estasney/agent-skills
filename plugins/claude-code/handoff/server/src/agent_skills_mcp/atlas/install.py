@@ -1,7 +1,7 @@
 import subprocess
 from pathlib import Path
 
-from agent_skills_mcp.atlas.standin import Obstacle
+from agent_skills_mcp.atlas.obstacle import Obstacle
 from agent_skills_mcp.processes import (
     Ended,
     NotStarted,
@@ -22,11 +22,6 @@ class AtlasInstaller:
         self.check_command = build_uv_run(root, build_empty_program(), offline=True)
         self.sync_command = build_uv_sync(root)
         self.process: subprocess.Popen[bytes] | None = None
-
-    def find_missing_files(self) -> Obstacle | None:
-        if (self.root / "pyproject.toml").is_file():
-            return None
-        return Obstacle(f"Data Atlas cannot start. Its files are missing from {self.root}. Install the plugin again.")
 
     def find_install_problem(self) -> Obstacle | None:
         return self.read_progress() or self.check_install()

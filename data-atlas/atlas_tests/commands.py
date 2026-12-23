@@ -1,6 +1,15 @@
 from pathlib import Path
 
-from data_atlas import entities, inventory, ranges, store
+from data_atlas import commands
+from data_atlas.atlas import Atlas
+from data_atlas.committing import Committed
+from data_atlas.counting import Counts
+from data_atlas.decisions import Decided, Decision, Resolved
+from data_atlas.inventory import Row
+from data_atlas.leasing import Leased
+from data_atlas.lookup import Found, Mentioned
+from data_atlas.marking import Item
+from data_atlas.search import Candidate, Hit
 from data_atlas.settings import (
     DatabaseSettings,
     RangeSearchSettings,
@@ -10,6 +19,9 @@ from data_atlas.settings import (
     StoredSearchSettings,
     load_settings,
 )
+from data_atlas.tagging import Checked, Tag
+
+from . import reads
 
 
 def limit_candidates(limit: int) -> SearchSettings:
@@ -34,32 +46,32 @@ def choose_range_search(database: Path) -> RangeSearchSettings:
     )
 
 
-def open_store(database: Path, base: str | None = None) -> store.Store:
-    return store.Store(locate_database(database), base)
+def open_store(database: Path, base: str | None = None) -> Atlas:
+    return commands.opened(locate_database(database), base)
 
 
-def survey(database: Path, location: Path) -> list[inventory.Row]:
-    return inventory.survey(locate_database(database), location)
+def survey(database: Path, location: Path) -> list[Row]:
+    return commands.survey(locate_database(database), location)
 
 
-def tag(database: Path, location: Path, tags: list[inventory.Tag]) -> inventory.Checked:
-    return inventory.tag(locate_database(database), location, tags)
+def tag(database: Path, location: Path, tags: list[Tag]) -> Checked:
+    return commands.tag(locate_database(database), location, tags)
 
 
-def read_inventory(database: Path, location: Path) -> list[inventory.Row]:
-    return inventory.inventory(locate_database(database), location)
+def read_inventory(database: Path, location: Path) -> list[Row]:
+    return reads.read_inventory(locate_database(database), location)
 
 
-def find_entities(database: Path, ids: list[str]) -> list[entities.Found]:
-    return entities.lookup(locate_database(database), ids)
+def find_entities(database: Path, ids: list[str]) -> list[Found]:
+    return commands.lookup(locate_database(database), ids)
 
 
-def find_mentions(database: Path, ids: list[str]) -> list[entities.Mentioned]:
-    return entities.mentions(locate_database(database), ids)
+def find_mentions(database: Path, ids: list[str]) -> list[Mentioned]:
+    return commands.mentions(locate_database(database), ids)
 
 
-def merge(database: Path, ids: list[str]) -> entities.Found:
-    return entities.merge(locate_database(database), ids)
+def merge(database: Path, ids: list[str]) -> Found:
+    return commands.merge(locate_database(database), ids)
 
 
 def edit(
@@ -68,41 +80,41 @@ def edit(
     label: str | None = None,
     description: str | None = None,
     aliases: list[str] | None = None,
-) -> entities.Found:
-    return entities.edit(locate_database(database), entity, label, description, aliases)
+) -> Found:
+    return commands.edit(locate_database(database), entity, label, description, aliases)
 
 
-def find_candidates(database: Path, name: str) -> list[store.Candidate]:
-    return entities.candidates(choose_search(database), name)
+def find_candidates(database: Path, name: str) -> list[Candidate]:
+    return reads.read_candidates(choose_search(database), name)
 
 
-def search(database: Path, name: str) -> list[store.Hit]:
-    return entities.search(choose_search(database), name)
+def search(database: Path, name: str) -> list[Hit]:
+    return commands.search(choose_search(database), name)
 
 
-def lease_range(database: Path) -> ranges.Leased:
-    return ranges.lease_range(choose_range_search(database))
+def lease_range(database: Path) -> Leased:
+    return commands.lease_range(choose_range_search(database))
 
 
-def mark(database: Path, leased: str, directives: list[str]) -> list[ranges.Item]:
-    return ranges.mark(choose_range_search(database), leased, directives)
+def mark(database: Path, leased: str, directives: list[str]) -> list[Item]:
+    return commands.mark(choose_range_search(database), leased, directives)
 
 
-def commit(database: Path, leased: str) -> ranges.Committed:
-    return ranges.commit(choose_ranges(database), leased)
+def commit(database: Path, leased: str) -> Committed:
+    return commands.commit(choose_ranges(database), leased)
 
 
-def resolve(database: Path, leased: str, decisions: list[ranges.Decision]) -> ranges.Resolved:
-    return ranges.resolve(choose_ranges(database), leased, decisions)
+def resolve(database: Path, leased: str, decisions: list[Decision]) -> Resolved:
+    return commands.resolve(choose_ranges(database), leased, decisions)
 
 
-def revise(database: Path, decisions: list[ranges.Decision]) -> list[ranges.Decided]:
-    return ranges.revise(locate_database(database), decisions)
+def revise(database: Path, decisions: list[Decision]) -> list[Decided]:
+    return commands.revise(locate_database(database), decisions)
 
 
-def count_ranges(database: Path) -> ranges.Counts:
-    return ranges.status(choose_ranges(database))
+def count_ranges(database: Path) -> Counts:
+    return commands.status(choose_ranges(database))
 
 
-def list_items(database: Path) -> list[ranges.Kept]:
-    return ranges.items(locate_database(database))
+def list_items(database: Path) -> list[reads.Kept]:
+    return reads.read_items(locate_database(database))

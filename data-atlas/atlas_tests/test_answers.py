@@ -7,36 +7,41 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from data_atlas.entities import NoLine
+from data_atlas.decisions import Created, Match, Matched, New
+from data_atlas.editing import Create
+from data_atlas.leasing import Leased, NothingLeft
+from data_atlas.log import UnknownEntity
+from data_atlas.lookup import NoLine
 from data_atlas.mcp import build_server
-from data_atlas.ranges import Created, Leased, Match, Matched, New, NothingLeft
-from data_atlas.store import Create, Merge, UnknownEntity, server_agent
+from data_atlas.merging import Merge
+from data_atlas.records import server_agent
 
 from .commands import commit, lease_range, mark, open_store, resolve, search, survey
 from .commands import find_mentions as mentions
+from .reads import write_edits
 
 
 def fresh(folder: Path) -> Path:
     database = folder / "atlas.sqlite3"
-    open_store(database, base="urn:test:").close()
+    open_store(database, base="urn:test:").database.close()
     return database
 
 
 def made(database: Path, label: str, description: str, aliases: list[str]) -> str:
     store = open_store(database)
     try:
-        [entity] = store.write(server_agent(), [Create(label=label, description=description, aliases=aliases)])
+        [entity] = write_edits(store, server_agent(), [Create(label=label, description=description, aliases=aliases)])
     finally:
-        store.close()
+        store.database.close()
     return entity
 
 
 def merged(database: Path, kept: str, gone: str) -> None:
     store = open_store(database)
     try:
-        store.write(server_agent(), [Merge(entities=frozenset({kept, gone}))])
+        write_edits(store, server_agent(), [Merge(entities=frozenset({kept, gone}))])
     finally:
-        store.close()
+        store.database.close()
 
 
 def surveyed(tmp_path: Path, contents: dict[str, str]) -> tuple[Path, Path]:

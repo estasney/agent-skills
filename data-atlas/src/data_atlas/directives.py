@@ -2,7 +2,7 @@ import unicodedata
 from collections.abc import Generator
 from urllib.parse import unquote_to_bytes
 
-from data_atlas.store import Closed
+from data_atlas.records import Closed
 
 
 class Directive(Closed):
@@ -21,8 +21,48 @@ class BadDirective(ValueError):
     pass
 
 
-class Unmatched(ValueError):
+class NoTextPrefix(BadDirective):
     pass
+
+
+class TooManyTerms(BadDirective):
+    pass
+
+
+class NoStartTerm(BadDirective):
+    pass
+
+
+class TooManyMiddleTerms(BadDirective):
+    pass
+
+
+class EmptyTerm(BadDirective):
+    pass
+
+
+class UnencodedHyphen(BadDirective):
+    def __init__(self, term: str) -> None:
+        super().__init__(term)
+        self.term = term
+
+
+class UndecodableTerm(BadDirective):
+    def __init__(self, term: str) -> None:
+        super().__init__(term)
+        self.term = term
+
+
+class UnencodedCharacters(BadDirective):
+    def __init__(self, characters: list[str]) -> None:
+        super().__init__(characters)
+        self.characters = characters
+
+
+class Unmatched(ValueError):
+    def __init__(self, places: int) -> None:
+        super().__init__(places)
+        self.places = places
 
 
 class Blank(ValueError):
@@ -31,8 +71,8 @@ class Blank(ValueError):
 
 class Refused(ValueError):
     def __init__(self, failures: dict[str, BadDirective | Unmatched | Blank]) -> None:
+        super().__init__(failures)
         self.failures = failures
-        super().__init__("; ".join(f"{sent!r}: {why}" for sent, why in failures.items()))
 
 
 def must_encode() -> frozenset[str]:
@@ -49,30 +89,30 @@ def unsendable(each: str) -> bool:
 
 def term(raw: str) -> str:
     if not raw:
-        raise BadDirective("a term is empty")
+        raise EmptyTerm
     if "-" in raw:
-        raise BadDirective(f"term {raw!r} has an unencoded '-'")
+        raise UnencodedHyphen(raw)
     try:
         return unquote_to_bytes(raw).decode("utf-8")
     except UnicodeDecodeError as wrong:
-        raise BadDirective(f"term {raw!r} does not percent-decode to UTF-8") from wrong
+        raise UndecodableTerm(raw) from wrong
 
 
 def directive(sent: str) -> Directive:
     if not sent.startswith("text="):
-        raise BadDirective("it does not start with 'text='")
+        raise NoTextPrefix
     value = sent.removeprefix("text=")
     unencoded = sorted({each for each in value if unsendable(each)})
     if unencoded:
-        raise BadDirective(f"these characters must be percent-encoded: {unencoded}")
+        raise UnencodedCharacters(unencoded)
     tokens = value.split(",")
     if len(tokens) > 4:
-        raise BadDirective("it has more than four terms")
+        raise TooManyTerms
     prefix = suffix = None
     if tokens[0].endswith("-"):
         prefix = term(tokens.pop(0)[:-1])
     if not tokens:
-        raise BadDirective("it has no start term")
+        raise NoStartTerm
     if tokens[-1].startswith("-"):
         suffix = term(tokens.pop()[1:])
     match tokens:
@@ -81,9 +121,9 @@ def directive(sent: str) -> Directive:
         case [start, end]:
             return Directive(prefix=prefix, start=term(start), end=term(end), suffix=suffix)
         case []:
-            raise BadDirective("it has no start term")
+            raise NoStartTerm
         case _:
-            raise BadDirective("it has more than two terms between prefix and suffix")
+            raise TooManyMiddleTerms
 
 
 def occurrences(text: str, found: str) -> list[int]:
@@ -130,16 +170,14 @@ def edged(wanted: Directive) -> bool:
 def position(text: str, sent: str) -> Position:
     wanted = directive(sent)
     if edged(wanted):
-        raise Blank(
-            "its text begins or ends with white space; mark the name without it, and put the space in the prefix or suffix"
-        )
+        raise Blank
     match matches(text, wanted):
         case [one]:
             return one
         case []:
-            raise Unmatched("it matches no text")
+            raise Unmatched(0)
         case many:
-            raise Unmatched(f"it matches {len(many)} places")
+            raise Unmatched(len(many))
 
 
 def positions(text: str, sent: list[str]) -> list[Position]:

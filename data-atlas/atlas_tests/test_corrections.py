@@ -6,45 +6,48 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue
 
+from data_atlas.decisions import Created, New
+from data_atlas.editing import Create
 from data_atlas.mcp import build_server
 from data_atlas.problems import shown
-from data_atlas.ranges import Created, New
-from data_atlas.store import Change, Create, Start, StringValue, server_agent, worker_agent
+from data_atlas.records import Change, StringValue, server_agent, worker_agent
+from data_atlas.vocabulary import Start
 
 from .commands import commit, edit, lease_range, mark, merge, open_store, resolve, search, survey
 from .commands import find_entities as lookup
 from .commands import find_mentions as mentions
+from .reads import read_history, rebuild, write_edits
 
 
 def fresh(folder: Path) -> Path:
     database = folder / "atlas.sqlite3"
-    open_store(database, base="urn:test:").close()
+    open_store(database, base="urn:test:").database.close()
     return database
 
 
 def made(database: Path, label: str, description: str, aliases: list[str]) -> str:
     store = open_store(database)
     try:
-        [entity] = store.write(server_agent(), [Create(label=label, description=description, aliases=aliases)])
+        [entity] = write_edits(store, server_agent(), [Create(label=label, description=description, aliases=aliases)])
     finally:
-        store.close()
+        store.database.close()
     return entity
 
 
 def log(database: Path) -> list[Change]:
     store = open_store(database)
     try:
-        return store.log()
+        return store.log.log()
     finally:
-        store.close()
+        store.database.close()
 
 
 def descriptions_of(database: Path, entity: str) -> list[str | None]:
     store = open_store(database)
     try:
-        return [step.description for step in store.history(entity)]
+        return [step.description for step in read_history(store, entity)]
     finally:
-        store.close()
+        store.database.close()
 
 
 def surveyed(tmp_path: Path, name: str, text: str) -> tuple[Path, str]:
@@ -54,9 +57,9 @@ def surveyed(tmp_path: Path, name: str, text: str) -> tuple[Path, str]:
     survey(database, location)
     store = open_store(database)
     try:
-        [file] = store.with_value(Start.PATH, StringValue(value=name))
+        [file] = store.statements.with_value(Start.PATH, StringValue(value=name))
     finally:
-        store.close()
+        store.database.close()
     return database, file
 
 
@@ -238,8 +241,8 @@ def test_merge_keeps_every_description_on_the_kept_entity(
     assert held[-1] == lookup(database, [ids[0]])[0].description == current
     assert set(held) == {rewrite, *(description for _, description in entities)}
     store = open_store(database)
-    store.rebuild()
-    store.close()
+    rebuild(store)
+    store.database.close()
     assert descriptions_of(database, ids[0]) == held
 
 
@@ -531,7 +534,8 @@ def test_merge_into_the_terms_of_a_third_entity_refused(
     """
     database = fresh(tmp_path)
     store = open_store(database)
-    first, second, third = store.write(
+    first, second, third = write_edits(
+        store,
         server_agent(),
         [
             Create(label=label),
@@ -539,7 +543,7 @@ def test_merge_into_the_terms_of_a_third_entity_refused(
             Create(label=label, description=description),
         ],
     )
-    store.close()
+    store.database.close()
     before = log(database)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 

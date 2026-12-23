@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Literal
 
-from skillbuild.build import load_harnesses, load_plugin
+from skillbuild.catalog import load_harnesses, load_plugin
 
 type Part = Literal["major", "minor", "patch"]
 

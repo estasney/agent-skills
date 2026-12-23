@@ -11,19 +11,13 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from pydantic import JsonValue
 
+from data_atlas.chunks import FileChanged, FileMissing, LeaseEnded, Stage, UnknownRange
+from data_atlas.counting import Counts
 from data_atlas.directives import Refused
+from data_atlas.leasing import Leased, NothingLeft
+from data_atlas.marking import MarkClosed
 from data_atlas.mcp import build_server
-from data_atlas.ranges import (
-    Counts,
-    FileChanged,
-    FileMissing,
-    Leased,
-    LeaseEnded,
-    MarkClosed,
-    NothingLeft,
-    Stage,
-    UnknownRange,
-)
+from data_atlas.refusals import explain_settings
 from data_atlas.settings import BadSettings
 
 from .commands import commit, lease_range, mark, survey
@@ -42,7 +36,7 @@ class Clock:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     fake = Clock(1000.0)
-    monkeypatch.setattr("data_atlas.ranges.moment", fake)
+    monkeypatch.setattr("data_atlas.chunks.moment", fake)
     return fake
 
 
@@ -667,7 +661,7 @@ def test_a_bad_limit_is_refused(
     with pytest.raises(BadSettings) as refused:
         lease_range(database)
 
-    assert [each.name for each in refused.value.problems] == [name]
+    assert [each.name for each in explain_settings(refused.value)] == [name]
 
 
 def worker(database: Path) -> list[str]:
@@ -841,3 +835,20 @@ def test_a_name_inside_another_is_its_own_mention(tmp_path: Path, text: str, nes
     result = mark(database, leased.range, nested)
 
     assert len(result) == len(nested)
+
+
+@pytest.mark.parametrize(("file", "text", "table"), [("a.txt", "alpha\n", "listed_text")])
+def test_a_database_without_the_text_table_still_leases(tmp_path: Path, file: str, text: str, table: str) -> None:
+    """
+    Arrange: a surveyed file in a database from before the table of text files.
+    Act: lease a range.
+    Assert: the range holds the text of the file.
+    """
+    database, _ = surveyed(tmp_path, {file: text.encode()})
+    with sqlite3.connect(database) as connection:
+        connection.execute(f"DROP TABLE {table}")
+    connection.close()
+
+    result = lease_range(database)
+
+    assert result.text == text
