@@ -16,7 +16,7 @@ from agent_skills_mcp.atlas.decisions import (
 from agent_skills_mcp.atlas.editing import Create, Editor, Mentions
 from agent_skills_mcp.atlas.entities import BuiltIn, Entities, RemovedEntity
 from agent_skills_mcp.atlas.finding import RangeFinder
-from agent_skills_mcp.atlas.log import UnknownEntity
+from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.marks import Marked, MarkStore, NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.mentions import MentionStore
 from agent_skills_mcp.atlas.records import EntityId, build_worker_agent

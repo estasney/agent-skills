@@ -4,8 +4,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from agent_skills_mcp.atlas.ownership import DatabaseSigns, Owner, get_application_id, inspect_database
-from agent_skills_mcp.atlas.rows import fetch_rows, require_text
+from agent_skills_mcp.atlas.ownership import DatabaseSigns, Owner, inspect_database
 from agent_skills_mcp.atlas.settings import DatabaseSettings
 
 
@@ -35,48 +34,22 @@ def enable_write_ahead(connection: sqlite3.Connection, settings: DatabaseSetting
             return
 
 
-class Database:
-    def __init__(self, settings: DatabaseSettings) -> None:
-        self.path = settings.database
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.connection = sqlite3.connect(
-            self.path, timeout=settings.busy_timeout_seconds, isolation_level=None, check_same_thread=False
-        )
-        try:
-            self.check_owner()
-        except ForeignDatabase:
-            self.close()
-            raise
-        enable_write_ahead(self.connection, settings)
-        self.connection.execute("PRAGMA synchronous=FULL")
-        self.connection.execute("PRAGMA foreign_keys=ON")
+def require_owner(path: Path, connection: sqlite3.Connection) -> Owner:
+    signs = inspect_database(connection)
+    match signs.identify_owner():
+        case Owner.OTHER:
+            raise ForeignDatabase(path, signs)
+        case owner:
+            return owner
 
-    def check_owner(self) -> Owner:
-        seen = inspect_database(self.connection)
-        if seen.identify_owner() == Owner.OTHER:
-            raise ForeignDatabase(self.path, seen)
-        return seen.identify_owner()
+
+class Database:
+    def __init__(self, path: Path, connection: sqlite3.Connection) -> None:
+        self.path = path
+        self.connection = connection
 
     def close(self) -> None:
         self.connection.close()
-
-    def read_setting(self, name: str) -> str | None:
-        found = fetch_rows(self.connection, "SELECT value FROM setting WHERE name = ?", name)
-        return require_text(found[0][0]) if found else None
-
-    def read_base(self) -> str:
-        return require_text(fetch_rows(self.connection, "SELECT value FROM setting WHERE name = 'base'")[0][0])
-
-    def write_stamp(self) -> None:
-        self.connection.execute(f"PRAGMA application_id = {get_application_id()}")
-
-    def save_setting(self, name: str, value: str) -> None:
-        self.connection.execute("INSERT OR REPLACE INTO setting VALUES (?, ?)", (name, value))
-
-    def get_schema(self) -> str:
-        return """
-    CREATE TABLE IF NOT EXISTS setting (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
-    """
 
     @contextmanager
     def open_transaction(self) -> Generator[None]:
@@ -89,6 +62,14 @@ class Database:
         self.connection.execute("COMMIT")
 
     @contextmanager
+    def open_snapshot(self) -> Generator[None]:
+        self.connection.execute("BEGIN")
+        try:
+            yield
+        finally:
+            self.connection.execute("ROLLBACK")
+
+    @contextmanager
     def open_savepoint(self) -> Generator[None]:
         self.connection.execute("SAVEPOINT step")
         try:
@@ -99,3 +80,19 @@ class Database:
                 self.connection.execute("RELEASE step")
             raise
         self.connection.execute("RELEASE step")
+
+
+def open_database(settings: DatabaseSettings) -> Database:
+    settings.database.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(
+        settings.database, timeout=settings.busy_timeout_seconds, isolation_level=None, check_same_thread=False
+    )
+    try:
+        require_owner(settings.database, connection)
+        enable_write_ahead(connection, settings)
+        connection.execute("PRAGMA synchronous=FULL")
+        connection.execute("PRAGMA foreign_keys=ON")
+    except BaseException:
+        connection.close()
+        raise
+    return Database(settings.database, connection)

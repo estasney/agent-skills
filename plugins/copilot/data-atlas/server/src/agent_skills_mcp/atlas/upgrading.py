@@ -2,9 +2,10 @@ import sqlite3
 import uuid
 
 from agent_skills_mcp.atlas.atlas import Atlas
+from agent_skills_mcp.atlas.database import require_owner
 from agent_skills_mcp.atlas.editing import Create, Terms
 from agent_skills_mcp.atlas.marks import Unlined
-from agent_skills_mcp.atlas.ownership import Owner, get_default_base
+from agent_skills_mcp.atlas.ownership import Owner, get_default_base, write_stamp
 from agent_skills_mcp.atlas.places import build_inventory_terms
 from agent_skills_mcp.atlas.reading import find_line_number
 from agent_skills_mcp.atlas.records import EntityId, build_server_agent
@@ -18,12 +19,12 @@ def get_projection_version() -> str:
 
 
 def claim_database(atlas: Atlas, base: str | None) -> None:
-    match atlas.database.check_owner():
+    match require_owner(atlas.database.path, atlas.database.connection):
         case Owner.EMPTY:
-            atlas.database.write_stamp()
+            write_stamp(atlas.database.connection)
             create_atlas(atlas, base or f"{get_default_base()}{uuid.uuid4()}:")
         case Owner.UNSTAMPED:
-            atlas.database.write_stamp()
+            write_stamp(atlas.database.connection)
             upgrade_atlas(atlas)
         case _:
             upgrade_atlas(atlas)
@@ -31,27 +32,28 @@ def claim_database(atlas: Atlas, base: str | None) -> None:
 
 def create_atlas(atlas: Atlas, base: str) -> None:
     create_tables(atlas)
-    atlas.database.save_setting("base", base)
+    atlas.settings.save_setting("base", base)
     atlas.editor.apply(
         build_server_agent(), [Create(prefix=get_prefix(start), label=label) for start, label in list_start_terms()]
     )
-    atlas.database.save_setting("projection", get_projection_version())
+    atlas.settings.save_setting("projection", get_projection_version())
 
 
 def upgrade_atlas(atlas: Atlas) -> None:
-    if atlas.database.read_setting("projection") == get_projection_version():
+    if atlas.settings.read_setting("projection") == get_projection_version():
         create_tables(atlas)
         add_line_column(atlas.database.connection)
         return
     replay_changes(atlas)
     add_line_column(atlas.database.connection)
     name_inventory(atlas)
-    atlas.database.save_setting("projection", get_projection_version())
+    atlas.settings.save_setting("projection", get_projection_version())
 
 
 def create_tables(atlas: Atlas) -> None:
     for owner in (
-        atlas.database,
+        atlas.settings,
+        atlas.ids,
         atlas.log,
         *atlas.log.projections,
         atlas.reader,
@@ -79,7 +81,7 @@ def replay_changes(atlas: Atlas) -> None:
 
 
 def name_inventory(atlas: Atlas) -> None:
-    for entity in atlas.log.list_entities():
+    for entity in atlas.ids.list_entities():
         if atlas.terms.read_label(entity) is not None or not atlas.places.is_inventoried(entity):
             continue
         match atlas.places.find_path(entity):

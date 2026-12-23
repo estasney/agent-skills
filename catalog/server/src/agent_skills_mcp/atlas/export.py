@@ -4,9 +4,8 @@ from urllib.parse import quote
 from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import OWL, PROV, SKOS
 
-from agent_skills_mcp.atlas.database import Database
 from agent_skills_mcp.atlas.entities import Entities
-from agent_skills_mcp.atlas.log import Log, Reference
+from agent_skills_mcp.atlas.ids import IdStore, Reference
 from agent_skills_mcp.atlas.marks import AnnotatedMention, MarkStore
 from agent_skills_mcp.atlas.records import (
     DateTimeValue,
@@ -16,6 +15,7 @@ from agent_skills_mcp.atlas.records import (
     Statement,
     StringValue,
 )
+from agent_skills_mcp.atlas.setting_store import SettingStore
 from agent_skills_mcp.atlas.statements import StatementStore
 from agent_skills_mcp.atlas.terms import TermStore
 
@@ -136,15 +136,15 @@ def add_reference(graph: Graph, spaces: Spaces, reference: Reference) -> None:
 class Exporter:
     def __init__(
         self,
-        database: Database,
-        log: Log,
+        settings: SettingStore,
+        ids: IdStore,
         statements: StatementStore,
         terms: TermStore,
         entities: Entities,
         marks: MarkStore,
     ) -> None:
-        self.database = database
-        self.log = log
+        self.settings = settings
+        self.ids = ids
         self.statements = statements
         self.terms = terms
         self.entities = entities
@@ -162,11 +162,11 @@ class Exporter:
             graph.add((subject, SKOS.altLabel, Literal(alias)))
 
     def build_graph(self) -> Graph:
-        spaces = Spaces(self.database.read_base())
+        spaces = Spaces(self.settings.require_setting("base"))
         graph = Graph()
         bind_prefixes(graph, spaces)
         used: set[str] = set()
-        for entity in self.log.list_entities():
+        for entity in self.ids.list_entities():
             if self.entities.is_removed(entity):
                 continue
             add_kind(graph, spaces, entity)
@@ -178,7 +178,7 @@ class Exporter:
             graph.add((spaces.node[entity], OWL.sameAs, spaces.node[target]))
         for mention in self.marks.list_annotated():
             add_mention(graph, spaces.node, mention)
-        for reference in self.log.list_references():
+        for reference in self.ids.list_references():
             if reference.id in used:
                 add_reference(graph, spaces, reference)
         return graph

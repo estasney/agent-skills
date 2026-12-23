@@ -9,8 +9,8 @@ from pydantic import JsonValue, TypeAdapter
 
 from agent_skills_mcp.atlas.decisions import Created, Match, Matched, New
 from agent_skills_mcp.atlas.editing import Create
+from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import Leased, NothingLeft
-from agent_skills_mcp.atlas.log import UnknownEntity
 from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.merging import Merge
 from agent_skills_mcp.atlas.records import build_server_agent

@@ -59,3 +59,7 @@ def inspect_database(connection: sqlite3.Connection) -> DatabaseSigns:
     finally:
         if began:
             connection.execute("COMMIT")
+
+
+def write_stamp(connection: sqlite3.Connection) -> None:
+    connection.execute(f"PRAGMA application_id = {get_application_id()}")

@@ -12,8 +12,8 @@ from agent_skills_mcp.atlas.committing import Undecided
 from agent_skills_mcp.atlas.database import ForeignDatabase
 from agent_skills_mcp.atlas.editing import EmptyEntity, UnknownStatement
 from agent_skills_mcp.atlas.entities import Redirected
+from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import Leased
-from agent_skills_mcp.atlas.log import UnknownEntity
 from agent_skills_mcp.atlas.ownership import DatabaseSigns
 from agent_skills_mcp.atlas.tools import read_first_sentence, read_tool_texts
 from agent_skills_mcp.atlas.wording import describe_error

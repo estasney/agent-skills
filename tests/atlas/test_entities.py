@@ -15,7 +15,7 @@ from agent_skills_mcp.atlas.atlas import Atlas
 from agent_skills_mcp.atlas.editing import Create, Terms
 from agent_skills_mcp.atlas.entities import BuiltIn, Redirected
 from agent_skills_mcp.atlas.export import build_schema_org_namespace
-from agent_skills_mcp.atlas.log import UnknownEntity
+from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.lookup import Found
 from agent_skills_mcp.atlas.merging import Inventoried, Merge
 from agent_skills_mcp.atlas.names import normalize, split_words
@@ -344,7 +344,7 @@ def test_merge_keeps_lower_id_and_moves_terms(
     ids: list[str] = []
     for label, description, aliases in entities:
         with store.database.open_transaction():
-            reference = store.log.ensure_reference(build_person(), f"file:///{len(ids)}")
+            reference = store.ids.ensure_reference(build_person(), f"file:///{len(ids)}")
             try:
                 ids += apply_edits(
                     store,
@@ -550,7 +550,10 @@ def test_export_has_terms_and_redirects(
     first, second = create_entity(store, *kept), create_entity(store, *gone)
     write_edits(store, build_person(), [Merge(entities=frozenset({first, second}))])
     graph = store.exporter.build_graph()
-    subject, redirect = URIRef(f"{store.database.read_base()}{first}"), URIRef(f"{store.database.read_base()}{second}")
+    subject, redirect = (
+        URIRef(f"{store.settings.require_setting('base')}{first}"),
+        URIRef(f"{store.settings.require_setting('base')}{second}"),
+    )
     assert (subject, RDFS.label, Literal(kept[0])) in graph
     assert (subject, build_schema_org_namespace().description, Literal(kept[1])) in graph
     assert set(graph.objects(subject, SKOS.altLabel)) == {Literal(each) for each in [*kept[2], gone[0]]}
@@ -765,7 +768,7 @@ def test_older_inventory_named_on_open(tmp_path: Path, entries: list[str], expec
     root = tmp_path / "repo"
     store = create_store(tmp_path)
     with store.database.open_transaction():
-        run = store.log.ensure_reference(build_server_agent(), root.as_uri())
+        run = store.ids.ensure_reference(build_server_agent(), root.as_uri())
 
         def build_claim(prop: Start, value: StringValue | EntityValue) -> Claim:
             return Claim(property=prop, value=value, references=frozenset({run}))

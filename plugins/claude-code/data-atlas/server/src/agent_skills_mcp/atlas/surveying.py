@@ -2,9 +2,9 @@ import hashlib
 from pathlib import Path, PurePosixPath
 
 from agent_skills_mcp.atlas.editing import Create, Editor, Edits, Terms, Update
+from agent_skills_mcp.atlas.ids import IdStore
 from agent_skills_mcp.atlas.inventory import Row, build_claim
 from agent_skills_mcp.atlas.listing import ListingStore, list_entries
-from agent_skills_mcp.atlas.log import Log
 from agent_skills_mcp.atlas.places import Places, build_inventory_terms
 from agent_skills_mcp.atlas.reading import FileReader, SurveyedFile, read_content
 from agent_skills_mcp.atlas.records import (
@@ -68,14 +68,14 @@ class Surveyed(Closed):
 class Surveyor:
     def __init__(
         self,
-        log: Log,
+        ids: IdStore,
         statements: StatementStore,
         places: Places,
         editor: Editor,
         reader: FileReader,
         listings: ListingStore,
     ) -> None:
-        self.log = log
+        self.ids = ids
         self.statements = statements
         self.places = places
         self.editor = editor
@@ -85,7 +85,7 @@ class Surveyor:
     def survey(self, root: Path, database: Path) -> list[Row]:
         listed = list_entries(root, database)
         contents = {entry: read_content(root / entry) for entry in listed}
-        run = self.log.ensure_reference(build_server_agent(), root.as_uri())
+        run = self.ids.ensure_reference(build_server_agent(), root.as_uri())
         match listed:
             case ["."]:
                 surveyed = self.survey_file(root, contents["."], run)

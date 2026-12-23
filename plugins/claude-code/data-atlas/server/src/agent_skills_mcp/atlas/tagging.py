@@ -2,9 +2,9 @@ from collections import Counter
 from pathlib import Path
 
 from agent_skills_mcp.atlas.editing import Editor, Update
+from agent_skills_mcp.atlas.ids import IdStore
 from agent_skills_mcp.atlas.inventory import Reason, build_claim
 from agent_skills_mcp.atlas.listing import ListingStore
-from agent_skills_mcp.atlas.log import Log
 from agent_skills_mcp.atlas.places import Places
 from agent_skills_mcp.atlas.records import Closed, EntityId, StringValue, build_worker_agent
 from agent_skills_mcp.atlas.vocabulary import Start
@@ -49,8 +49,8 @@ def build_checked(tags: list[Tag], chosen: list[Tag], blank: set[str], latest: s
 
 
 class Tagger:
-    def __init__(self, log: Log, places: Places, editor: Editor, listings: ListingStore) -> None:
-        self.log = log
+    def __init__(self, ids: IdStore, places: Places, editor: Editor, listings: ListingStore) -> None:
+        self.ids = ids
         self.places = places
         self.editor = editor
         self.listings = listings
@@ -76,7 +76,7 @@ class Tagger:
                         build_claim(
                             Start.INVENTORY_REASON,
                             StringValue(value=each.reason.value),
-                            self.log.ensure_reference(model, (root / each.entry).as_uri()),
+                            self.ids.ensure_reference(model, (root / each.entry).as_uri()),
                         )
                     ],
                 )

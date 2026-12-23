@@ -7,7 +7,7 @@ from agent_skills_mcp.atlas.chunks import RangeId
 from agent_skills_mcp.atlas.committing import Committed
 from agent_skills_mcp.atlas.correcting import NothingToEdit
 from agent_skills_mcp.atlas.counting import Counts
-from agent_skills_mcp.atlas.database import Database, ForeignDatabase, NoDatabase
+from agent_skills_mcp.atlas.database import NoDatabase, open_database
 from agent_skills_mcp.atlas.decisions import Decided, Decision, Resolved
 from agent_skills_mcp.atlas.inventory import Row
 from agent_skills_mcp.atlas.leasing import Leased
@@ -28,11 +28,11 @@ from agent_skills_mcp.atlas.upgrading import claim_database, fill_lines
 
 
 def open_atlas(settings: DatabaseSettings, base: str | None = None) -> Atlas:
-    atlas = build_atlas(Database(settings))
+    atlas = build_atlas(open_database(settings))
     try:
         with atlas.database.open_transaction():
             claim_database(atlas, base)
-    except ForeignDatabase:
+    except BaseException:
         atlas.database.close()
         raise
     return atlas
@@ -47,15 +47,19 @@ def open_existing_atlas(settings: DatabaseSettings) -> Atlas:
 @contextmanager
 def read_atlas(atlas: Atlas) -> Generator[Atlas]:
     try:
-        yield atlas
+        with atlas.database.open_snapshot():
+            yield atlas
     finally:
         atlas.database.close()
 
 
 @contextmanager
 def write_atlas(atlas: Atlas) -> Generator[Atlas]:
-    with read_atlas(atlas), atlas.database.open_transaction():
-        yield atlas
+    try:
+        with atlas.database.open_transaction():
+            yield atlas
+    finally:
+        atlas.database.close()
 
 
 def survey(settings: DatabaseSettings, location: Path) -> list[Row]:
@@ -98,7 +102,7 @@ def revise(settings: DatabaseSettings, decisions: list[Decision]) -> list[Decide
 
 
 def count_ranges(settings: StoredRangeSettings) -> Counts:
-    with write_atlas(open_existing_atlas(settings)) as atlas:
+    with read_atlas(open_existing_atlas(settings)) as atlas:
         return atlas.counter.count_ranges(settings)
 
 

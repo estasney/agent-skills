@@ -16,8 +16,8 @@ from agent_skills_mcp.atlas.decisions import Created, Decision, Match, Matched, 
 from agent_skills_mcp.atlas.editing import Create, Update
 from agent_skills_mcp.atlas.entities import BuiltIn, RemovedEntity
 from agent_skills_mcp.atlas.export import build_web_annotation_namespace
+from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import Leased, NothingLeft
-from agent_skills_mcp.atlas.log import UnknownEntity
 from agent_skills_mcp.atlas.marking import Item, MarkClosed
 from agent_skills_mcp.atlas.merging import Merge
 from agent_skills_mcp.atlas.records import Claim, StringValue, build_server_agent, build_worker_agent
@@ -748,7 +748,7 @@ def test_the_export_has_each_mention_as_a_web_annotation(
 
     graph = store.exporter.build_graph()
 
-    base = store.database.read_base()
+    base = store.settings.require_setting("base")
     store.database.close()
     oa = build_web_annotation_namespace()
     [annotation] = graph.subjects(oa.hasBody, URIRef(f"{base}{kept.entity}"))
@@ -968,7 +968,7 @@ def test_a_match_on_a_removed_entity_is_refused(
     """
     database, leased, [item] = mark_text(tmp_path, text, [directive])
     store = open_store(database)
-    references = frozenset({store.log.ensure_reference(build_server_agent(), material)})
+    references = frozenset({store.ids.ensure_reference(build_server_agent(), material)})
     stated = Claim(property=Start.PATH, value=StringValue(value=path), references=references)
     [entity] = write_edits(store, build_server_agent(), [Create(claims=[stated])])
     [statement] = store.statements.list_statements(entity)

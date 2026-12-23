@@ -865,7 +865,7 @@ def read_labels(database: Path) -> dict[str, str]:
     try:
         return {
             entity: label
-            for entity in store.log.list_entities()
+            for entity in store.ids.list_entities()
             if (label := store.terms.read_label(entity)) is not None
         }
     finally:

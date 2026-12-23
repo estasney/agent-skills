@@ -59,7 +59,7 @@ def list_new_bodies(database: Path, known: int) -> list[tuple[str, Body]]:
 
 
 def add_claim(store: Atlas, entity: Create, path: str, material: str) -> Create:
-    reference = store.log.ensure_reference(build_server_agent(), material)
+    reference = store.ids.ensure_reference(build_server_agent(), material)
     claim = Claim(property=Start.PATH, value=StringValue(value=path), references=frozenset({reference}))
     return entity.model_copy(update={"claims": [claim]})
 

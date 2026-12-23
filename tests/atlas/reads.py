@@ -85,7 +85,7 @@ def build_read(atlas: Atlas, statement: Statement) -> Read:
 
 
 def read_entity(atlas: Atlas, entity: str) -> Entity:
-    atlas.log.check_entity(entity)
+    atlas.ids.check_entity(entity)
     return Entity(
         id=entity,
         label=atlas.terms.read_label(entity),
@@ -95,7 +95,7 @@ def read_entity(atlas: Atlas, entity: str) -> Entity:
 
 
 def read_history(atlas: Atlas, entity: str) -> list[Step]:
-    atlas.log.check_entity(entity)
+    atlas.ids.check_entity(entity)
     added = [
         (
             require_number(start),
@@ -160,7 +160,7 @@ def find_parent(atlas: Atlas, entity: str) -> EntityId | None:
 
 
 def read_scopes(atlas: Atlas, entity: str) -> list[Scoped]:
-    atlas.log.check_entity(entity)
+    atlas.ids.check_entity(entity)
     seen: list[str] = []
     at: str | None = entity
     while at is not None and at not in seen and not atlas.entities.is_removed(at):

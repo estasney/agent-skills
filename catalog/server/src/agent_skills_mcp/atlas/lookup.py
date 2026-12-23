@@ -1,4 +1,4 @@
-from agent_skills_mcp.atlas.log import Log
+from agent_skills_mcp.atlas.ids import IdStore
 from agent_skills_mcp.atlas.marks import ItemRef, MarkStore
 from agent_skills_mcp.atlas.places import Places
 from agent_skills_mcp.atlas.records import Closed, EntityId
@@ -55,14 +55,14 @@ def require_lines(found: list[FoundMention]) -> list[Mentioned]:
 
 
 class Lookup:
-    def __init__(self, log: Log, terms: TermStore, places: Places, marks: MarkStore) -> None:
-        self.log = log
+    def __init__(self, ids: IdStore, terms: TermStore, places: Places, marks: MarkStore) -> None:
+        self.ids = ids
         self.terms = terms
         self.places = places
         self.marks = marks
 
     def read_entity(self, entity: EntityId) -> Found:
-        self.log.check_entity(entity)
+        self.ids.check_entity(entity)
         target = self.terms.follow_redirects(entity)
         return Found(
             id=target,
@@ -73,7 +73,7 @@ class Lookup:
         )
 
     def find_mentions(self, entity: EntityId) -> list[FoundMention]:
-        self.log.check_entity(entity)
+        self.ids.check_entity(entity)
         target = self.terms.follow_redirects(entity)
         rows = self.marks.list_mentions(target)
         paths = {

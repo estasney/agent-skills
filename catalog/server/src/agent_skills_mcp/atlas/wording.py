@@ -29,9 +29,9 @@ from agent_skills_mcp.atlas.directives import (
 from agent_skills_mcp.atlas.editing import EmptyEntity, UnknownStatement
 from agent_skills_mcp.atlas.entities import BuiltIn, Redirected, RemovedEntity
 from agent_skills_mcp.atlas.git import GitMissing, GitRefused
+from agent_skills_mcp.atlas.ids import UnknownEntity, UnknownReference
 from agent_skills_mcp.atlas.leasing import NothingLeft
 from agent_skills_mcp.atlas.listing import DatabaseLocation, NoLocation
-from agent_skills_mcp.atlas.log import UnknownEntity, UnknownReference
 from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished

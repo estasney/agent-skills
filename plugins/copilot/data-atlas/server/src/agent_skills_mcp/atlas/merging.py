@@ -7,7 +7,8 @@ from pydantic import Field
 
 from agent_skills_mcp.atlas.editing import Editor, has_changes
 from agent_skills_mcp.atlas.entities import BuiltIn, Entities, RemovedEntity
-from agent_skills_mcp.atlas.log import Log, UnknownEntity, read_current_time
+from agent_skills_mcp.atlas.ids import UnknownEntity
+from agent_skills_mcp.atlas.log import Log, read_current_time
 from agent_skills_mcp.atlas.mentions import MentionStore
 from agent_skills_mcp.atlas.places import Places
 from agent_skills_mcp.atlas.records import Agent, Body, Claim, Closed, EntityId, ItemId, Statement, build_worker_agent

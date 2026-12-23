@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import Field
 
 from agent_skills_mcp.atlas.entities import Entities
+from agent_skills_mcp.atlas.ids import IdStore
 from agent_skills_mcp.atlas.log import Log, read_current_time
 from agent_skills_mcp.atlas.mentions import MentionStore
 from agent_skills_mcp.atlas.names import Text
@@ -73,9 +74,16 @@ def has_changes(body: Body) -> bool:
 
 class Editor:
     def __init__(
-        self, log: Log, statements: StatementStore, terms: TermStore, mentions: MentionStore, entities: Entities
+        self,
+        log: Log,
+        ids: IdStore,
+        statements: StatementStore,
+        terms: TermStore,
+        mentions: MentionStore,
+        entities: Entities,
     ) -> None:
         self.log = log
+        self.ids = ids
         self.statements = statements
         self.terms = terms
         self.mentions = mentions
@@ -106,7 +114,7 @@ class Editor:
         if edit.label is None and edit.description is None and not edit.aliases and not edit.claims:
             raise EmptyEntity
         self.terms.check_unique(edit.label, edit.description, set())
-        entity = self.log.add_entity(edit.prefix)
+        entity = self.ids.add_entity(edit.prefix)
         return entity, self.merge_claims(entity, edit.claims, [], {}).model_copy(
             update={
                 "label": edit.label,
@@ -179,12 +187,12 @@ class Editor:
 
     def create_statements(self, entity: EntityId, claims: list[Claim]) -> list[Statement]:
         for claim in claims:
-            self.log.check_entity(claim.property)
+            self.ids.check_entity(claim.property)
             match claim.value:
                 case EntityValue(id=value):
-                    self.log.check_entity(value)
+                    self.ids.check_entity(value)
                 case _:
                     pass
             for reference in claim.references:
-                self.log.check_reference(reference)
-        return [Statement(id=self.log.mint_id("S"), subject=entity, **claim.model_dump()) for claim in claims]
+                self.ids.check_reference(reference)
+        return [Statement(id=self.ids.mint_id("S"), subject=entity, **claim.model_dump()) for claim in claims]

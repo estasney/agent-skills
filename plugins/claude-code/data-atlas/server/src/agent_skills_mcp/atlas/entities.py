@@ -1,4 +1,4 @@
-from agent_skills_mcp.atlas.log import Log
+from agent_skills_mcp.atlas.ids import IdStore
 from agent_skills_mcp.atlas.records import EntityId
 from agent_skills_mcp.atlas.statements import StatementStore
 from agent_skills_mcp.atlas.terms import TermStore
@@ -25,13 +25,13 @@ class RemovedEntity(ValueError):
 
 
 class Entities:
-    def __init__(self, log: Log, statements: StatementStore, terms: TermStore) -> None:
-        self.log = log
+    def __init__(self, ids: IdStore, statements: StatementStore, terms: TermStore) -> None:
+        self.ids = ids
         self.statements = statements
         self.terms = terms
 
     def check_live(self, entity: str) -> None:
-        self.log.check_entity(entity)
+        self.ids.check_entity(entity)
         target = self.terms.read_redirect(entity)
         if target is not None:
             raise Redirected(entity, self.terms.follow_redirects(entity))
@@ -50,7 +50,7 @@ class Entities:
         )
 
     def require_changeable(self, entity: EntityId) -> EntityId:
-        self.log.check_entity(entity)
+        self.ids.check_entity(entity)
         target = self.terms.follow_redirects(entity)
         if is_built_in(target):
             raise BuiltIn(target)
