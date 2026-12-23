@@ -11,7 +11,7 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, ValidationError
 
-from data_atlas.git import GitMissing, GitRefused
+from data_atlas.git import GitMissing, GitRefused, listing
 from data_atlas.inventory import Reason, Row
 from data_atlas.listing import DatabaseLocation
 from data_atlas.mcp import build_server
@@ -56,6 +56,24 @@ def committed(repo: Path, add: list[str]) -> Path:
 
 def git_directory() -> str:
     return ".git"
+
+
+def mark_stale(folder: Path, marker: str | None) -> None:
+    match marker:
+        case None:
+            (folder / git_directory()).mkdir()
+        case text:
+            (folder / git_directory()).write_text(text)
+
+
+def read_git_error(folder: Path) -> str:
+    return subprocess.run(
+        ["git", "-C", str(folder), "ls-files", "--others"],
+        capture_output=True,
+        check=False,
+        text=True,
+        env={**os.environ, "LC_ALL": "C"},
+    ).stderr.strip()
 
 
 def exclude_file() -> str:
@@ -352,12 +370,121 @@ def test_stale_git_marker_listed_as_plain_folder(
     Assert: the directory is listed as a plain directory, with its .gitignore still applied.
     """
     database, repo = located(tmp_path, files)
-    match marker:
-        case None:
-            (repo / git_directory()).mkdir()
-        case text:
-            (repo / git_directory()).write_text(text)
+    mark_stale(repo, marker)
     assert entries(database, repo) == expected
+
+
+@pytest.mark.parametrize("marker", [None, "gitdir: /missing\n", "junk\n", "gitdir: \n"])
+@pytest.mark.parametrize(
+    ("files", "inner", "expected"),
+    [
+        pytest.param({"sub/.gitignore": "*.log\n", "sub/a.py": "a", "sub/b.log": "b"}, "sub", [".gitignore", "a.py"]),
+        pytest.param({"x/y/c.md": "c", "x/d.md": "d"}, "x/y", ["c.md"]),
+    ],
+    ids=["child", "grandchild"],
+)
+def test_folder_below_stale_git_marker_listed_as_plain_folder(
+    tmp_path: Path, marker: str | None, files: dict[str, str], inner: str, expected: list[str]
+) -> None:
+    """
+    Arrange: a directory outside git whose parent has an empty .git directory or a broken .git file.
+    Act: survey the directory.
+    Assert: the directory is listed as a plain directory, with its .gitignore applied.
+    """
+    database, repo = located(tmp_path, files)
+    mark_stale(repo, marker)
+    assert entries(database, repo / inner) == expected
+
+
+@pytest.mark.parametrize("marker", ["gitdir: /missing\n", "junk\n", "gitdir: \n"])
+@pytest.mark.parametrize(
+    ("files", "inner"),
+    [
+        pytest.param({"a.py": "a", "sub/b.py": "b"}, "sub", id="child"),
+        pytest.param({"x/y/c.md": "c"}, "x/y", id="deep"),
+    ],
+)
+def test_broken_git_file_inside_repository_refused(
+    tmp_path: Path, marker: str, files: dict[str, str], inner: str
+) -> None:
+    """
+    Arrange: a git repository with a subdirectory that holds a broken .git file.
+    Act: survey the subdirectory.
+    Assert: the survey raises GitRefused with git's own output, and no store is created.
+    """
+    database, repo = located(tmp_path, files)
+    committed(repo, list(files))
+    mark_stale(repo / inner, marker)
+    with pytest.raises(GitRefused) as refused:
+        survey(database, repo / inner)
+    assert refused.value.output == read_git_error(repo / inner)
+    assert not database.exists()
+
+
+@pytest.mark.parametrize("name", ["bare.git", "store"])
+@pytest.mark.parametrize("inner", [".", "refs", "objects/info"])
+def test_bare_repository_refused(tmp_path: Path, name: str, inner: str) -> None:
+    """
+    Arrange: a bare git repository.
+    Act: survey the repository or a directory inside it.
+    Assert: the survey raises GitRefused with git's own output, and no store is created.
+    """
+    database, _ = located(tmp_path, {})
+    bare = tmp_path / name
+    bare.mkdir()
+    git_in(bare, "init", "-q", "--bare")
+    with pytest.raises(GitRefused) as refused:
+        survey(database, bare / inner)
+    assert refused.value.output == read_git_error(bare / inner)
+    assert not database.exists()
+
+
+@pytest.mark.parametrize(
+    ("files", "mount", "inner", "expected"),
+    [
+        pytest.param({".gitignore": "*.log\n", "v/a.py": "a", "v/b.log": "b"}, "v", "v", ["a.py", "b.log"], id="mount"),
+        pytest.param({".gitignore": "*.log\n", "v/w/c.log": "c"}, "v", "v/w", ["c.log"], id="below-the-mount"),
+    ],
+)
+def test_mount_inside_repository_listed_as_plain_folder(
+    tmp_path: Path, files: dict[str, str], mount: str, inner: str, expected: list[str]
+) -> None:
+    """
+    Arrange: a git repository whose .gitignore matches a file in a subdirectory, and a device reader that reports
+    another device for that subdirectory and all below it.
+    Act: list the subdirectory or a directory below it.
+    Assert: the repository's .gitignore does not apply, because the listing is that of a plain directory.
+    """
+    _, repo = located(tmp_path, files)
+    committed(repo, list(files))
+    assert listing(repo / inner, lambda folder: folder.is_relative_to(repo / mount)) == expected
+
+
+@pytest.mark.parametrize(
+    ("files", "ignored", "worktree", "expected"),
+    [
+        pytest.param({".gitignore": "*.log\n", "a.py": "a"}, {"b.log": "b"}, "linked", [".gitignore", "a.py", "b.log"]),
+        pytest.param(
+            {".gitignore": "out/\n", "s/c.md": "c"},
+            {"out/d.o": "d"},
+            "deep/linked",
+            [".gitignore", "out/d.o", "s/c.md"],
+        ),
+    ],
+    ids=["file-ignored", "folder-ignored"],
+)
+def test_linked_worktree_lists_as_repository(
+    tmp_path: Path, files: dict[str, str], ignored: dict[str, str], worktree: str, expected: list[str]
+) -> None:
+    """
+    Arrange: a linked worktree of a git repository, which has a .git file, with an ignored file that is tracked.
+    Act: survey the worktree.
+    Assert: the tracked files are listed, the ignored one included.
+    """
+    database, repo = located(tmp_path, files)
+    recorded(committed(tree(repo, ignored), [*files, *ignored]))
+    git_in(repo, "worktree", "add", "-q", str(tmp_path / worktree))
+    assert entries(database, tmp_path / worktree) == expected
 
 
 @pytest.mark.parametrize(
