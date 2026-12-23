@@ -1,4 +1,3 @@
-# Python
 .venv/
 __pycache__/
 *.py[cod]
@@ -6,10 +5,8 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 
-# Editors and OS
 .idea/
 .vscode/
 .DS_Store
 
-# Local Claude Code settings
 .claude/settings.local.json

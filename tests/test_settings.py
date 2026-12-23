@@ -26,6 +26,7 @@ from agent_skills_mcp.vexicon import mount, proxy
 from agent_skills_mcp.vexicon.command import VexiconCommand, build_vexicon_command
 from agent_skills_mcp.vexicon.install import create_vexicon_folders
 from agent_skills_mcp.vexicon.paths import build_vexicon_paths
+from tests.replies import join_text
 
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
@@ -351,7 +352,7 @@ def test_get_settings_leaves_out_the_atlas_database_without_the_atlas_group(
     async def call() -> str:
         async with Client(build_server(ServerSettings(data_dir=data_dir, tool_groups=groups))) as client:
             result = await client.call_tool("get_settings", {})
-            return " ".join(getattr(each, "text", "") for each in result.content)
+            return join_text(result.content)
 
     report = asyncio.run(call())
 
@@ -391,7 +392,7 @@ def test_harness_settings_show_only_the_keys_the_harness_passes(
     async def call() -> str:
         async with Client(build_server(ServerSettings(data_dir=data_dir))) as client:
             result = await client.call_tool("get_settings", {})
-            return " ".join(getattr(each, "text", "") for each in result.content)
+            return join_text(result.content)
 
     lines = asyncio.run(call()).splitlines()
 
@@ -583,7 +584,7 @@ def test_a_wrong_setting_keeps_the_vexicon_tools_listed(
         async with Client(build_server(settings)) as client:
             names = [each.name for each in await client.list_tools()]
             result = await client.call_tool(tool, {}, raise_on_error=False)
-            return names, result.is_error, " ".join(getattr(each, "text", "") for each in result.content)
+            return names, result.is_error, join_text(result.content)
 
     names, failed, text = asyncio.run(call())
 
@@ -634,7 +635,7 @@ def test_remove_deletes_only_keys_that_are_not_settings(
     async def call() -> str:
         async with Client(build_server(settings)) as client:
             result = await client.call_tool(tool, arguments, raise_on_error=False)
-            return " ".join(getattr(each, "text", "") for each in result.content)
+            return join_text(result.content)
 
     reply = asyncio.run(call())
 
@@ -735,7 +736,7 @@ def test_a_bad_argument_is_one_plain_line_for_each_problem(
     async def call() -> tuple[bool, str]:
         async with Client(build_server(settings)) as client:
             result = await client.call_tool(tool, arguments, raise_on_error=False)
-            return result.is_error, " ".join(getattr(each, "text", "") for each in result.content)
+            return result.is_error, join_text(result.content)
 
     failed, text = asyncio.run(call())
 

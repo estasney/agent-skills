@@ -88,8 +88,8 @@ class Variables(Strict):
     """Template variables. Every harness must set every one."""
 
     plugin_root: str = Field(description="Variable that holds the installed plugin directory in MCP config")
-    skill_dir_note: str = Field(
-        description="Sentence that explains a placeholder in `script`, or empty when the harness expands the path"
+    skill_dir_note: str | None = Field(
+        description="Sentence that explains a placeholder in `script`, or null when the harness expands the path"
     )
     tool_prefix: str = Field(
         description="Prefix of a plugin's MCP tool names in tool permissions and in a subagent's tool list. "

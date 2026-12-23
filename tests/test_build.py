@@ -200,7 +200,7 @@ def test_unknown_tool_group_fails_the_build(repo_root: Path, tmp_path: Path) -> 
 @pytest.mark.parametrize(
     ("old", "new", "field"),
     [
-        ("  skill_dir_note: ''\n", "", "skill_dir_note"),
+        ("  skill_dir_note: null\n", "", "skill_dir_note"),
         ("variables:\n", "variabels:\n", "variabels"),
     ],
 )

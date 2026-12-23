@@ -23,14 +23,14 @@ class LanguageSpec:
     symbol_labels: dict[str, str]
     leaf_labels: frozenset[str]
     return_field: str
-    return_prefix: str
+    return_prefix: str | None
 
 
 @dataclass(frozen=True)
 class Symbol:
     label: str
     name: str
-    signature: str
+    signature: str | None
     line: int
     depth: int
 
@@ -76,22 +76,22 @@ def language_specs() -> dict[str, LanguageSpec]:
     }
     js_leaves = frozenset({"function", "method"})
     py = LanguageSpec("python", python_labels, frozenset({"def"}), "return_type", " -> ")
-    js = LanguageSpec("javascript", js_labels, js_leaves, "return_type", "")
+    js = LanguageSpec("javascript", js_labels, js_leaves, "return_type", None)
     return {
         ".py": py,
         ".js": js,
         ".jsx": js,
         ".mjs": js,
-        ".ts": LanguageSpec("typescript", ts_labels, js_leaves, "return_type", ""),
-        ".tsx": LanguageSpec("tsx", ts_labels, js_leaves, "return_type", ""),
+        ".ts": LanguageSpec("typescript", ts_labels, js_leaves, "return_type", None),
+        ".tsx": LanguageSpec("tsx", ts_labels, js_leaves, "return_type", None),
         ".go": LanguageSpec("go", go_labels, frozenset({"func"}), "result", " "),
         ".rs": LanguageSpec("rust", rust_labels, frozenset({"fn"}), "return_type", " -> "),
     }
 
 
-def node_text(node: Node | None) -> str:
+def node_text(node: Node | None) -> str | None:
     if node is None or node.text is None:
-        return ""
+        return None
     return " ".join(node.text.decode("utf-8", errors="replace").split())
 
 
@@ -101,12 +101,12 @@ def truncate(text: str, limit: int) -> str:
     return text
 
 
-def symbol_signature(node: Node, spec: LanguageSpec) -> str:
-    params = node.child_by_field_name("parameters") or node.child_by_field_name("parameter")
-    returns = node.child_by_field_name(spec.return_field)
-    if returns is None:
-        return node_text(params)
-    return f"{node_text(params)}{spec.return_prefix}{node_text(returns)}"
+def symbol_signature(node: Node, spec: LanguageSpec) -> str | None:
+    params = node_text(node.child_by_field_name("parameters") or node.child_by_field_name("parameter"))
+    returns = node_text(node.child_by_field_name(spec.return_field))
+    parts = [params] if returns is None else [params, spec.return_prefix, returns]
+    found = [part for part in parts if part is not None]
+    return "".join(found) if found else None
 
 
 def arrow_function_symbol(node: Node, spec: LanguageSpec, depth: int) -> Symbol | None:
@@ -115,11 +115,11 @@ def arrow_function_symbol(node: Node, spec: LanguageSpec, depth: int) -> Symbol 
     value = node.child_by_field_name("value")
     if value is None or value.type not in {"arrow_function", "function_expression"}:
         return None
-    name_node = node.child_by_field_name("name")
-    if name_node is None:
+    name = node_text(node.child_by_field_name("name"))
+    if name is None:
         return None
     signature = symbol_signature(value, spec)
-    return Symbol("function", node_text(name_node), signature, node.start_point[0] + 1, depth)
+    return Symbol("function", name, signature, node.start_point[0] + 1, depth)
 
 
 def declared_symbol(node: Node, spec: LanguageSpec, depth: int) -> Symbol | None:
@@ -128,11 +128,11 @@ def declared_symbol(node: Node, spec: LanguageSpec, depth: int) -> Symbol | None
         if spec.language in {"javascript", "typescript", "tsx"}:
             return arrow_function_symbol(node, spec, depth)
         return None
-    name_node = node.child_by_field_name("name") or node.child_by_field_name("type")
-    if name_node is None:
+    name = node_text(node.child_by_field_name("name") or node.child_by_field_name("type"))
+    if name is None:
         return None
     signature = symbol_signature(node, spec)
-    return Symbol(label, node_text(name_node), signature, node.start_point[0] + 1, depth)
+    return Symbol(label, name, signature, node.start_point[0] + 1, depth)
 
 
 def collect_symbols(root: Node, spec: LanguageSpec) -> list[Symbol]:
@@ -195,8 +195,10 @@ def build_tree(repo_path: Path, entries: list[tuple[Path, list[Symbol]]]) -> Dir
 
 def format_symbol(symbol: Symbol, indent: str, signature_limit: int) -> str:
     pad = indent + "  " * symbol.depth
-    signature = truncate(symbol.signature, signature_limit)
-    return f"{pad}{symbol.label} {symbol.name}{signature}  :{symbol.line}"
+    named = f"{pad}{symbol.label} {symbol.name}"
+    if symbol.signature is None:
+        return f"{named}  :{symbol.line}"
+    return f"{named}{truncate(symbol.signature, signature_limit)}  :{symbol.line}"
 
 
 def render_tree(node: DirNode, indent: str, signature_limit: int) -> list[str]:

@@ -15,32 +15,14 @@ server_hooks:
   source: hooks/copilot.json.j2
   manifest_field: hooks
 agents:
-  # The agents field of plugin.json defaults to agents/. That folder holds .agent.md files.
-  # Source is docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference.
-  # The description field is required. The tools field is a list of strings.
-  # The model field is the agent's model. When the session model is Auto, subagents take the resolved session model.
-  # A model that cannot be honored falls back to the session model. Setting modelPolicy to required stops that.
-  # The build leaves modelPolicy unset.
-  # Source is docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference under
-  # 'Custom agents reference'.
-  # An MCP tool is named <server>/<tool>.
-  # Source is docs.github.com/en/copilot/reference/custom-agents-configuration under 'Tools'.
   directory: agents
   suffix: .agent.md
   models:
-    # Model IDs have the form that docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference
-    # shows, such as claude-haiku-4.5.
-    # Claude Sonnet 5.5 and Claude Opus 5.5 are GA in data/tables/copilot/model-release-status.yml of github/docs.
     small: claude-haiku-5.5
     mid: claude-sonnet-5.5
     top: claude-opus-5.5
-    # Claude Haiku 5.5 bills a prompt of up to 100,000 tokens at its base rate. It bills a larger one at 5 times it.
-    # This is 100,000 less 10,000. The 10,000 is held for the subagent's system prompt, tool definitions and messages.
     small_batch_tokens: 90000
 result_limits:
-  # docs.github.com/en/copilot/concepts/agents/copilot-cli/context-management: tool output, MCP tools included,
-  # larger than 20 KiB goes to a temporary file and the model gets its path and a preview.
-  # COPILOT_LARGE_OUTPUT_THRESHOLD_BYTES sets it in UTF-8 bytes.
   - unit: bytes
     variable: COPILOT_LARGE_OUTPUT_THRESHOLD_BYTES
     default: 20480

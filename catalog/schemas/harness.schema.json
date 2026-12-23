@@ -176,9 +176,16 @@
           "type": "string"
         },
         "skill_dir_note": {
-          "description": "Sentence that explains a placeholder in `script`, or empty when the harness expands the path",
-          "title": "Skill Dir Note",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Sentence that explains a placeholder in `script`, or null when the harness expands the path",
+          "title": "Skill Dir Note"
         },
         "tool_prefix": {
           "description": "Prefix of a plugin's MCP tool names in tool permissions and in a subagent's tool list. `{plugin}` becomes the plugin name",
