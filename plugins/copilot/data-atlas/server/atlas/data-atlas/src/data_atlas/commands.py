@@ -69,8 +69,9 @@ def survey(settings: DatabaseSettings, location: Path) -> list[Row]:
 
 
 def tag(settings: DatabaseSettings, location: Path, tags: list[Tag]) -> Checked:
+    root = resolved(location)
     with write_atlas(opened(settings)) as atlas:
-        return atlas.tagger.tag(resolved(location), tags)
+        return atlas.tagger.tag(root, tags)
 
 
 def lease_range(settings: RangeSearchSettings) -> Leased:

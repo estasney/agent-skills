@@ -42,7 +42,7 @@ class Marker:
         )
 
     def item(self, lease: int, name: str, settings: SearchSettings) -> Item:
-        number = self.marks.one_id("SELECT id FROM item WHERE range = ? AND name = ?", lease, name)
+        number = self.marks.read_item_id(lease, name)
         return Item(
             id=f"M{number}", quotes=self.marks.read_quotes(number), candidates=self.search.candidates(name, settings)
         )

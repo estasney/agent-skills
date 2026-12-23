@@ -16,10 +16,12 @@ from data_atlas.directives import (
     UnencodedHyphen,
     Unmatched,
 )
-from data_atlas.entities import BuiltIn, RemovedEntity
+from data_atlas.editing import EmptyEntity, UnknownAlias, UnknownStatement
+from data_atlas.entities import BuiltIn, Redirected, RemovedEntity
 from data_atlas.git import GitMissing, GitRefused
 from data_atlas.leasing import NothingLeft
 from data_atlas.listing import DatabaseLocation, NoLocation
+from data_atlas.log import UnknownEntity, UnknownReference
 from data_atlas.lookup import NoLine
 from data_atlas.marking import MarkClosed
 from data_atlas.marks import NoItem, NotCommitted, NotFinished
@@ -38,8 +40,16 @@ def describe(error: Exception) -> str:
         or describe_range(error)
         or describe_item(error)
         or describe_directive(error)
-        or str(error)
+        or describe_unknown(error)
     )
+
+
+def describe_unknown(error: Exception) -> str:
+    match error:
+        case UnknownEntity():
+            return str(error)
+        case _:
+            raise TypeError(error)
 
 
 def describe_database(error: Exception) -> str | None:
@@ -83,6 +93,16 @@ def describe_entity(error: Exception) -> str | None:
     match error:
         case Duplicate(entity=entity):
             return f"{entity} already has this label and description"
+        case EmptyEntity():
+            return "a new entity needs a label, a description, an alias or a statement"
+        case Redirected(entity=entity, target=target):
+            return f"{entity} was merged into {target}"
+        case UnknownStatement(entity=entity, unknown=unknown):
+            return f"{entity} has no statements {unknown}"
+        case UnknownAlias(entity=entity, unknown=unknown):
+            return f"{entity} has no aliases {unknown}"
+        case UnknownReference(reference=reference):
+            return f"{reference} is not a reference in the database"
         case BuiltIn(entity=entity):
             return f"{entity} is a built-in class or property; it cannot be matched, merged or edited"
         case RemovedEntity(entity=entity):

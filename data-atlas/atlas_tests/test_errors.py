@@ -7,9 +7,12 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
+from data_atlas.editing import EmptyEntity, UnknownAlias, UnknownStatement
+from data_atlas.entities import Redirected
 from data_atlas.leasing import Leased
 from data_atlas.mcp import build_server
 from data_atlas.tools import read_first_sentence, read_tool_texts
+from data_atlas.wording import describe
 
 from .commands import lease_range, survey
 from .commands import list_items as items
@@ -413,3 +416,25 @@ def test_a_database_of_another_program_is_one_plain_line(
         message
         == f"Refused; nothing changed. 1 problem, one per line:\n{written(line, {'<other>': str(other.resolve())})}"
     )
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        pytest.param(Redirected("Q5", "Q4"), "Q5 was merged into Q4", id="redirected"),
+        pytest.param(
+            EmptyEntity(), "a new entity needs a label, a description, an alias or a statement", id="empty-entity"
+        ),
+        pytest.param(UnknownStatement("Q5", ["S9"]), "Q5 has no statements ['S9']", id="unknown-statement"),
+        pytest.param(UnknownAlias("Q5", ["zeta"]), "Q5 has no aliases ['zeta']", id="unknown-alias"),
+    ],
+)
+def test_an_edit_error_reads_as_a_sentence(error: Exception, expected: str) -> None:
+    """
+    Arrange: an error of an edit, which carries only ids and values.
+    Act: describe it.
+    Assert: the text is a sentence with those values.
+    """
+    result = describe(error)
+
+    assert result == expected

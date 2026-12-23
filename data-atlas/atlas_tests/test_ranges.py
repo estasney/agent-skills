@@ -835,3 +835,20 @@ def test_a_name_inside_another_is_its_own_mention(tmp_path: Path, text: str, nes
     result = mark(database, leased.range, nested)
 
     assert len(result) == len(nested)
+
+
+@pytest.mark.parametrize(("file", "text", "table"), [("a.txt", "alpha\n", "listed_text")])
+def test_a_database_without_the_text_table_still_leases(tmp_path: Path, file: str, text: str, table: str) -> None:
+    """
+    Arrange: a surveyed file in a database from before the table of text files.
+    Act: lease a range.
+    Assert: the range holds the text of the file.
+    """
+    database, _ = surveyed(tmp_path, {file: text.encode()})
+    with sqlite3.connect(database) as connection:
+        connection.execute(f"DROP TABLE {table}")
+    connection.close()
+
+    result = lease_range(database)
+
+    assert result.text == text

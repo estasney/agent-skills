@@ -114,9 +114,12 @@ class MarkStore:
         )
         name = normalized(quote)
         self.connection.execute("INSERT OR IGNORE INTO item (range, name) VALUES (?, ?)", (now.lease, name))
-        item = self.one_id("SELECT id FROM item WHERE range = ? AND name = ?", now.lease, name)
+        item = self.read_item_id(now.lease, name)
         self.connection.execute("INSERT OR IGNORE INTO mention VALUES (?, ?)", (item, annotation))
         return name
+
+    def read_item_id(self, lease: int, name: str) -> int:
+        return self.one_id("SELECT id FROM item WHERE range = ? AND name = ?", lease, name)
 
     def one_id(self, query: str, *args: str | int) -> int:
         match rows(self.connection, query, *args):

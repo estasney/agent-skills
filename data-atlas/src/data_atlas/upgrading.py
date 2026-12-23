@@ -77,5 +77,5 @@ def name_inventory(atlas: Atlas) -> None:
 
 
 def prepare_ranges(atlas: Atlas) -> None:
-    for owner in (atlas.chunks, atlas.marks, atlas.decisions):
+    for owner in (atlas.reader, atlas.chunks, atlas.marks, atlas.decisions):
         owner.prepare()

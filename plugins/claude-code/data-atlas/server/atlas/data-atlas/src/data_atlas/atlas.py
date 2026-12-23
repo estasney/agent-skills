@@ -37,6 +37,7 @@ class Atlas:
     log: Log
     entities: Entities
     places: Places
+    reader: FileReader
     search: Search
     editor: Editor
     merger: Merger
@@ -88,6 +89,7 @@ def build_atlas(database: Database) -> Atlas:
         log=log,
         entities=entities,
         places=places,
+        reader=reader,
         search=search,
         editor=editor,
         merger=merger,

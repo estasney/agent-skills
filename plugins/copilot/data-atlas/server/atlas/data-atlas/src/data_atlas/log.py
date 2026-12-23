@@ -18,7 +18,9 @@ class UnknownEntity(KeyError):
 
 
 class UnknownReference(KeyError):
-    pass
+    def __init__(self, reference: str) -> None:
+        super().__init__(reference)
+        self.reference = reference
 
 
 def now() -> datetime:

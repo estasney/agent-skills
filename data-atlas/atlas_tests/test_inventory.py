@@ -1047,3 +1047,18 @@ def test_location_that_is_the_database_refused(
     with pytest.raises(DatabaseLocation) as refused:
         survey(repo / database, side)
     assert message in describe(refused.value)
+
+
+@pytest.mark.parametrize(("name", "location"), [("atlas.sqlite3", "~no-such-user/repo")])
+def test_a_tag_for_an_unknown_home_creates_no_database(tmp_path: Path, name: str, location: str) -> None:
+    """
+    Arrange: no database, and a location in the home of a user that does not exist.
+    Act: tag the location.
+    Assert: the call is refused, and no database is created.
+    """
+    database = tmp_path / name
+
+    with pytest.raises(RuntimeError):
+        tag(database, Path(location), [])
+
+    assert not database.exists()
