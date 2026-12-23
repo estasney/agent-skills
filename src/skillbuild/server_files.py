@@ -30,7 +30,6 @@ def build_mcp_servers(catalog: Path, harness: Harness, plugin: Plugin, server: S
 def bundle_server(
     env: Environment, catalog: Path, harness: Harness, plugin: Plugin, server: ServerUse, plugin_root: Path
 ) -> dict[str, object]:
-    """Copy the server and its hooks into the plugin and return the manifest fields that start it."""
     shutil.copytree(
         catalog / "server",
         plugin_root / "server",
@@ -41,7 +40,7 @@ def bundle_server(
     if harness.server_hooks is not None:
         write_json(
             plugin_root / "hooks" / "hooks.json",
-            render_hooks(env, harness.server_hooks.source, list_server_projects(catalog, server)),
+            render_hooks(env, harness.server_hooks, list_server_projects(catalog, server)),
         )
         if harness.server_hooks.manifest_field is not None:
             hook_fields[harness.server_hooks.manifest_field] = "hooks/hooks.json"

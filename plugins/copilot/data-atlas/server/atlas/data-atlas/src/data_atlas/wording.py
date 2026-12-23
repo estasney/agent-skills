@@ -18,7 +18,7 @@ from data_atlas.directives import (
     UnencodedHyphen,
     Unmatched,
 )
-from data_atlas.editing import EmptyEntity, UnknownAlias, UnknownStatement
+from data_atlas.editing import EmptyEntity, UnknownStatement
 from data_atlas.entities import BuiltIn, Redirected, RemovedEntity
 from data_atlas.git import GitMissing, GitRefused
 from data_atlas.leasing import NothingLeft
@@ -107,8 +107,6 @@ def describe_entity(error: Exception) -> str | None:
             return f"{entity} was merged into {target}"
         case UnknownStatement(entity=entity, unknown=unknown):
             return f"{entity} has no statements {unknown}"
-        case UnknownAlias(entity=entity, unknown=unknown):
-            return f"{entity} has no aliases {unknown}"
         case UnknownReference(reference=reference):
             return f"{reference} is not a reference in the database"
         case BuiltIn(entity=entity):

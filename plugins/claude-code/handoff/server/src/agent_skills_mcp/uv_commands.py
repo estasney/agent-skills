@@ -14,8 +14,12 @@ def build_empty_program() -> list[str]:
     return ["python", "-c", "pass"]
 
 
+def build_sync_command() -> list[str]:
+    return ["uv", "sync", "--quiet", *list_locked_options(), "--project"]
+
+
 def build_uv_sync(root: Path) -> list[str]:
-    return ["uv", "sync", "--quiet", *list_locked_options(), "--project", str(root)]
+    return [*build_sync_command(), str(root)]
 
 
 def build_uv_run(root: Path, program: Sequence[str], *, offline: bool) -> list[str]:

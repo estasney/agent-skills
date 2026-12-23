@@ -42,12 +42,12 @@ def test_generated_directives_resolve_as_a_regular_expression_finds_them(
     case: tuple[str, tuple[str, str, str, str]],
 ) -> None:
     """
-    Arrange: generated text over a small alphabet that forces repeats, and a directive for a span in it, with the
-    text just before as prefix, the text just after as suffix, and the whole span as start term or its first and
-    last characters as start and end terms, each optional term present or empty.
+    Arrange: generated text over a small alphabet that forces repeats, and a directive for a span in it. The prefix is
+    the text just before the span, and the suffix is the text just after it. The start term is the whole span, or the
+    start and end terms are its first and last characters. Each optional term is present or empty.
     Act: resolve the directive in the text.
-    Assert: a span that begins or ends with white space is refused as such; otherwise the directive resolves to the
-    one match of a regular expression for its terms, or is refused as unmatched when there are none or several.
+    Assert: a span that begins or ends with white space is refused as such. Any other directive resolves to the one
+    match of a regular expression for its terms. It is refused as unmatched when there are none or several.
     """
     text, terms = case
     _, start, end, _ = terms

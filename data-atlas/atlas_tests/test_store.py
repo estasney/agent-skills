@@ -193,7 +193,7 @@ def test_new_store_is_stamped_as_data_atlas(tmp_path: Path, name: str) -> None:
 )
 def test_database_of_another_program_is_refused_and_unchanged(tmp_path: Path, name: str, statements: list[str]) -> None:
     """
-    Arrange: a SQLite file that another program made: tables without the Data Atlas application id, or another
+    Arrange: a SQLite file that another program made. It has tables without the Data Atlas application id, or another
     program's application id.
     Act: open it as a store.
     Assert: the open raises ForeignDatabase that names the file, and the file's bytes are unchanged.

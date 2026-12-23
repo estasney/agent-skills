@@ -247,11 +247,11 @@ def test_unfinished_ranges_of_an_old_version_wait_until_it_is_back(
     directive: str,
 ) -> None:
     """
-    Arrange: a file of several ranges, one of them with its mark stage committed and its lease ended, the others not
+    Arrange: a file of several ranges. One of them has its mark stage committed and its lease ended. The others are not
     leased.
     Act: edit the file and survey, lease all, then change it back and survey, and lease all.
-    Assert: the edited file gives each of its own ranges, and the first text goes on where it stopped: the marked range
-    at stage resolve with its item, the others at stage mark.
+    Assert: the edited file gives each of its own ranges. The first text goes on where it stopped. The marked range is at
+    stage resolve with its item, and the others are at stage mark.
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, file = survey_file(tmp_path, name, first.encode())

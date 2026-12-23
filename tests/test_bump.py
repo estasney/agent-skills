@@ -8,11 +8,6 @@ import pytest
 from skillbuild.bump import Part, bump_plugin_file, bump_plugins, bump_version, list_changed_plugins
 
 
-@pytest.fixture(name="repo_root")
-def find_repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
-
-
 @pytest.fixture(name="plugins_dirs")
 def list_plugins_dirs() -> list[Path]:
     return [Path("plugins/claude-code"), Path("plugins/copilot")]

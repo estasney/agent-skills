@@ -30,7 +30,6 @@ def read_generated_files(base: Path, harnesses: list[Harness], copied: Collectio
 
 
 def list_stale_files(root: Path) -> list[str]:
-    """Build into a temporary directory and list the paths that differ from the committed output."""
     copied = list_generated_sources(root)
     with tempfile.TemporaryDirectory() as tmp:
         harnesses = build_catalog(root, Path(tmp))

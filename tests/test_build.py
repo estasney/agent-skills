@@ -11,11 +11,6 @@ from skillbuild.check import list_stale_files
 from skillbuild.models import Harness, load_yaml
 
 
-@pytest.fixture(name="repo_root")
-def find_repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
-
-
 @pytest.fixture(name="built")
 def build_plugins(repo_root: Path, tmp_path: Path) -> Path:
     build_catalog(repo_root, tmp_path)

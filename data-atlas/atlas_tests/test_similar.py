@@ -279,7 +279,7 @@ def test_a_bad_threshold_is_refused(
 )
 def test_the_index_follows_the_change_log(tmp_path: Path, names: list[str], added: str, other: list[str]) -> None:
     """
-    Arrange: entities whose names were added, removed and merged.
+    Arrange: entities whose names were added and merged.
     Act: rebuild the projections from the change log.
     Assert: the trigrams are the same as before, and are those of the names that are left.
     """
@@ -289,7 +289,7 @@ def test_the_index_follows_the_change_log(tmp_path: Path, names: list[str], adde
         store,
         build_server_agent(),
         [
-            Terms(entity=kept, add_aliases=[added], remove_aliases=names[1:]),
+            Terms(entity=kept, add_aliases=[added]),
             Merge(entities=frozenset({kept, gone})),
         ],
     )
@@ -298,7 +298,7 @@ def test_the_index_follows_the_change_log(tmp_path: Path, names: list[str], adde
     rebuild(store)
 
     assert read_index(store) == before
-    left = {names[0], added, *other}
+    left = {*names, added, *other}
     assert [row for row in before if row[0] in {kept, gone, None}] == [
         (kept, name, len(split_trigrams(name)), gram) for name in sorted(left) for gram in sorted(split_trigrams(name))
     ]

@@ -12,7 +12,7 @@ from rdflib import Literal, URIRef
 from rdflib.namespace import OWL, RDFS, SKOS
 
 from data_atlas.atlas import Atlas
-from data_atlas.editing import Create, Terms, UnknownAlias
+from data_atlas.editing import Create, Terms
 from data_atlas.entities import BuiltIn, Redirected
 from data_atlas.export import build_schema_org_namespace
 from data_atlas.log import UnknownEntity
@@ -112,8 +112,8 @@ def list_styles() -> list[Callable[[list[str]], str]]:
 )
 def test_words_same_in_every_identifier_style(parts: list[str], style: Callable[[list[str]], str]) -> None:
     """
-    Arrange: lowercase words written in one identifier style: spaced, snake, kebab, dotted, upper snake, camel or
-    Pascal case.
+    Arrange: lowercase words written in one identifier style. The style is spaced, snake, kebab, dotted, upper snake,
+    camel or Pascal case.
     Act: split the written name into words.
     Assert: the words are the original words.
     """
@@ -219,24 +219,6 @@ def test_rewrite_into_existing_terms_refused(
         write_edits(store, build_person(), [Terms(entity=other, description=rewrite)])
     assert refused.value.entity == kept
     assert store.terms.read_description(other) == second[1]
-
-
-@pytest.mark.parametrize(("aliases", "missing"), [pytest.param(["cust_acct"], "CUST_ACCT", id="case")])
-@pytest.mark.parametrize("label", ["customer account"])
-@pytest.mark.parametrize("description", ["table of customer accounts"])
-def test_removing_unknown_alias_refused(
-    tmp_path: Path, aliases: list[str], missing: str, label: str, description: str
-) -> None:
-    """
-    Arrange: an entity with aliases.
-    Act: remove an alias it does not have.
-    Assert: the edit is refused, and the aliases are unchanged.
-    """
-    store = create_store(tmp_path)
-    entity = create_entity(store, label, description, aliases)
-    with pytest.raises(UnknownAlias):
-        write_edits(store, build_person(), [Terms(entity=entity, remove_aliases=[missing])])
-    assert store.terms.list_aliases(entity) == aliases
 
 
 @pytest.mark.parametrize(
@@ -352,11 +334,11 @@ def test_merge_keeps_lower_id_and_moves_terms(
     tmp_path_factory: pytest.TempPathFactory, entities: list[tuple[str, str, list[str]]], data: st.DataObject
 ) -> None:
     """
-    Arrange: generated entities with labels, descriptions, aliases and a statement each; duplicates are skipped.
+    Arrange: generated entities with labels, descriptions, aliases and a statement each. Duplicates are skipped.
     Act: merge two of them, named in either order.
-    Assert: the lower id is kept with its label and description, it gains the other's label and aliases as aliases
-    and its statement; the higher id redirects to it and has no terms; lookup of the higher id returns the kept
-    entity; candidates never return the higher id; and a rebuild from the log gives the same state.
+    Assert: the lower id keeps its label and description. It gains the other's label and aliases as aliases. It also
+    gains the other's statement. The higher id redirects to it and has no terms. Lookup of the higher id returns the
+    kept entity. Candidates never return the higher id. A rebuild from the log gives the same state.
     """
     store = create_store(tmp_path_factory.mktemp("merge"))
     ids: list[str] = []
@@ -446,7 +428,7 @@ def test_redirects_chain_to_live_entity(tmp_path: Path, label: str, description:
     """
     Arrange: entities merged one after another, each into a lower id.
     Act: look up every id, and edit and merge a redirected id.
-    Assert: every id returns the lowest entity, with redirected_from for all but it; the edit and the merge are
+    Assert: every id returns the lowest entity, with redirected_from for all but it. The edit and the merge are
     refused and name the live entity.
     """
     store = create_store(tmp_path)
@@ -515,7 +497,7 @@ def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: s
                     }
                 ],
             ],
-            id="spec-shapes",
+            id="kept-and-merged",
         )
     ],
 )
@@ -526,9 +508,10 @@ def test_get_entities_tool_shape(
     expected: list[list[dict[str, str | list[str]]]],
 ) -> None:
     """
-    Arrange: two entities in the database that DATA_ATLAS_DATABASE names; the second is merged into the first.
+    Arrange: two entities in the database that DATA_ATLAS_DATABASE names. The second is merged into the first.
     Act: call get_entities on the server for the kept id, then for the merged id.
-    Assert: each reply is the list of the specification's JSON shape, and the merged id says redirected_from.
+    Assert: each reply is a list of one entity with its id, label, description and aliases. The reply for the merged
+    id also has redirected_from.
     """
     store = create_store(tmp_path)
     first, second = [create_entity(store, *each) for each in entities]
@@ -557,10 +540,10 @@ def test_export_has_terms_and_redirects(
     tmp_path: Path, kept: tuple[str, str, list[str]], gone: tuple[str, str, list[str]]
 ) -> None:
     """
-    Arrange: two entities with terms; the second is merged into the first.
+    Arrange: two entities with terms. The second is merged into the first.
     Act: export the store to RDF.
-    Assert: the kept entity has rdfs:label, schema:description and a skos:altLabel per alias; the merged id has
-    only owl:sameAs to the kept entity.
+    Assert: the kept entity has rdfs:label, schema:description and a skos:altLabel per alias. The merged id has only
+    owl:sameAs to the kept entity.
     """
     store = create_store(tmp_path)
     first, second = create_entity(store, *kept), create_entity(store, *gone)
@@ -738,8 +721,8 @@ def test_nested_surveys_reuse_one_entity_per_path(
     """
     Arrange: a folder with a subfolder.
     Act: survey the subfolder and the folder, in either order.
-    Assert: both surveys are accepted; the shared file is one entity, found by its path; and each location lists
-    its own files with paths relative to it.
+    Assert: both surveys are accepted. The shared file is one entity, found by its path. Each location lists its own
+    files with paths relative to it.
     """
     folder = tmp_path / "repo"
     for path, content in files.items():

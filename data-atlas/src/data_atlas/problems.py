@@ -48,5 +48,4 @@ class Problems(Exception):
 
 
 def format_value(value: object) -> str:
-    text = json.dumps(value, ensure_ascii=False, default=str)
-    return text if len(text) <= 120 else f"{text[:119]}…"
+    return json.dumps(value, ensure_ascii=False, default=str)

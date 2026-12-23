@@ -131,7 +131,7 @@ def test_a_create_after_a_match_moves_the_mentions_to_the_new_entity(
     """
     Arrange: a finished range whose item is matched to an entity.
     Act: revise the match to a create.
-    Assert: the new entity has the terms, the spelling and the mention; the first entity keeps the alias; the range
+    Assert: the new entity has the terms, the spelling and the mention. The first entity keeps the alias. The range
     stays done.
     """
     database = survey_text(tmp_path, text)
@@ -334,8 +334,8 @@ def test_refused_revision_says_why_and_changes_nothing(
     lines: list[str],
 ) -> None:
     """
-    Arrange: a file (Q4) of three ranges and two entities (Q5, Q6): the first range is finished with its item (M1)
-    matched to Q5, the second has its mark stage committed (M2), and the third has a mark that is not committed (M3).
+    Arrange: a file (Q4) of three ranges and two entities (Q5, Q6). The first range is finished with its item (M1)
+    matched to Q5. The second has its mark stage committed (M2). The third has a mark that is not committed (M3).
     Act: send a revise call that cannot be done.
     Assert: the error has one plain line per refused decision, and the change log and the status are unchanged.
     """

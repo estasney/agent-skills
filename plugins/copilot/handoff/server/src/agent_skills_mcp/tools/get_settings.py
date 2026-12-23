@@ -19,6 +19,3 @@ async def get_settings(
         return build_settings_report(settings)
     except (OSError, BadSettings) as error:
         raise ToolError(str(error)) from error
-
-
-SETTINGS_TOOLS = [get_settings]

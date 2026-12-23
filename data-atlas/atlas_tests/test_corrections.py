@@ -505,7 +505,7 @@ def test_survey_refused_by_a_duplicate_names_the_path_and_the_way_out(
     """
     Arrange: a folder with one file, and an entity that has the file's path and the inventory's description.
     Act: call inventory_list on the folder, then edit the entity as the error says and call it again.
-    Assert: the first call names the location, the entity and the path, and stores nothing; the second succeeds.
+    Assert: the first call names the location, the entity and the path, and stores nothing. The second call succeeds.
     """
     database, location = create_database(tmp_path), tmp_path / "repo"
     location.mkdir()

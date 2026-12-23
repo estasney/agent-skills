@@ -74,8 +74,10 @@ class Plugin(Strict):
 class ServerHooks(Strict):
     source: Path = Field(
         description="Template of the hooks file in this harness's own format, relative to `catalog/`. "
-        "`projects` holds the bundled uv projects, relative to the plugin's directory."
+        "`projects` holds the bundled uv projects, relative to the plugin's directory. "
+        "`sync_command` holds the words of the command that installs one. The project folder follows them."
     )
+    sync_seconds: PositiveInt = Field(default=300, description="Longest time that the install of one project may take")
     manifest_field: str | None = Field(
         default=None,
         description="Manifest key that points at `hooks/hooks.json`, for a harness that does not find it there itself",

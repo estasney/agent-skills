@@ -52,7 +52,6 @@ def write_settings(path: Path, settings: Mapping[object, object]) -> None:
 def save_user_settings(
     path: Path, changes: Mapping[str, object], remove: Collection[str], groups: Collection[ToolGroup]
 ) -> Path | None:
-    """Returns the new name of a file that was not valid YAML."""
     try:
         current = read_settings(path)
         broken = False

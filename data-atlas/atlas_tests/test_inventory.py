@@ -363,8 +363,8 @@ def test_stale_git_marker_listed_as_plain_folder(
     tmp_path: Path, marker: str | None, files: dict[str, str], expected: list[str]
 ) -> None:
     """
-    Arrange: a directory with a .git entry that is not a valid repository: an empty directory or a broken gitdir
-    file.
+    Arrange: a directory with a .git entry that is not a valid repository. The entry is an empty directory or a broken
+    gitdir file.
     Act: survey the directory.
     Assert: the directory is listed as a plain directory, with its .gitignore still applied.
     """
@@ -887,8 +887,8 @@ def test_second_survey_lists_new_files_and_keeps_tags(
     """
     Arrange: a surveyed and tagged directory that then gets new files.
     Act: survey the same location again under a different spelling of its path.
-    Assert: the listing is the new files; the earlier files keep their reasons, and tagging the new ones completes
-    the inventory.
+    Assert: the listing is the new files. The earlier files keep their reasons. Tagging the new ones completes the
+    inventory.
     """
     database, repo = create_location(tmp_path, build_contents(reasons))
     survey(database, repo)
@@ -1150,7 +1150,7 @@ def test_database_inside_location_not_listed(
     """
     Arrange: a directory that holds the database, written by a survey of one of its subdirectories.
     Act: survey the directory.
-    Assert: the database and its SQLite side files are not listed; every other file is.
+    Assert: the database and its SQLite side files are not listed. Every other file is.
     """
     _, repo = create_location(tmp_path, files)
     survey_entries(repo / database, repo / first)

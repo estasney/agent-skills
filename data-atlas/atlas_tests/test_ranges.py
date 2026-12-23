@@ -539,7 +539,7 @@ def test_status_counts_files_changed_or_missing(
     tmp_path: Path, contents: dict[str, bytes], rewritten: str, data: bytes, removed: str, expected: Counts
 ) -> None:
     """
-    Arrange: three surveyed text files; one is rewritten and one removed.
+    Arrange: three surveyed text files. One is rewritten and one is removed.
     Act: read the status.
     Assert: one file changed, one missing, and only the unchanged file's range counts as not leased.
     """
@@ -690,7 +690,7 @@ def test_parallel_workers_each_take_a_range_once(
 ) -> None:
     """
     Arrange: a surveyed folder of several files of several lines, and a small range size.
-    Act: run workers in parallel; each leases, marks and commits until nothing is left.
+    Act: run workers in parallel. Each leases, marks and commits until nothing is left.
     Assert: every range was committed by exactly one worker, and status counts each as held for its resolve stage.
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
@@ -754,7 +754,7 @@ def test_the_tools_reply_through_the_server(
     """
     Arrange: a surveyed file and the database setting.
     Act: lease a range, mark it and read the status through the MCP server.
-    Assert: the lease has an R id, stage, path and text; the mark reply has one M item with both quotes; the status
+    Assert: the lease has an R id, stage, path and text. The mark reply has one M item with both quotes. The status
     gives counts only, with the one range held.
     """
     database, location = survey_files(tmp_path, {file: text.encode()})
