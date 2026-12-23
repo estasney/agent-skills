@@ -18,13 +18,13 @@ def is_handoff_name(value: str) -> bool:
 def parse_project_name(project_dir: str) -> ProjectName:
     name = Path(project_dir).name
     if not name or name in {".", ".."}:
-        raise ValueError("must be a path that ends in a directory name")
+        raise ValueError("It must be a path that ends in a directory name")
     return ProjectName(name)
 
 
 def parse_absolute_path(path: Path) -> Path:
     if not path.is_absolute():
-        raise ValueError("must be an absolute path")
+        raise ValueError("It must be an absolute path")
     return path
 
 

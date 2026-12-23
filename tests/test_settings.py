@@ -609,7 +609,9 @@ def test_a_wrong_setting_keeps_the_vexicon_tools_listed(
             "device: cpu\nold: 1\n",
             id="unknown-and-known-key",
         ),
-        pytest.param("device: cpu\n", {"remove": ["old"]}, "old is not in the file", "device: cpu\n", id="absent-key"),
+        pytest.param(
+            "device: cpu\n", {"remove": ["old"]}, "- old is not in the file.", "device: cpu\n", id="absent-key"
+        ),
         pytest.param(
             "device: cpu\nold: 1\n", {"remove": ["old"]}, "Removed old from", "device: cpu\n", id="unknown-key"
         ),
@@ -682,6 +684,13 @@ def test_remove_deletes_only_keys_that_are_not_settings(
             {},
             ["- project_dir is missing. Use a string."],
             id="missing",
+        ),
+        pytest.param(
+            ToolGroup.handoffs,
+            "list_handoffs",
+            {"project_dir": "/"},
+            ['- project_dir is "/". It must be a path that ends in a directory name. Use a string.'],
+            id="path-without-a-name",
         ),
         pytest.param(
             ToolGroup.handoffs,

@@ -1,5 +1,6 @@
 import asyncio
 import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -104,3 +105,35 @@ def test_the_export_without_a_database_names_the_variable(module: str, variable:
 
     assert done.returncode
     assert [variable in line for line in done.stderr.splitlines()] == [True]
+
+
+@pytest.mark.parametrize(("module", "variable", "name"), [("data_atlas.export_command", "DATA_ATLAS_DATABASE", "x.db")])
+@pytest.mark.parametrize(
+    ("arguments", "said"),
+    [
+        pytest.param([], "Its tables and indexes are zed.", id="database-of-another-program"),
+        pytest.param(["extra"], "to the path of the database file.", id="argument"),
+    ],
+)
+def test_the_export_says_what_is_wrong_in_full_sentences(
+    tmp_path: Path, module: str, variable: str, name: str, arguments: list[str], said: str
+) -> None:
+    """
+    Arrange: a database that another program made.
+    Act: run the export command on it, with and without an argument that it does not take.
+    Assert: it fails and its message ends with a full stop.
+    """
+    with sqlite3.connect(tmp_path / name) as connection:
+        connection.execute("CREATE TABLE zed (body TEXT)")
+    connection.close()
+
+    done = subprocess.run(
+        [sys.executable, "-m", module, *arguments],
+        capture_output=True,
+        check=False,
+        env={**os.environ, variable: str(tmp_path / name)},
+        text=True,
+    )
+
+    assert done.returncode
+    assert done.stderr.rstrip().endswith(said)

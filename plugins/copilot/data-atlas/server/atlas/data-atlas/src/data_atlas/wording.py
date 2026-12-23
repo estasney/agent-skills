@@ -1,3 +1,5 @@
+from typing import NoReturn
+
 from data_atlas.chunks import FileChanged, FileMissing, LeaseEnded, RangeDone, Stage, UnknownRange
 from data_atlas.committing import Undecided
 from data_atlas.correcting import NothingToEdit, PathNamed
@@ -44,7 +46,7 @@ def describe_error(error: Exception) -> str:
     )
 
 
-def refuse_unknown(error: Exception) -> str:
+def refuse_unknown(error: Exception) -> NoReturn:
     raise TypeError(error)
 
 
