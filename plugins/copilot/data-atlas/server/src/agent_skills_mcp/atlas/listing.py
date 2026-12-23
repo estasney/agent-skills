@@ -80,33 +80,70 @@ def walk_folders(root: Path, skipped: frozenset[Path]) -> Walked:
     return Walked(folders=folders, closed=closed)
 
 
+def find_closed(path: Path) -> Path | None:
+    try:
+        mode = path.lstat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError:
+        return path.parent
+    try:
+        if stat.S_ISDIR(mode):
+            os.scandir(path).close()
+        elif stat.S_ISREG(mode):
+            path.open("rb").close()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return path
+    return None
+
+
 def list_closed_rules(folders: Sequence[Path]) -> list[Path]:
+    found = {rules: find_closed(rules) for rules in (folder / ".gitignore" for folder in folders)}
+    return [
+        closed for rules, closed in found.items() if closed is not None and not (closed == rules and rules.is_dir())
+    ]
+
+
+def list_closed_repositories(folders: Sequence[Path]) -> list[Path]:
     closed: list[Path] = []
-    for rules in (folder / ".gitignore" for folder in folders):
-        try:
-            if stat.S_ISREG(rules.lstat().st_mode):
-                rules.open("rb").close()
-        except (FileNotFoundError, NotADirectoryError):
+    for marker in (folder / ".git" for folder in folders):
+        if found := find_closed(marker):
+            closed.append(found)
             continue
-        except OSError:
-            closed.append(rules)
+        target = marker
+        if marker.is_file():
+            target = marker.parent / os.fsdecode(marker.read_bytes()).removeprefix("gitdir:").strip()
+        if find_closed(target / "commondir"):
+            closed.append(marker)
+            continue
+        shared = target
+        if (target / "commondir").is_file():
+            shared = target / os.fsdecode((target / "commondir").read_bytes()).strip()
+        if any(find_closed(folder / "HEAD") for folder in (target, shared / "objects", shared / "refs")):
+            closed.append(marker)
     return closed
 
 
 def list_folder_entries(root: Path, own: frozenset[Path]) -> Entries:
     listing = git.find_listing(root)
-    if above := list_closed_rules([each for each in (root, *root.parents) if each.is_relative_to(listing.top)]):
+    ruling = [folder for folder in listing.searched if folder.is_relative_to(listing.top)]
+    if above := [*list_closed_repositories(listing.searched), *list_closed_rules(ruling)]:
         raise ClosedRules(above)
     walked = walk_folders(root, listing.repositories | listing.ignored)
-    rules = list_closed_rules(walked.folders)
-    closed = {*walked.closed, *(each.parent for each in rules)}
+    hidden = {*list_closed_repositories(walked.folders), *list_closed_rules(walked.folders)}
+    closed = {*walked.closed, *(each if each in walked.folders else each.parent for each in hidden)}
+    outer = {folder for folder in closed if closed.isdisjoint(folder.parents)}
     return Entries(
         entries=sorted(
             entry
             for entry in listing.files
             if closed.isdisjoint((root / entry).parents) and root / entry not in own and is_present(root / entry)
         ),
-        unopened=sorted(each.relative_to(root).as_posix() for each in {*closed, *rules}),
+        unopened=sorted(
+            each.relative_to(root).as_posix() for each in outer | {each for each in hidden if each.parent in outer}
+        ),
     )
 
 

@@ -10,6 +10,7 @@ from agent_skills_mcp.atlas.records import Closed
 
 class Listing(Closed):
     top: Path
+    searched: list[Path]
     files: frozenset[str]
     repositories: frozenset[Path]
     ignored: frozenset[Path]
@@ -88,7 +89,7 @@ def find_top(location: Path) -> Path:
     return Path(read_git_output(location, "rev-parse", "--show-toplevel").decode().removesuffix("\n"))
 
 
-def read_listing(location: Path, top: Path, *options: str) -> Listing:
+def read_listing(location: Path, top: Path, searched: list[Path], *options: str) -> Listing:
     rules = "--exclude-per-directory=.gitignore"
     others = read_names(location, *options, "ls-files", "-z", "--others", rules)
     tracked = [
@@ -98,6 +99,7 @@ def read_listing(location: Path, top: Path, *options: str) -> Listing:
     ignored = read_names(top, *options, "ls-files", "-z", "--others", "--ignored", "--directory", rules)
     return Listing(
         top=top,
+        searched=searched,
         files=frozenset({*(name for name in others if not name.endswith("/")), *(name for _, name in tracked)}),
         repositories=frozenset(
             {
@@ -110,14 +112,19 @@ def read_listing(location: Path, top: Path, *options: str) -> Listing:
 
 
 def read_repository_listing(location: Path) -> Listing:
-    return read_listing(location, find_top(location))
+    top = find_top(location)
+    return read_listing(
+        location, top, [folder for folder in (location, *location.parents) if folder.is_relative_to(top)]
+    )
 
 
-def read_folder_listing(location: Path) -> Listing:
+def read_folder_listing(location: Path, searched: list[Path]) -> Listing:
     with tempfile.TemporaryDirectory() as scratch:
         read_git_output(Path(scratch), "init", "-q", "--bare", ".")
-        return read_listing(location, location, f"--git-dir={scratch}", f"--work-tree={location}")
+        return read_listing(location, location, searched, f"--git-dir={scratch}", f"--work-tree={location}")
 
 
 def find_listing(location: Path, get_stat: Callable[[Path], os.stat_result] = os.stat) -> Listing:
-    return read_repository_listing(location) if is_in_repository(location, get_stat) else read_folder_listing(location)
+    if is_in_repository(location, get_stat):
+        return read_repository_listing(location)
+    return read_folder_listing(location, list_folders_on_device(location, get_stat))
