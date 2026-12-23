@@ -4,15 +4,13 @@
       {
         "matcher": "startup|resume",
         "hooks": [
-{% for project in projects %}
           {
             "type": "command",
             "command": {{ sync_command[0] | tojson }},
-            "args": {{ (sync_command[1:] + ["${CLAUDE_PLUGIN_ROOT}/" ~ project]) | tojson }},
+            "args": {{ (sync_command[1:] + ["${CLAUDE_PLUGIN_ROOT}/server"]) | tojson }},
             "timeout": {{ sync_seconds }},
             "statusMessage": "Syncing agent-skills server environment"
-          }{{ "" if loop.last else "," }}
-{% endfor %}
+          }
         ]
       }
     ]

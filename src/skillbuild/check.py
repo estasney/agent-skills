@@ -1,13 +1,11 @@
 import tempfile
-from collections.abc import Collection
 from pathlib import Path
 
 from skillbuild.build import build_catalog
-from skillbuild.bundles import list_generated_sources
 from skillbuild.models import Harness, build_schemas
 
 
-def read_generated_files(base: Path, harnesses: list[Harness], copied: Collection[Path]) -> dict[Path, bytes]:
+def read_generated_files(base: Path, harnesses: list[Harness]) -> dict[Path, bytes]:
     plugin_files = {
         path.relative_to(base): path.read_bytes()
         for harness in harnesses
@@ -25,14 +23,12 @@ def read_generated_files(base: Path, harnesses: list[Harness], copied: Collectio
         for name in build_schemas()
         if (base / "catalog/schemas" / name).is_file()
     }
-    copies = {path: (base / path).read_bytes() for path in copied if (base / path).is_file()}
-    return plugin_files | marketplace_files | schema_files | copies
+    return plugin_files | marketplace_files | schema_files
 
 
 def list_stale_files(root: Path) -> list[str]:
-    copied = list_generated_sources(root)
     with tempfile.TemporaryDirectory() as tmp:
         harnesses = build_catalog(root, Path(tmp))
-        expected = read_generated_files(Path(tmp), harnesses, copied)
-    actual = read_generated_files(root, harnesses, copied)
+        expected = read_generated_files(Path(tmp), harnesses)
+    actual = read_generated_files(root, harnesses)
     return sorted(str(path) for path in expected.keys() | actual.keys() if expected.get(path) != actual.get(path))
