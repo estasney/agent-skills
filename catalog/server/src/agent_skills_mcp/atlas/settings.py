@@ -1,5 +1,6 @@
 from datetime import datetime
 from pathlib import Path
+from stat import S_ISDIR, S_ISREG
 
 from pydantic import Field, PositiveFloat, PositiveInt, ValidationError, field_validator
 from pydantic_core import ErrorDetails, PydanticCustomError
@@ -7,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.db import build_engine
-from agent_skills_mcp.atlas.opening import require_database, update_database
+from agent_skills_mcp.atlas.opening import read_mode, require_database, update_database
 from agent_skills_mcp.models.base import expand_home
 from agent_skills_mcp.models.settings import AtlasSettings, describe_atlas_database
 
@@ -43,10 +44,13 @@ class DatabaseSettings(RuntimeSettings):
     def check_database(cls, chosen: Path) -> Path:
         path = expand_home(chosen).resolve()
         try:
-            if path.is_dir():
-                raise ValueError(f"{path} is a folder")
-            if path.is_file() and not is_database_file(path):
-                raise ValueError(f"{path} is not a SQLite database file")
+            match read_mode(path):
+                case int(mode) if S_ISDIR(mode):
+                    raise ValueError(f"{path} is a folder")
+                case int(mode) if S_ISREG(mode) and not is_database_file(path):
+                    raise ValueError(f"{path} is not a SQLite database file")
+                case _:
+                    pass
         except OSError as error:
             raise ValueError(f"{path} cannot be opened. {error.strerror}") from error
         return path
