@@ -544,7 +544,7 @@ def test_status_and_a_lease_pass_over_a_closed_path(
     assert build_tools(database).count_ranges().files_unreadable == 1
 
 
-@pytest.mark.parametrize("closed", [".git", ".git/HEAD", ".git/objects", ".git/refs"])
+@pytest.mark.parametrize("closed", [".git", ".git/HEAD", ".git/objects", ".git/refs", ".git/info", ".git/info/exclude"])
 @pytest.mark.parametrize("inner", [".", "x", "x/y"])
 @pytest.mark.parametrize("contents", [{".gitignore": "*.key\n", "x/a.txt": "a", "x/y/s.key": "s"}])
 def test_a_closed_repository_at_the_location_or_above_it_refuses_the_survey(
@@ -683,27 +683,132 @@ def write_empty_marker(marker: Path) -> None:
     marker.mkdir()
 
 
-def write_lost_marker(marker: Path) -> None:
-    marker.write_text(f"gitdir: {marker.parent / 'gone'}\n")
+def write_looped_marker(marker: Path) -> None:
+    marker.symlink_to(marker)
 
 
-def write_other_marker(marker: Path) -> None:
-    marker.write_text("a note\n")
+def write_lost_repository(marker: Path) -> None:
+    marker.mkdir()
+    (marker / "commondir").write_text("x" * 5000)
 
 
-@pytest.mark.parametrize("write", [write_empty_marker, write_lost_marker, write_other_marker])
-@pytest.mark.parametrize("contents", [{"a.txt": "a"}])
-def test_a_marker_that_leads_to_no_repository_is_not_closed(
-    user_path: Path, write: Callable[[Path], None], contents: dict[str, str]
+@pytest.mark.parametrize("inner", [".", "x"])
+@pytest.mark.parametrize("write", [write_empty_marker, write_looped_marker, write_lost_repository])
+@pytest.mark.parametrize("contents", [{"x/a.txt": "a"}])
+def test_a_marker_that_is_no_repository_is_not_closed(
+    user_path: Path, write: Callable[[Path], None], contents: dict[str, str], inner: str
 ) -> None:
     """
-    Arrange: a folder whose .git is empty, leads to a folder that is gone, or is another kind of file.
-    Act: survey the folder.
+    Arrange: a location that has a broken .git, or holds a folder that has one.
+    Act: survey the location.
     Assert: its file is listed, and nothing is named.
     """
     location = write_files(user_path / "repo", contents)
-    write(location / ".git")
+    write(location / inner / ".git")
 
     result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
 
-    assert ([each.entry for each in result.result], result.unopened) == (["a.txt"], [])
+    assert ([each.entry for each in result.result], result.unopened) == (list(contents), [])
+
+
+@pytest.mark.parametrize("inner", [".", "x"])
+@pytest.mark.parametrize("contents", [{"x/a.txt": "a"}])
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("a note\n", id="note"),
+        pytest.param("a note\n" * 1000, id="long-note"),
+        pytest.param("a\0b", id="zero-byte"),
+        pytest.param("gitdir: a\0b\n", id="zero-byte-in-path"),
+        pytest.param("gitdir: gone\n", id="gone"),
+        pytest.param(f"gitdir: {'x' * 5000}\n", id="long-path"),
+    ],
+)
+def test_a_marker_file_that_leads_nowhere_is_not_closed(
+    user_path: Path, contents: dict[str, str], text: str, inner: str
+) -> None:
+    """
+    Arrange: a location that has a .git file that leads to no repository, or holds a folder that has one.
+    Act: survey the location.
+    Assert: its file is listed, and nothing is named.
+    """
+    location = write_files(user_path / "repo", contents)
+    (location / inner / ".git").write_text(text)
+
+    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+
+    assert ([each.entry for each in result.result], result.unopened) == (list(contents), [])
+
+
+def link_to_repository(marker: Path, store: Path) -> None:
+    make_repository(store / "real", [])
+    marker.symlink_to(store / "real" / ".git")
+
+
+def link_to_marker(marker: Path, store: Path) -> None:
+    make_repository(store / "real", [])
+    store.joinpath("marker").write_text(f"gitdir: {store / 'real' / '.git'}\n")
+    marker.symlink_to(store / "marker")
+
+
+@pytest.mark.parametrize("link", [link_to_repository, link_to_marker])
+@pytest.mark.parametrize("contents", [{"x/a.txt": "a"}])
+def test_a_link_to_a_closed_repository_refuses_the_survey(
+    user_path: Path, close_path: Close, link: Callable[[Path, Path], None], contents: dict[str, str]
+) -> None:
+    """
+    Arrange: a folder whose .git is a symlink into a closed folder.
+    Act: survey a folder in it.
+    Assert: the survey is refused with the path of the .git.
+    """
+    location, store = write_files(user_path / "repo", contents), user_path / "store"
+    link(location / ".git", store)
+    close_path(store)
+
+    with pytest.raises(ClosedRules) as refused:
+        build_tools(user_path / "atlas.sqlite3").list_inventory(str(location / "x"))
+
+    assert refused.value.paths == [location / ".git"]
+
+
+@pytest.mark.parametrize("link", [link_to_repository, link_to_marker])
+@pytest.mark.parametrize(("contents", "inner"), [({"a.txt": "a", "x/b.txt": "b"}, "x")])
+def test_a_link_to_a_closed_repository_below_the_location_is_named(
+    user_path: Path,
+    close_path: Close,
+    link: Callable[[Path, Path], None],
+    contents: dict[str, str],
+    inner: str,
+) -> None:
+    """
+    Arrange: a location with a folder whose .git is a symlink into a closed folder.
+    Act: survey the location.
+    Assert: the files of that folder are left out, and the folder and its .git are named.
+    """
+    location, store = write_files(user_path / "repo", contents), user_path / "store"
+    link(location / inner / ".git", store)
+    close_path(store)
+
+    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+
+    assert ([each.entry for each in result.result], result.unopened) == (["a.txt"], [inner, f"{inner}/.git"])
+
+
+@pytest.mark.parametrize("mode", [0o100])
+@pytest.mark.parametrize("contents", [{".gitignore": "*.key\n", "s.key": "s"}])
+def test_a_repository_that_git_can_enter_is_not_closed(
+    user_path: Path, close_path: Close, contents: dict[str, str], mode: int
+) -> None:
+    """
+    Arrange: a repository whose .git can be entered and not listed.
+    Act: survey the repository.
+    Assert: the ignored key is left out, and nothing is named.
+    """
+    location = write_files(user_path / "repo", contents)
+    make_repository(location, [])
+    close_path(location / ".git")
+    (location / ".git").chmod(mode)
+
+    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+
+    assert ([each.entry for each in result.result], result.unopened) == ([".gitignore"], [])

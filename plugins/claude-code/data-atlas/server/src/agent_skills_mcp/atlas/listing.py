@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import sqlite3
@@ -83,15 +84,13 @@ def walk_folders(root: Path, skipped: frozenset[Path]) -> Walked:
 def find_closed(path: Path) -> Path | None:
     try:
         mode = path.lstat().st_mode
-    except (FileNotFoundError, NotADirectoryError):
+    except OSError as refused:
+        absent = {errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.ENAMETOOLONG}
+        return None if refused.errno in absent else path.parent
+    if not stat.S_ISREG(mode):
         return None
-    except OSError:
-        return path.parent
     try:
-        if stat.S_ISDIR(mode):
-            os.scandir(path).close()
-        elif stat.S_ISREG(mode):
-            path.open("rb").close()
+        path.open("rb").close()
     except FileNotFoundError:
         return None
     except OSError:
@@ -100,30 +99,43 @@ def find_closed(path: Path) -> Path | None:
 
 
 def list_closed_rules(folders: Sequence[Path]) -> list[Path]:
-    found = {rules: find_closed(rules) for rules in (folder / ".gitignore" for folder in folders)}
+    return [closed for folder in folders if (closed := find_closed(folder / ".gitignore"))]
+
+
+def list_repository_parts(marker: Path) -> list[Path]:
+    folder = marker
+    if stat.S_ISREG(marker.stat().st_mode):
+        content = os.fsdecode(marker.read_bytes())
+        if not content.startswith("gitdir: "):
+            return []
+        folder = marker.parent / content.removeprefix("gitdir: ").rstrip("\r\n")
+    try:
+        shared = folder / os.fsdecode((folder / "commondir").read_bytes()).rstrip("\r\n")
+    except FileNotFoundError:
+        shared = folder
     return [
-        closed for rules, closed in found.items() if closed is not None and not (closed == rules and rules.is_dir())
+        folder / "HEAD",
+        shared / "objects" / "HEAD",
+        shared / "refs" / "HEAD",
+        shared / "info" / "exclude",
     ]
 
 
+def is_repository_closed(marker: Path) -> bool:
+    try:
+        return any(find_closed(part) for part in list_repository_parts(marker))
+    except PermissionError:
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def list_closed_repositories(folders: Sequence[Path]) -> list[Path]:
-    closed: list[Path] = []
-    for marker in (folder / ".git" for folder in folders):
-        if found := find_closed(marker):
-            closed.append(found)
-            continue
-        target = marker
-        if marker.is_file():
-            target = marker.parent / os.fsdecode(marker.read_bytes()).removeprefix("gitdir:").strip()
-        if find_closed(target / "commondir"):
-            closed.append(marker)
-            continue
-        shared = target
-        if (target / "commondir").is_file():
-            shared = target / os.fsdecode((target / "commondir").read_bytes()).strip()
-        if any(find_closed(folder / "HEAD") for folder in (target, shared / "objects", shared / "refs")):
-            closed.append(marker)
-    return closed
+    return [
+        closed
+        for marker in (folder / ".git" for folder in folders)
+        if (closed := find_closed(marker) or (marker if is_repository_closed(marker) else None))
+    ]
 
 
 def list_folder_entries(root: Path, own: frozenset[Path]) -> Entries:
