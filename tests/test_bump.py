@@ -25,7 +25,7 @@ def test_changed_paths_name_plugins_across_harnesses(plugins_dirs: list[Path]) -
         "plugins/claude-code/repo-tree/skills/repo-tree/SKILL.md",
     ]
 
-    changed = list_changed_plugins(paths, plugins_dirs)
+    changed = list_changed_plugins(paths, plugins_dirs, {})
 
     assert changed == ["handoff", "repo-tree"]
 
@@ -45,7 +45,7 @@ def test_paths_outside_plugin_folders_are_ignored(plugins_dirs: list[Path]) -> N
         "plugins/claude-code/README.md",
     ]
 
-    changed = list_changed_plugins(paths, plugins_dirs)
+    changed = list_changed_plugins(paths, plugins_dirs, {})
 
     assert changed == []
 
@@ -62,7 +62,7 @@ def test_shared_file_names_only_plugins_whose_built_copy_changed(plugins_dirs: l
         "plugins/copilot/lessons/server/src/agent_skills_mcp/handoffs.py",
     ]
 
-    changed = list_changed_plugins(paths, plugins_dirs)
+    changed = list_changed_plugins(paths, plugins_dirs, {})
 
     assert changed == ["handoff", "lessons"]
 

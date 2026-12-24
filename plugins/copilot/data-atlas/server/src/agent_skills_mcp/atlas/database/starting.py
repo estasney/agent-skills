@@ -14,8 +14,10 @@ def read_start_settings(read_settings: Callable[[], DatabaseSettings]) -> Databa
     logger = get_logger(__name__)
     try:
         return read_settings()
-    except (AtlasError, ToolError, Problems, OSError) as error:
+    except (AtlasError, ToolError) as error:
         logger.warning("%s", error)
+    except Problems as error:
+        logger.warning("%s", "\n".join(each.format_line() for each in error.problems))
     return None
 
 

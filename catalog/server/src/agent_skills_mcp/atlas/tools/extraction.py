@@ -125,7 +125,7 @@ def count_ranges(
     """
     Count the ranges in each state.
     The reply names the states.
-    It also counts the files that the last survey or a lease found changed, gone or unreadable.
+    It also counts the text files that it read before and that the last survey or a lease found changed, gone or unreadable.
     """
     with engine.begin() as connection:
         return count_chunks(connection, datetime.now(UTC))

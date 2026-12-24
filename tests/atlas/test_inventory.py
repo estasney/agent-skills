@@ -439,7 +439,7 @@ def test_bare_repository_refused(tmp_path: Path, name: str, inner: str) -> None:
     ],
 )
 def test_mount_inside_repository_listed_as_plain_folder(
-    tmp_path: Path, files: dict[str, str], mount: str, inner: str, expected: list[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], mount: str, inner: str, expected: list[str]
 ) -> None:
     """
     Arrange: a git repository whose .gitignore matches a file in a subdirectory, and a stat that reports
@@ -449,12 +449,15 @@ def test_mount_inside_repository_listed_as_plain_folder(
     """
     _, repo = create_location(tmp_path, files)
     track_files(repo, list(files))
+    stat = Path.stat
 
     def report_mount(folder: Path) -> os.stat_result:
-        mode, inode, device, *rest = folder.stat()
+        mode, inode, device, *rest = stat(folder)
         return os.stat_result((mode, inode, device + folder.is_relative_to(repo / mount), *rest))
 
-    assert find_listing(repo / inner, report_mount).files == set(expected)
+    monkeypatch.setattr(Path, "stat", report_mount)
+
+    assert find_listing(repo / inner).files == set(expected)
 
 
 @pytest.mark.parametrize(
