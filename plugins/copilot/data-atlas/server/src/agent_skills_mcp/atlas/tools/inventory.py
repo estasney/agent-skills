@@ -42,8 +42,8 @@ def tag_inventory(
     """
     Give inventory entries their reasons.
     `done` is true when no entry is left without a reason.
-    Until then it lists the entries that still need a reason.
-    It names in `unopened` the paths that the last survey of this location could not open.
+    Until then the reply lists the entries that still need a reason.
+    The reply names in `unopened` the paths that the last survey of this location could not open.
     They stay until the next survey of this location.
     Open them or put them in `.gitignore`, then call `list_inventory` again.
     """
