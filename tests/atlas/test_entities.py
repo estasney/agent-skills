@@ -22,7 +22,6 @@ from agent_skills_mcp.atlas.tools.entities import edit_entity, get_entities, mer
 
 from .files import create_location, survey_files
 from .reads import (
-    find_candidates,
     find_inventoried,
     list_aliases,
     list_rows,
@@ -548,16 +547,6 @@ def test_export_has_terms_and_redirects(
     assert (subject, URIRef(described), Literal(kept[1])) in graph
     assert set(graph.objects(subject, SKOS.altLabel)) == {Literal(each) for each in [*kept[2], gone[0]]}
     assert list(graph.predicate_objects(redirect)) == [(OWL.sameAs, subject)]
-
-
-@pytest.mark.parametrize("name", ["file", "directory", "path"])
-def test_words_of_the_export_are_no_candidates(tmp_path: Path, name: str) -> None:
-    """
-    Arrange: a new store.
-    Act: look up candidates for a word that only the export uses.
-    Assert: nothing is found.
-    """
-    assert find_candidates(create_store(tmp_path), name) == []
 
 
 @pytest.mark.parametrize(

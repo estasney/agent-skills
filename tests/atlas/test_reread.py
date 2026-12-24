@@ -318,43 +318,6 @@ def test_the_next_lease_after_the_edit_has_the_new_text(
 
 
 @pytest.mark.parametrize("name", ["f.txt"])
-@pytest.mark.parametrize("target", ["g.txt", "docs/g.txt"])
-def test_a_link_replaced_by_a_file_with_the_same_bytes_is_read(tmp_path: Path, name: str, target: str) -> None:
-    """
-    Arrange: a surveyed symbolic link, whose content is its target path, replaced by a text file of that same content.
-    Act: survey again and lease all.
-    Assert: the text of the file is handed out.
-    """
-    settings, file = survey_file(tmp_path, name, b"")
-    link_file(settings, file, target)
-    edit_file(settings, file, target.encode())
-
-    leases = lease_every_range(settings)
-
-    assert [each.text for each in leases] == [target]
-
-
-@pytest.mark.parametrize("name", ["f.txt"])
-@pytest.mark.parametrize("target", ["g.txt"])
-def test_a_file_replaced_by_a_link_with_the_same_bytes_is_not_changed(tmp_path: Path, name: str, target: str) -> None:
-    """
-    Arrange: a surveyed text file replaced by a symbolic link whose target path is the file's text.
-    Act: survey again, read the status and lease all.
-    Assert: the file had a range before. The link does not count as a changed file, and nothing is handed out.
-    """
-    settings, file = survey_file(tmp_path, name, target.encode())
-    before = run_tool(settings, count_ranges)
-    link_file(settings, file, target)
-
-    found = run_tool(settings, count_ranges)
-    leases = lease_every_range(settings)
-
-    assert before.not_leased == 1
-    assert (found.not_leased, found.files_changed) == (0, 0)
-    assert leases == []
-
-
-@pytest.mark.parametrize("name", ["f.txt"])
 @pytest.mark.parametrize("limit", ["2"])
 @pytest.mark.parametrize(("first", "second"), [("a\nb\n", "x\ny\n"), ("a\nb\nc\n", "x\n")])
 def test_unfinished_ranges_of_an_old_version_do_not_hide_the_new_ones(

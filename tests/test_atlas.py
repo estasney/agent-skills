@@ -26,12 +26,6 @@ from tests.atlas.tools import read_parameter_text
 from tests.replies import join_text
 
 
-async def call_tool(settings: ServerSettings, tool: str) -> tuple[bool, list[str]]:
-    async with Client(build_server(settings)) as client:
-        result = await client.call_tool(tool, {}, raise_on_error=False)
-        return result.is_error, join_text(result.content).splitlines()
-
-
 @pytest.fixture(name="built", scope="module")
 def build_plugins(pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory) -> Path:
     out = tmp_path_factory.mktemp("built")

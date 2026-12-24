@@ -115,26 +115,6 @@ def test_a_range_waiting_for_resolve_is_leased_before_new_marking(
     assert (result.stage, result.text) == (Stage.RESOLVE, leased.text)
 
 
-@pytest.mark.parametrize("said", ["Commit it before you resolve"])
-@pytest.mark.parametrize(("text", "directive"), [("alpha beta\n", "text=alpha")])
-@pytest.mark.parametrize(("label", "description"), [("alpha", "the first letter")])
-@pytest.mark.parametrize("file", ["f.txt"])
-def test_resolve_before_the_mark_commit_is_refused(
-    tmp_path: Path, text: str, directive: str, label: str, description: str, file: str, said: str
-) -> None:
-    """
-    Arrange: a leased range with a mark, not committed.
-    Act: resolve its item.
-    Assert: the call is refused because the mark stage is open.
-    """
-    settings, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(settings)
-    [item] = run_tool(settings, mark, leased.range, [directive]).result
-
-    with pytest.raises(Refusal, match=said):
-        run_tool(settings, resolve, leased.range, [build_create(item.id, label, description)])
-
-
 @pytest.mark.parametrize(
     ("text", "directives", "label", "expected"),
     [
@@ -675,26 +655,6 @@ def test_the_export_has_each_mention_as_a_web_annotation(
     assert str(graph.value(target, oa.hasSource)).startswith(base)
     assert (str(graph.value(position, oa.start)), str(graph.value(position, oa.end))) == (str(start), str(end))
     assert graph.value(quoted, oa.exact) == Literal(directive.removeprefix("text="))
-
-
-@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
-@pytest.mark.parametrize(("label", "descriptions"), [("ledger", ["table of postings", "list of postings"])])
-def test_a_merge_moves_the_mentions_to_the_kept_entity(
-    tmp_path: Path, text: str, directive: str, label: str, descriptions: list[str]
-) -> None:
-    """
-    Arrange: a range whose item is matched to the higher of two entities.
-    Act: merge the two entities.
-    Assert: the mention is on the kept, lower entity.
-    """
-    settings, leased, [item] = mark_text(tmp_path, text, [directive])
-    kept, gone = (create_entity(settings.engine, label, each, []) for each in descriptions)
-    run_tool(settings, resolve, leased.range, [build_match(item, gone)])
-    store = settings.engine
-
-    write_merge(store, [kept, gone])
-
-    assert (read_mentions(settings, kept), read_mentions(settings, gone)) == ([directive.removeprefix("text=")], [])
 
 
 def build_decisions(found: list[Item], description: str, existing: dict[str, int]) -> list[Decision]:

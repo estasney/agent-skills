@@ -46,14 +46,3 @@ def survey_files(folder: Path, contents: Mapping[str, str | bytes], **chosen: ob
 
 def run_git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
-
-
-def block_read(file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    read_bytes = Path.read_bytes
-
-    def refuse(path: Path) -> bytes:
-        if path == file:
-            raise PermissionError(path)
-        return read_bytes(path)
-
-    monkeypatch.setattr(Path, "read_bytes", refuse)

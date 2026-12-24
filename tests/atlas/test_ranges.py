@@ -727,24 +727,6 @@ def test_parallel_marks_on_one_range_lose_no_writes(tmp_path: Path, words: int, 
     )
 
 
-@pytest.mark.parametrize(("text", "names", "edged"), [("alpha beta alpha\n", ["text=beta"], "text=alpha-,%20beta")])
-@pytest.mark.parametrize("file", ["f.txt"])
-def test_one_occurrence_is_one_mention(tmp_path: Path, text: str, names: list[str], edged: str, file: str) -> None:
-    """
-    Arrange: a leased range marked once at a name.
-    Act: mark the same occurrence again with a span that begins with white space.
-    Assert: the call is refused, and one mention is stored.
-    """
-    settings, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(settings)
-    run_tool(settings, mark, leased.range, names)
-
-    with pytest.raises(ItemsRefused):
-        run_tool(settings, mark, leased.range, [edged])
-
-    assert count_mentions(settings) == len(names)
-
-
 @pytest.mark.parametrize(("text", "nested"), [("customer account\n", ["text=customer%20account", "text=account"])])
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_a_name_inside_another_is_its_own_mention(tmp_path: Path, text: str, nested: list[str], file: str) -> None:

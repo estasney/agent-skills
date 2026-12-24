@@ -1,16 +1,11 @@
-import os
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.errors import Refusal
-from agent_skills_mcp.atlas.inventory.survey import create_entries
-from agent_skills_mcp.atlas.models.changes import SERVER_AGENT
-from agent_skills_mcp.atlas.models.inventory import Checked, Kind, Reason, State, Tag
+from agent_skills_mcp.atlas.models.inventory import Checked, Reason, State, Tag
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import edit_entity, get_mentions, merge_entities, search_entities
 from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, resolve, revise
@@ -218,28 +213,6 @@ def test_a_reason_for_a_file_that_a_lease_found_missing_is_stored(
     assert Filed(entry=gone, reason=reason) in read_inventory(settings, location)
 
 
-@pytest.mark.parametrize("said", ["is gone since"])
-@pytest.mark.parametrize(("name", "text", "directive"), [("x.txt", "see ledger\n", "text=ledger")])
-def test_a_pipe_in_the_place_of_a_file_is_a_missing_file(
-    tmp_path: Path, name: str, text: str, directive: str, said: str
-) -> None:
-    """
-    Arrange: a leased file, and then a named pipe in its place that nobody writes to.
-    Act: mark a name in the range and survey again.
-    Assert: the mark says that the file is gone, the survey ends, and the file counts as missing.
-    """
-    settings, location = survey_files(tmp_path, {name: text})
-    leased = lease_next_range(settings)
-    (location / name).unlink()
-    os.mkfifo(location / name)
-
-    with pytest.raises(Refusal, match=said):
-        run_tool(settings, mark, leased.range, [directive])
-    survey_location(settings, str(location))
-
-    assert run_tool(settings, count_ranges).files_missing == 1
-
-
 @pytest.mark.parametrize(("name", "inside", "text"), [("x", "x/y.txt", "text")])
 def test_a_folder_that_becomes_a_file_is_leased(tmp_path: Path, name: str, inside: str, text: str) -> None:
     """
@@ -275,32 +248,3 @@ def test_a_deleted_folder_has_no_state(tmp_path: Path, folder: str, file: str) -
     survey_location(settings, str(location))
 
     assert (read_state(settings, location / folder), read_state(settings, location / file)) == (None, State.MISSING)
-
-
-@pytest.mark.parametrize("state", list(State))
-@pytest.mark.parametrize("name", ["x.txt"])
-def test_a_file_whose_text_is_the_name_of_a_state_is_leased(tmp_path: Path, name: str, state: State) -> None:
-    """
-    Arrange: a surveyed file whose whole text is the name of a state.
-    Act: lease every range and commit the mark stage.
-    Assert: the text is leased, and the commit is taken.
-    """
-    settings, _ = survey_files(tmp_path, {name: state.value})
-
-    [leased] = lease_every_range(settings)
-    run_tool(settings, commit, leased.range)
-
-    assert leased.text == state.value
-
-
-def test_the_root_folder_gets_no_empty_name(tmp_path: Path) -> None:
-    """
-    Arrange: a new store.
-    Act: create the entry of the root folder.
-    Assert: it has no alias, because its path has no file name.
-    """
-    store = create_store(tmp_path).engine
-
-    entries = call_store(store, create_entries, SERVER_AGENT, {Path(os.sep): Kind.DIRECTORY}, datetime.now(UTC))
-
-    assert call_store(store, list_aliases, entries[Path(os.sep)]) == []

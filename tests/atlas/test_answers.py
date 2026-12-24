@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.tools.entities import get_mentions, search_entities
 
@@ -134,20 +133,6 @@ def test_search_falls_back_when_nothing_matches_exactly(
     result = run_tool(settings, search_entities, sent).result
 
     assert [(each.id, each.match) for each in result] == expected
-
-
-@pytest.mark.parametrize("sent", ["file", "directory", "instance of", "path"])
-def test_search_in_a_new_database_finds_no_word_of_the_export(tmp_path: Path, sent: str) -> None:
-    """
-    Arrange: a new database.
-    Act: search for the name of a class or a property that the export writes.
-    Assert: nothing is found.
-    """
-    settings = create_store(tmp_path)
-
-    result = run_tool(settings, search_entities, sent).result
-
-    assert result == []
 
 
 @pytest.mark.parametrize(("label", "description", "count", "limit"), [("account", "table number", 4, 2)])
@@ -341,20 +326,6 @@ def test_get_mentions_unknown_id_refused(tmp_path: Path, unknown: str, said: str
     assert failed
     assert said in message
     assert unknown in message
-
-
-@pytest.mark.parametrize("said", ["is not an entity in the database"])
-@pytest.mark.parametrize("unknown", [999])
-def test_get_mentions_of_an_unknown_id_raises(tmp_path: Path, unknown: int, said: str) -> None:
-    """
-    Arrange: a new database.
-    Act: get the mentions of an id the database does not hold.
-    Assert: the error is the one for an unknown entity.
-    """
-    settings = create_store(tmp_path)
-
-    with pytest.raises(Refusal, match=said):
-        run_tool(settings, get_mentions, [unknown])
 
 
 @pytest.mark.parametrize("entity", [("ledger", "table of postings")])

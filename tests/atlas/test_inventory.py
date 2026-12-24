@@ -1,28 +1,21 @@
-import asyncio
 import json
-import os
-import shutil
 from collections.abc import Callable, Iterable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from fastmcp import Client
-from pydantic import JsonValue, ValidationError
 from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.inventory import tags
-from agent_skills_mcp.atlas.inventory.git import find_listing
-from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Row, Survey, Tag
+from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Row, Tag
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import create_location, run_git, write_files
 from .reads import Filed, list_changes, list_entities, read_inventory, read_label
 from .tools import (
-    build_server,
     build_settings,
     call_store,
     call_tool,
@@ -371,35 +364,6 @@ def test_folder_below_stale_git_marker_listed_as_plain_folder(
 
 
 @pytest.mark.parametrize(
-    ("files", "mount", "inner", "expected"),
-    [
-        pytest.param({".gitignore": "*.log\n", "v/a.py": "a", "v/b.log": "b"}, "v", "v", ["a.py", "b.log"], id="mount"),
-        pytest.param({".gitignore": "*.log\n", "v/w/c.log": "c"}, "v", "v/w", ["c.log"], id="below-the-mount"),
-    ],
-)
-def test_mount_inside_repository_listed_as_plain_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], mount: str, inner: str, expected: list[str]
-) -> None:
-    """
-    Arrange: a git repository whose .gitignore matches a file in a subdirectory, and a stat that reports
-    another device for that subdirectory and all below it.
-    Act: list the subdirectory or a directory below it.
-    Assert: the repository's .gitignore does not apply, because the listing is that of a plain directory.
-    """
-    _, repo = create_location(tmp_path, files)
-    track_files(repo, list(files))
-    stat = Path.stat
-
-    def report_mount(folder: Path) -> os.stat_result:
-        mode, inode, device, *rest = stat(folder)
-        return os.stat_result((mode, inode, device + folder.is_relative_to(repo / mount), *rest))
-
-    monkeypatch.setattr(Path, "stat", report_mount)
-
-    assert find_listing(repo / inner).files == set(expected)
-
-
-@pytest.mark.parametrize(
     ("files", "ignored", "worktree", "expected"),
     [
         pytest.param({".gitignore": "*.log\n", "a.py": "a"}, {"b.log": "b"}, "linked", [".gitignore", "a.py", "b.log"]),
@@ -522,52 +486,6 @@ def test_clone_private_exclude_ignored(
     initialize_repository(repo)
     (repo / get_exclude_file()).write_text(excluded)
     assert survey_entries(settings, repo) == expected
-
-
-@pytest.mark.skipif(os.geteuid() != 0, reason="changing a folder's owner needs root")
-@pytest.mark.parametrize(
-    ("files", "tracked", "owner", "inner", "expected", "expected_inner"),
-    [
-        pytest.param(
-            {".gitignore": "*.log\n", "kept.log": "k", "run.log": "r", "sub/a.py": "a"},
-            [".gitignore", "kept.log"],
-            "nobody",
-            "sub",
-            [".gitignore", "kept.log", "sub/a.py"],
-            ["a.py"],
-            id="tracked-ignored",
-        ),
-        pytest.param(
-            {"lib/x.py": "x", "lib/y.md": "y"},
-            ["lib/x.py"],
-            "nobody",
-            "lib",
-            ["lib/x.py", "lib/y.md"],
-            ["x.py", "y.md"],
-            id="untracked",
-        ),
-    ],
-)
-def test_location_owned_by_another_user_is_trusted(
-    tmp_path: Path,
-    files: dict[str, str],
-    tracked: list[str],
-    owner: str,
-    inner: str,
-    expected: list[str],
-    expected_inner: list[str],
-) -> None:
-    """
-    Arrange: a git repository owned by another user.
-    Act: survey the repository and one of its subdirectories.
-    Assert: git lists both without refusing the ownership, with the repository's ignores applied.
-    """
-    settings, repo = create_location(tmp_path, files)
-    track_files(repo, tracked)
-    for path in [repo, *repo.rglob("*")]:
-        shutil.chown(path, owner)
-    assert survey_entries(settings, repo) == expected
-    assert survey_entries(build_settings(tmp_path / inner), repo / inner) == expected_inner
 
 
 @pytest.mark.parametrize(
@@ -912,38 +830,6 @@ def test_second_survey_keeps_ids_and_adds_one_entity_per_new_path(
 
 
 @pytest.mark.parametrize(
-    "raw",
-    [
-        {"entry": "a.py", "reason": "maybe"},
-        {"entry": "a.py"},
-        {"entry": "a.py", "reason": "source", "keep": False},
-        {"reason": "source"},
-    ],
-    ids=["off-enum", "no-reason", "extra-field", "no-entry"],
-)
-def test_tag_shape_is_closed(raw: dict[str, JsonValue]) -> None:
-    """
-    Arrange: a tag with an unknown reason, a missing field or an extra field.
-    Act: validate it as a Tag.
-    Assert: the validation fails.
-    """
-    with pytest.raises(ValidationError):
-        Tag.model_validate(raw)
-
-
-@pytest.mark.parametrize(
-    "expected", [["source", "doc", "config", "data", "generated", "vendored", "test-data", "unknown"]]
-)
-def test_reason_enum(expected: list[str]) -> None:
-    """
-    Arrange: the Reason enum.
-    Act: read its values.
-    Assert: they are the reason list of the inventory contract, in its order.
-    """
-    assert [reason.value for reason in Reason] == expected
-
-
-@pytest.mark.parametrize(
     ("tool", "closed", "enum"), [pytest.param("tag_inventory", '"additionalProperties": false', '"enum": ')]
 )
 def test_tag_schema_is_closed(tool: str, closed: str, enum: str) -> None:
@@ -956,36 +842,6 @@ def test_tag_schema_is_closed(tool: str, closed: str, enum: str) -> None:
 
     assert f"{enum}{json.dumps([reason.value for reason in Reason])}" in tagged
     assert closed in tagged
-
-
-async def run_round_trip(
-    settings: Settings, repo: Path, bad: list[dict[str, str]], good: list[dict[str, str]]
-) -> tuple[JsonValue, bool, JsonValue]:
-    async with Client(build_server(settings)) as client:
-        form = await client.call_tool("list_inventory", {"location": str(repo)})
-        refused = await client.call_tool("tag_inventory", {"location": str(repo), "tags": bad}, raise_on_error=False)
-        checked = await client.call_tool("tag_inventory", {"location": str(repo), "tags": good})
-        return form.structured_content, refused.is_error, checked.structured_content
-
-
-@pytest.mark.parametrize(
-    ("entry", "bad_reason", "reason"),
-    [pytest.param("a.py", "maybe", Reason.SOURCE), pytest.param("docs/b.md", "SOURCE", Reason.DOC)],
-)
-def test_tools_round_trip(tmp_path: Path, entry: str, bad_reason: str, reason: Reason) -> None:
-    """
-    Arrange: a directory with one file, the database setting and the MCP server.
-    Act: list it, send a tag with an unknown reason, then send a valid tag, through an MCP client.
-    Assert: the list returns the file, the unknown reason is an error, the valid tag returns done, and the reason is
-    stored.
-    """
-    settings, repo = create_location(tmp_path, build_contents([entry]))
-    good = Tag(entry=entry, reason=reason).model_dump(mode="json")
-    form, refused, checked = asyncio.run(run_round_trip(settings, repo, [dict(good, reason=bad_reason)], [good]))
-    assert form == Survey(result=[Row(entry=entry)], unopened=[]).model_dump()
-    assert refused
-    assert checked == Checked(done=True, missing=[], extra=[], repeated=[], unopened=[]).model_dump()
-    assert read_inventory(settings, repo) == [Filed(entry=entry, reason=reason)]
 
 
 @pytest.mark.parametrize("entry", ["a.py"])

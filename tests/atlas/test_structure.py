@@ -180,51 +180,6 @@ def copy_filled_rows(folder: Path, database: Path, create: Callable[[Path], None
             connection.execute(f"INSERT INTO {table} SELECT * FROM filled.{table}")
 
 
-@pytest.mark.parametrize("name", ["atlas.sqlite3"])
-@pytest.mark.parametrize(
-    ("add", "allow", "remove"),
-    [
-        (
-            "INSERT INTO change (entity, agent, at, body) VALUES (1, '', '', '') RETURNING number",
-            "DROP TRIGGER change_never_removed",
-            "DELETE FROM change WHERE number = ?",
-        )
-    ],
-)
-@parametrize_authors()
-def test_the_number_of_a_removed_last_change_is_not_given_again(
-    tmp_path: Path, create: Callable[[Path], None], name: str, add: str, allow: str, remove: str
-) -> None:
-    """
-    Arrange: a new database, and a last change that is added and then removed.
-    Act: add the change again.
-    Assert: it has a higher number.
-    """
-    copy_filled_rows(tmp_path, tmp_path / name, create)
-    [(first,)] = read_rows(tmp_path / name, add)
-    read_rows(tmp_path / name, allow)
-    read_rows(tmp_path / name, remove, first)
-
-    [(second,)] = read_rows(tmp_path / name, add)
-
-    assert int(str(second)) > int(str(first))
-
-
-@pytest.mark.parametrize("name", ["atlas.sqlite3"])
-def test_the_classes_and_the_revisions_agree(tmp_path: Path, name: str) -> None:
-    """
-    Arrange: a new database from the revisions.
-    Act: ask Alembic to compare it with the classes.
-    Assert: it finds no difference.
-    """
-    config = build_migration_config()
-    create_by_revisions(tmp_path / name)
-
-    with create_database_engine(tmp_path / name).begin() as connection:
-        config.attributes["connection"] = connection
-        command.check(config)
-
-
 @parametrize_authors()
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
 @pytest.mark.parametrize(

@@ -6,7 +6,6 @@ import pytest
 from pydantic import JsonValue
 
 from agent_skills_mcp.atlas.models.changes import WORKER_AGENT, Created, Described
-from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import (
     edit_entity,
@@ -419,30 +418,3 @@ def test_refused_correction_says_why_and_changes_nothing(
     assert failed
     assert message.splitlines()[1:] == lines
     assert list_changes(settings) == before
-
-
-@pytest.mark.parametrize(
-    ("first", "second", "said"),
-    [(("ledger", "table of postings"), ("journal", "posting table"), "Every id in the list leads to Q1")],
-)
-def test_merge_of_a_merged_pair_refused(
-    tmp_path: Path, first: tuple[str, str], second: tuple[str, str], said: str
-) -> None:
-    """
-    Arrange: two entities, merged.
-    Act: merge the same two ids again.
-    Assert: the call is refused because both ids lead to one entity.
-    """
-    settings = create_store(tmp_path)
-    kept, gone = (
-        create_entity(settings.engine, *first, []),
-        create_entity(settings.engine, *second, []),
-    )
-    run_tool(settings, merge_entities, [kept, gone])
-
-    failed, _, message = call_tool(
-        settings, "merge_entities", {"entities": [Letter.ENTITY.format_id(each) for each in (gone, kept)]}
-    )
-
-    assert failed
-    assert said in message

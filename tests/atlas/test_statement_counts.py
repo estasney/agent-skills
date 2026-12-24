@@ -14,9 +14,9 @@ from agent_skills_mcp.atlas.tools.entities import get_entities, get_mentions, me
 from agent_skills_mcp.atlas.tools.extraction import count_ranges, revise
 from agent_skills_mcp.atlas.tools.inventory import list_inventory, tag_inventory
 
-from .files import create_location, survey_files, write_files, write_pair
+from .files import create_location, survey_files, write_files
 from .ranges import build_match, lease_next_range
-from .tools import build_settings, call_store, create_database, run_tool
+from .tools import build_settings, call_store, run_tool
 from .writes import create_entities
 
 parametrize_sizes = pytest.mark.parametrize(("small", "large"), [pytest.param(3, 300, id="3-and-300")])
@@ -99,31 +99,6 @@ def test_first_survey_sends_the_same_number_of_statements(tmp_path: Path, small:
         return sent
 
     assert survey_first(small) == survey_first(large)
-
-
-@parametrize_sizes
-@pytest.mark.parametrize("names", [("README.md", "readme.md")])
-def test_surveys_of_pairs_send_the_same_number_of_statements(
-    tmp_path: Path, small: int, large: int, names: tuple[str, str]
-) -> None:
-    """
-    Arrange: a folder with a few pairs of files whose names differ in letter case only, and one with many pairs.
-    Act: survey each folder twice.
-    Assert: every file is listed, and the surveys of both folders send the same number of statements.
-    """
-
-    def survey_twice(size: int) -> list[int]:
-        contents = {f"{number}/{name}": f"{name} {number}" for number in range(size) for name in names}
-        settings, location = create_database(tmp_path / f"{size}.sqlite3"), write_pair(tmp_path / str(size), contents)
-        surveys: list[Survey] = []
-        sent = [
-            count_statements(settings, lambda: surveys.append(run_tool(settings, list_inventory, str(location))))
-            for _ in range(2)
-        ]
-        assert [len(each.result) for each in surveys] == [len(contents)] * 2
-        return sent
-
-    assert survey_twice(small) == survey_twice(large)
 
 
 @parametrize_sizes

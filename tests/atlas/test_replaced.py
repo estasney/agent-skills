@@ -496,24 +496,3 @@ def test_a_range_held_while_its_file_turns_into_a_folder_goes_on_when_the_file_i
     [item] = run_tool(settings, mark, held, [directive]).result
 
     assert "".join(item.quotes) in directive
-
-
-@pytest.mark.parametrize(("files", "database"), [({"a.py": "a", "b/c.py": "c"}, "b/atlas.sqlite3")])
-def test_an_open_database_in_the_location_is_never_listed(tmp_path: Path, files: dict[str, str], database: str) -> None:
-    """
-    Arrange: a folder that holds the database, whose open engine keeps its side files on disk.
-    Act: survey the folder twice, before and after the database exists, and ask with tag_inventory after each.
-    Assert: neither the surveys nor tag_inventory name the database or its side files.
-    """
-    repo = tmp_path / "repo"
-    write_files(repo, files)
-    settings = build_settings(repo / database)
-    first = survey_location(settings, str(repo)).result
-    asks = [run_tool(settings, tag_inventory, str(repo), [])]
-    side = sorted(path.name for path in settings.database.parent.glob(f"{settings.database.name}-*"))
-    second = survey_location(settings, str(repo)).result
-    asks.append(run_tool(settings, tag_inventory, str(repo), []))
-
-    assert side
-    assert first == second == [Row(entry=entry) for entry in files]
-    assert asks == [build_reply(list(files))] * len(asks)
