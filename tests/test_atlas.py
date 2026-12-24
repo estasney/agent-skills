@@ -244,7 +244,7 @@ def test_a_changed_setting_is_used_by_the_next_call(
         (
             "#!/bin/sh\n/bin/cat\n",
             "from pathlib import Path\n"
-            "from agent_skills_mcp.atlas.git import run_git\n"
+            "from agent_skills_mcp.atlas.inventory.git import run_git\n"
             "print(run_git(Path.cwd()).stdout)\n",
             "message for the server",
         )

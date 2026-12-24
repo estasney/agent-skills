@@ -6,11 +6,11 @@ note: Build the statement with SQLAlchemy. Raw SQL belongs in the revisions, the
 ignores:
   - plugins/**
   - catalog/skills/jb-db-parser/**
-  - catalog/server/src/agent_skills_mcp/atlas/db.py
+  - catalog/server/src/agent_skills_mcp/atlas/database/engine.py
   - catalog/server/src/agent_skills_mcp/atlas/orm/entities.py
   - catalog/server/src/agent_skills_mcp/atlas/orm/history.py
-  - catalog/server/src/agent_skills_mcp/atlas/ownership.py
-  - catalog/server/src/agent_skills_mcp/atlas/migrations/**
+  - catalog/server/src/agent_skills_mcp/atlas/database/ownership.py
+  - catalog/server/src/agent_skills_mcp/atlas/database/migrations/**
   - tests/atlas/test_opening.py
   - tests/atlas/test_structure.py
   - tests/atlas/test_updating.py

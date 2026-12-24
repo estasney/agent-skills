@@ -5,7 +5,7 @@ from pathlib import Path
 from sqlalchemy import Column, Connection, Engine, MetaData, Table, Text, func, insert, select, update
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.db import build_engine, execute_each
+from agent_skills_mcp.atlas.database.engine import build_engine, execute_each
 from agent_skills_mcp.atlas.entities import merges, names
 from agent_skills_mcp.atlas.models.changes import Agent, Created, build_server_agent, build_worker_agent
 from agent_skills_mcp.atlas.models.extraction import Stage

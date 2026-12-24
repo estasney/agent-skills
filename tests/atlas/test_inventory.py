@@ -14,8 +14,8 @@ from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.errors.inventory import DatabaseLocation, GitMissing, GitRefused, NoHome, NoLocation
-from agent_skills_mcp.atlas.git import find_listing
 from agent_skills_mcp.atlas.inventory import tags
+from agent_skills_mcp.atlas.inventory.git import find_listing
 from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Row, Survey, Tag
 from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 

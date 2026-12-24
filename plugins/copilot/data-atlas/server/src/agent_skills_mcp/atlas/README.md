@@ -64,7 +64,7 @@ Nothing else makes a database. A tool and the export refuse a path without one. 
 The export writes the database as Turtle. Set `DATA_ATLAS_DATABASE` to the path of the database file. The `get_settings` tool shows the path. Then run this command in the plugin's `server` folder.
 
 ```bash
-uv run --frozen --no-dev python -m agent_skills_mcp.atlas.export_command
+uv run --frozen --no-dev python -m agent_skills_mcp.atlas.export.command
 ```
 
 The output is UTF-8. A failure ends with exit code 1 and says what is wrong on stderr.
@@ -102,6 +102,23 @@ The other settings are environment variables.
 | `DATA_ATLAS_BUSY_TIMEOUT_SECONDS` | how long SQLite waits for a lock | in `DatabaseSettings` |
 | `DATA_ATLAS_START_TIMEOUT_SECONDS` | how long the start waits for a lock before it goes on without a new database | in `DatabaseSettings` |
 | `DATA_ATLAS_WRITE_AHEAD_RETRY_SECONDS` | the wait between tries to turn on write-ahead logging | in `DatabaseSettings` |
+
+## The code
+
+Read `server.py` first. It adds the tools to the server.
+
+| Part | Holds |
+| --- | --- |
+| [tools/](tools) | the tools that an agent calls |
+| [inventory/](inventory) | the survey of files and their reasons |
+| [extraction/](extraction) | the ranges and the names marked in them |
+| [entities/](entities) | the entities with their names and search |
+| [queries/](queries) | the selects that these parts share |
+| [models/](models) | what a tool takes and gives |
+| [orm/](orm) | the tables |
+| [database/](database) | the engine and the migrations |
+| [errors/](errors) | what can go wrong and what is accepted |
+| [export/](export) | the RDF graph and its command |
 
 ## Tests
 

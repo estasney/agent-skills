@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import Engine
 
-from agent_skills_mcp.atlas import opening
-from agent_skills_mcp.atlas.db import build_engine, read_revision
+from agent_skills_mcp.atlas.database import opening
+from agent_skills_mcp.atlas.database.engine import build_engine, read_revision
 from agent_skills_mcp.atlas.errors.database import BrokenKey
 from agent_skills_mcp.atlas.inventory.survey import record_survey
 from agent_skills_mcp.atlas.settings import DatabaseSettings

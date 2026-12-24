@@ -8,9 +8,9 @@ from pydantic_core import ErrorDetails, PydanticCustomError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import Engine
 
-from agent_skills_mcp.atlas.db import build_engine
+from agent_skills_mcp.atlas.database.engine import build_engine
+from agent_skills_mcp.atlas.database.opening import read_mode, require_database, update_database
 from agent_skills_mcp.atlas.errors.settings import BadRuntimeSettings
-from agent_skills_mcp.atlas.opening import read_mode, require_database, update_database
 from agent_skills_mcp.models.base import expand_home
 from agent_skills_mcp.models.settings import describe_atlas_database
 from agent_skills_mcp.problems import Problem

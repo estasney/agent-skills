@@ -10,11 +10,11 @@ from sqlalchemy import Column, Delete, Insert, MetaData, Table, Text, Update, de
 from sqlalchemy.dialects import sqlite
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.db import build_engine, execute_each
+from agent_skills_mcp.atlas.database.engine import build_engine, execute_each
+from agent_skills_mcp.atlas.database.opening import require_database
 from agent_skills_mcp.atlas.errors.database import NoDatabase
 from agent_skills_mcp.atlas.models.changes import Agent
 from agent_skills_mcp.atlas.models.inventory import Kind, State
-from agent_skills_mcp.atlas.opening import require_database
 from agent_skills_mcp.atlas.orm.base import JSONSQLAdapter
 from agent_skills_mcp.atlas.tools.extraction import count_ranges, lease_range
 

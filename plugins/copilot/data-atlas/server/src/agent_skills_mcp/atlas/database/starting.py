@@ -4,8 +4,8 @@ from pathlib import Path
 from fastmcp.exceptions import ToolError
 from fastmcp.utilities.logging import get_logger
 
+from agent_skills_mcp.atlas.database.opening import create_database
 from agent_skills_mcp.atlas.errors.base import AtlasError
-from agent_skills_mcp.atlas.opening import create_database
 from agent_skills_mcp.atlas.settings import DatabaseSettings
 from agent_skills_mcp.problems import Problems, end_sentence
 

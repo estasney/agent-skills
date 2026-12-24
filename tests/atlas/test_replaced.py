@@ -8,8 +8,9 @@ from threading import Event
 import pytest
 from sqlalchemy import Connection, select
 
-from agent_skills_mcp.atlas import git, orm
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.errors.extraction import FileMissing
+from agent_skills_mcp.atlas.inventory import git
 from agent_skills_mcp.atlas.models.changes import Body, KindChanged
 from agent_skills_mcp.atlas.models.entities import Found
 from agent_skills_mcp.atlas.models.extraction import NothingLeft, Stage

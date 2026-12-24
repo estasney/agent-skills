@@ -4,8 +4,8 @@ import stat
 from collections.abc import Sequence
 from pathlib import Path
 
-from agent_skills_mcp.atlas import git
 from agent_skills_mcp.atlas.errors.inventory import ClosedRules, DatabaseLocation, NoHome, NoLocation
+from agent_skills_mcp.atlas.inventory import git
 from agent_skills_mcp.atlas.inventory.disk import find_disk_paths, find_state, list_shadowed
 from agent_skills_mcp.atlas.models.base import Closed
 from agent_skills_mcp.atlas.models.inventory import State

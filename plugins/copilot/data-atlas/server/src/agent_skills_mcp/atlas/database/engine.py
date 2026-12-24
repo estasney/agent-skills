@@ -102,7 +102,7 @@ def enable_write_ahead(engine: Engine, timeout_seconds: float, retry_seconds: fl
 
 def build_migration_config() -> Config:
     config = Config()
-    config.set_main_option("script_location", "agent_skills_mcp.atlas:migrations")
+    config.set_main_option("script_location", "agent_skills_mcp.atlas.database:migrations")
     return config
 
 

@@ -6,7 +6,7 @@ from sqlalchemy import Connection, Nullable, Row, bindparam, case, delete, inser
 from sqlalchemy.dialects import sqlite
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.db import execute_each, return_each
+from agent_skills_mcp.atlas.database.engine import execute_each, return_each
 from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.entities.names import add_names, create_entities, find_same_terms, normalize
 from agent_skills_mcp.atlas.errors.inventory import PathTaken

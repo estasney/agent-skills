@@ -7,8 +7,8 @@ ignores:
   - plugins/**
   - tests/**
   - catalog/skills/**
-  - catalog/server/src/agent_skills_mcp/atlas/db.py
-  - catalog/server/src/agent_skills_mcp/atlas/opening.py
+  - catalog/server/src/agent_skills_mcp/atlas/database/engine.py
+  - catalog/server/src/agent_skills_mcp/atlas/database/opening.py
   - catalog/server/src/agent_skills_mcp/atlas/settings.py
 rule:
   any:

@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import Connection, event, insert, select, update
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.db import execute_each
+from agent_skills_mcp.atlas.database.engine import execute_each
 from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.models.extraction import Leased, Stage
 from agent_skills_mcp.atlas.models.inventory import Reason, Survey, Tag

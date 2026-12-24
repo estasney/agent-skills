@@ -10,11 +10,11 @@ from alembic import command
 from sqlalchemy import Engine, event
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.db import build_engine, build_migration_config, open_migration, upgrade_tables
+from agent_skills_mcp.atlas.database.engine import build_engine, build_migration_config, open_migration, upgrade_tables
+from agent_skills_mcp.atlas.database.ownership import get_application_id
 from agent_skills_mcp.atlas.errors.database import ForeignDatabase
 from agent_skills_mcp.atlas.models.extraction import Decision
 from agent_skills_mcp.atlas.models.inventory import Reason, Tag
-from agent_skills_mcp.atlas.ownership import get_application_id
 from agent_skills_mcp.atlas.tools.entities import (
     edit_entity,
     get_entities,

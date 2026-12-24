@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy import Connection, func, insert, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.db import execute_each, return_each
+from agent_skills_mcp.atlas.database.engine import execute_each, return_each
 from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.models.changes import Agent, Created, Named
 from agent_skills_mcp.atlas.queries.sets import build_set

@@ -6,7 +6,7 @@ from pathlib import Path
 from sqlalchemy import Connection, bindparam, case, func, insert, select, update
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.db import execute_each
+from agent_skills_mcp.atlas.database.engine import execute_each
 from agent_skills_mcp.atlas.extraction.marks import build_items
 from agent_skills_mcp.atlas.inventory.disk import read_version
 from agent_skills_mcp.atlas.models.extraction import Counts, Leased, NothingLeft, Stage
