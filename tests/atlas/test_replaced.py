@@ -22,7 +22,7 @@ from agent_skills_mcp.atlas.tools.inventory import list_inventory, tag_inventory
 from .files import survey_files, write_files
 from .ranges import finish_range, lease_next_range
 from .reads import find_inventoried, read_history
-from .tools import call_store, open_store, run_tool, survey_location, watch_write_lock
+from .tools import call_store, choose_settings, open_store, run_tool, survey_location, watch_write_lock
 from .writes import create_entity
 
 type Content = str | dict[str, str]
@@ -213,7 +213,6 @@ def create_half_finished_file(
 @parametrize_replaced_files()
 def test_a_half_finished_file_that_turns_into_a_folder_keeps_its_mention_and_leases_nothing(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     name: str,
     folder: dict[str, str],
     limit: str,
@@ -227,7 +226,7 @@ def test_a_half_finished_file_that_turns_into_a_folder_keeps_its_mention_and_lea
     Act: replace the file with the folder and survey.
     Assert: the mention stays, and nothing is left to lease.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     database, repo, entity = create_half_finished_file(tmp_path, name, folder, text, directive, label, description)
     before = run_tool(database, get_mentions, [entity]).result
 
@@ -243,7 +242,6 @@ def test_a_half_finished_file_that_turns_into_a_folder_keeps_its_mention_and_lea
 @pytest.mark.parametrize("rest", ["more\n"])
 def test_a_file_that_was_a_folder_for_a_while_goes_on_with_its_ranges(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     name: str,
     folder: dict[str, str],
     limit: str,
@@ -258,7 +256,7 @@ def test_a_file_that_was_a_folder_for_a_while_goes_on_with_its_ranges(
     Act: bring the same file back, survey and lease.
     Assert: the mention stays, and only the second range is handed out.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     database, repo, entity = create_half_finished_file(tmp_path, name, folder, text, directive, label, description)
     before = run_tool(database, get_mentions, [entity]).result
     replace_path(repo / name, folder)

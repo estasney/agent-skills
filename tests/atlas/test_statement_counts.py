@@ -15,7 +15,7 @@ from agent_skills_mcp.atlas.tools.inventory import list_inventory, tag_inventory
 
 from .files import create_location, survey_files, write_files, write_pair
 from .ranges import build_match, lease_next_range
-from .tools import call_store, open_store, run_tool
+from .tools import call_store, choose_settings, open_store, run_tool
 from .writes import create_entities
 
 parametrize_sizes = pytest.mark.parametrize(("small", "large"), [pytest.param(3, 300, id="3-and-300")])
@@ -203,16 +203,16 @@ def test_lease_that_skips_files_sends_the_same_number_of_statements(tmp_path: Pa
 @parametrize_sizes
 @pytest.mark.parametrize("name", ["long.txt"])
 def test_lease_of_a_long_file_sends_the_same_number_of_statements(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, small: int, large: int, name: str
+    tmp_path: Path, small: int, large: int, name: str
 ) -> None:
     """
     Arrange: a surveyed file with a few ranges and one with many ranges.
     Act: lease the first range of each.
     Assert: the file is cut into all its ranges, and both calls send the same number of statements.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", "10")
 
     def lease_first(size: int) -> int:
+        choose_settings(tmp_path / str(size) / "atlas.sqlite3", range_max=10)
         database, _ = survey_files(tmp_path / str(size), {name: "ledger 01\n" * size})
         sent = count_statements(database, lambda: lease_next_range(database))
         status = run_tool(database, count_ranges)

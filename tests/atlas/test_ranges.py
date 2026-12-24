@@ -19,7 +19,7 @@ from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_
 from .files import survey_files, write_files
 from .ranges import lease_every_range, lease_next_range
 from .reads import list_items, list_rows
-from .tools import build_environment_server, call_store, open_store, run_tool, survey_location
+from .tools import build_server, call_store, choose_settings, open_store, run_tool, survey_location
 
 
 def build_counts(not_leased: int, held: int, waiting: int, changed: int, missing: int) -> Counts:
@@ -51,14 +51,14 @@ def count_mentions(database: Path) -> int:
 )
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_ranges_end_at_the_last_line_end_within_the_limit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, limit: int, expected: list[str], file: str
+    tmp_path: Path, text: str, limit: int, expected: list[str], file: str
 ) -> None:
     """
-    Arrange: one surveyed text file and DATA_ATLAS_RANGE_MAX.
+    Arrange: one surveyed text file and a range size.
     Act: lease ranges until none is left.
     Assert: each range ends at its last line end within the limit, or at the limit when a line is longer.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", str(limit))
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     database, _ = survey_files(tmp_path, {file: text.encode()})
 
     result = [each.text for each in lease_every_range(database)]
@@ -71,16 +71,15 @@ def test_ranges_end_at_the_last_line_end_within_the_limit(
     text=st.text(alphabet=st.sampled_from(["a", "\u00e9", "\U0001f600", " ", "\n", "\r"]), min_size=1, max_size=60),
     limit=st.integers(min_value=1, max_value=12),
 )
-def test_ranges_cover_every_code_point_once(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, text: str, limit: int
-) -> None:
+def test_ranges_cover_every_code_point_once(tmp_path_factory: pytest.TempPathFactory, text: str, limit: int) -> None:
     """
     Arrange: one surveyed text file of generated text and a generated limit.
     Act: lease ranges until none is left.
     Assert: the ranges join to the whole text, and none is longer than the limit.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", str(limit))
-    database, _ = survey_files(tmp_path_factory.mktemp("cover"), {"f.txt": text.encode()})
+    folder = tmp_path_factory.mktemp("cover")
+    choose_settings(folder / "atlas.sqlite3", range_max=limit)
+    database, _ = survey_files(folder, {"f.txt": text.encode()})
 
     result = [each.text for each in lease_every_range(database)]
 
@@ -113,15 +112,13 @@ def test_only_text_files_are_leased(tmp_path: Path, contents: dict[str, bytes], 
 @pytest.mark.parametrize("text", ["alpha\n"])
 @pytest.mark.parametrize("lease", ["60"])
 @pytest.mark.parametrize("file", ["f.txt"])
-def test_a_held_range_is_not_leased_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Traveller, text: str, lease: str, file: str
-) -> None:
+def test_a_held_range_is_not_leased_again(tmp_path: Path, clock: Traveller, text: str, lease: str, file: str) -> None:
     """
     Arrange: a surveyed file of one range, leased once.
     Act: ask for another range before the lease ends.
     Assert: nothing is left to lease.
     """
-    monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
+    choose_settings(tmp_path / "atlas.sqlite3", lease_seconds=lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
     lease_next_range(database)
 
@@ -134,14 +131,14 @@ def test_a_held_range_is_not_leased_again(
 @pytest.mark.parametrize(("lease", "later"), [("60", 61.0), ("1", 1.0)])
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_a_range_whose_lease_ended_is_leased_again_with_a_new_id(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Traveller, text: str, lease: str, later: float, file: str
+    tmp_path: Path, clock: Traveller, text: str, lease: str, later: float, file: str
 ) -> None:
     """
     Arrange: a surveyed file of one range, leased once, and the clock moved to the end of the lease.
     Act: ask for a range.
     Assert: the same text comes back in the mark stage under a new R id.
     """
-    monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
+    choose_settings(tmp_path / "atlas.sqlite3", lease_seconds=lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
     first = lease_next_range(database)
     clock.shift(timedelta(seconds=later))
@@ -160,7 +157,6 @@ def test_a_range_whose_lease_ended_is_leased_again_with_a_new_id(
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_a_call_with_an_ended_lease_is_refused(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     clock: Traveller,
     text: str,
     lease: str,
@@ -175,7 +171,7 @@ def test_a_call_with_an_ended_lease_is_refused(
     Act: mark or commit the range.
     Assert: the call is refused because the lease ended, and nothing is stored.
     """
-    monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
+    choose_settings(tmp_path / "atlas.sqlite3", lease_seconds=lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
     leased = lease_next_range(database)
     clock.shift(timedelta(seconds=later))
@@ -195,7 +191,6 @@ def test_a_call_with_an_ended_lease_is_refused(
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_each_successful_call_renews_the_lease(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     clock: Traveller,
     text: str,
     lease: str,
@@ -208,7 +203,7 @@ def test_each_successful_call_renews_the_lease(
     Act: commit the range.
     Assert: the commit is accepted, because the mark renewed the lease.
     """
-    monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
+    choose_settings(tmp_path / "atlas.sqlite3", lease_seconds=lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
     leased = lease_next_range(database)
     clock.shift(timedelta(seconds=step))
@@ -227,7 +222,6 @@ def test_each_successful_call_renews_the_lease(
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_a_refused_call_does_not_renew_the_lease(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     clock: Traveller,
     text: str,
     lease: str,
@@ -241,7 +235,7 @@ def test_a_refused_call_does_not_renew_the_lease(
     Act: commit the range.
     Assert: the commit is refused, because a refused call changes nothing.
     """
-    monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
+    choose_settings(tmp_path / "atlas.sqlite3", lease_seconds=lease)
     database, _ = survey_files(tmp_path, {file: text.encode()})
     leased = lease_next_range(database)
     clock.shift(timedelta(seconds=step))
@@ -470,7 +464,6 @@ def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, directive: s
 )
 def test_status_counts_ranges_through_the_mark_stage(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     clock: Traveller,
     text: str,
     limit: str,
@@ -483,7 +476,7 @@ def test_status_counts_ranges_through_the_mark_stage(
     Act: read the status before any lease, after one lease, after its commit, and after the lease ended.
     Assert: the counts move from not leased to held to waiting for resolve.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     database, _ = survey_files(tmp_path, {file: text.encode()})
 
     fresh = run_tool(database, count_ranges)
@@ -535,7 +528,6 @@ def parametrize_nested() -> pytest.MarkDecorator:
 @pytest.mark.parametrize("limit", ["3"])
 def test_nested_surveys_lease_every_range(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     locations: tuple[str, ...],
     contents: dict[str, bytes],
     limit: str,
@@ -545,7 +537,7 @@ def test_nested_surveys_lease_every_range(
     Act: lease until nothing is left.
     Assert: every range of every file is handed out once, with the file's absolute path.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     database = tmp_path / "atlas.sqlite3"
     root = write_files(tmp_path, contents)
     for location in locations:
@@ -587,7 +579,6 @@ def test_nested_surveys_count_no_file_as_missing(
 )
 def test_a_second_survey_gives_ranges_to_new_text_files(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     contents: dict[str, bytes],
     added: dict[str, bytes],
     limit: str,
@@ -599,7 +590,7 @@ def test_a_second_survey_gives_ranges_to_new_text_files(
     Assert: status counts the ranges of the new text files as not leased and the earlier ones as held, and
     lease_range hands out only the new ones.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     database, location = survey_files(tmp_path, contents)
     before = lease_every_range(database)
     write_files(location, added)
@@ -623,14 +614,14 @@ def run_worker(database: Path) -> list[str]:
 @pytest.mark.parametrize(("files", "lines", "workers"), [(6, 5, 4), (12, 2, 8)])
 @pytest.mark.parametrize("limit", ["12"])
 def test_parallel_workers_each_take_a_range_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: int, lines: int, workers: int, limit: str
+    tmp_path: Path, files: int, lines: int, workers: int, limit: str
 ) -> None:
     """
     Arrange: a surveyed folder of several files of several lines, and a small range size.
     Act: run workers in parallel. Each leases, marks and commits until nothing is left.
     Assert: every range was committed by exactly one worker, and status counts each as held for its resolve stage.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     contents = {f"f{file}.txt": "".join(f"w{file}x{line}\n" for line in range(lines)).encode() for file in range(files)}
     database, _ = survey_files(tmp_path, contents)
     total = run_tool(database, count_ranges).not_leased
@@ -645,8 +636,8 @@ def test_parallel_workers_each_take_a_range_once(
     assert run_tool(database, count_ranges) == build_counts(0, total, 0, 0, 0)
 
 
-async def run_mcp_round(directives: list[str]) -> tuple[JsonValue, JsonValue, JsonValue]:
-    async with Client(build_environment_server()) as client:
+async def run_mcp_round(database: Path, directives: list[str]) -> tuple[JsonValue, JsonValue, JsonValue]:
+    async with Client(build_server(database)) as client:
         leased = await client.call_tool("lease_range", {})
         match leased.structured_content:
             case {"range": str(bound)}:
@@ -680,7 +671,6 @@ async def run_mcp_round(directives: list[str]) -> tuple[JsonValue, JsonValue, Js
 )
 def test_the_tools_reply_through_the_server(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     text: str,
     directives: list[str],
     file: str,
@@ -696,9 +686,8 @@ def test_the_tools_reply_through_the_server(
     gives counts only, with the one range held.
     """
     database, location = survey_files(tmp_path, {file: text.encode()})
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    leased, marked, counted = asyncio.run(run_mcp_round(directives))
+    leased, marked, counted = asyncio.run(run_mcp_round(database, directives))
 
     assert leased == {"range": bound, "stage": stage, "path": str(location / file), "text": text, "items": []}
     assert marked == {"result": replied}

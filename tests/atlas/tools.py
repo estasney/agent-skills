@@ -24,6 +24,8 @@ from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.plain_errors import PlainErrors
 from tests.replies import join_text
 
+CHOSEN: dict[Path, Settings] = {}
+
 
 def build_settings(database: Path, **chosen: object) -> Settings:
     user = UserSettings()
@@ -38,28 +40,23 @@ def build_settings(database: Path, **chosen: object) -> Settings:
     )
 
 
-def read_chosen_settings() -> dict[str, str]:
-    """Read the settings other than the database that a test chose with DATA_ATLAS_ variables."""
-    prefix = "DATA_ATLAS_"
-    return {
-        name.removeprefix(prefix).lower(): value
-        for name, value in os.environ.items()
-        if name.startswith(prefix) and name != "DATA_ATLAS_DATABASE"
-    }
+def choose_settings(database: Path, **chosen: object) -> None:
+    """Start the server of a test with settings other than the defaults."""
+    CHOSEN[database.resolve()] = build_settings(database.resolve(), **chosen)
 
 
-def read_environment_settings() -> Settings:
-    return build_settings(Path(os.environ["DATA_ATLAS_DATABASE"]), **read_chosen_settings())
+def find_settings(database: Path) -> Settings:
+    return CHOSEN.get(database.resolve()) or build_settings(database.resolve())
 
 
-def build_environment_server() -> FastMCP:
-    server = build_atlas_server(read_environment_settings())
+def build_server(database: Path) -> FastMCP:
+    server = build_atlas_server(find_settings(database))
     server.add_middleware(PlainErrors())
     return server
 
 
-def limit_candidates(limit: int) -> Settings:
-    return build_settings(Path("data-atlas.sqlite3"), **{**read_chosen_settings(), "candidate_limit": limit})
+def limit_candidates(limit: int, **chosen: object) -> Settings:
+    return build_settings(Path("data-atlas.sqlite3"), candidate_limit=limit, **chosen)
 
 
 @cache
@@ -82,7 +79,7 @@ def open_store(database: Path, base: str | None = None) -> Engine:
 def run_tool[**P, R](database: Path, function: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
     kwargs.setdefault("engine", open_store(database))
     if "settings" in signature(function).parameters:
-        kwargs.setdefault("settings", build_settings(database.resolve(), **read_chosen_settings()))
+        kwargs.setdefault("settings", find_settings(database))
     return function(*args, **kwargs)
 
 
@@ -110,9 +107,9 @@ def run_export(database: Path, variables: Mapping[str, str]) -> subprocess.Compl
     )
 
 
-def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
+def call_tool(database: Path, name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
     async def run() -> tuple[bool, JsonValue, str]:
-        async with Client(build_environment_server()) as client:
+        async with Client(build_server(database)) as client:
             result = await client.call_tool(name, arguments, raise_on_error=False)
             said = join_text(result.content)
             return result.is_error, result.structured_content, said

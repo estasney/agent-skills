@@ -109,7 +109,6 @@ def create_marked_entities(database: Path, names: dict[str, str]) -> list[int]:
 )
 def test_correction_replies_with_the_resulting_entity(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     entities: list[tuple[str, str, list[str]]],
     tool: str,
     arguments: dict[str, JsonValue],
@@ -123,9 +122,8 @@ def test_correction_replies_with_the_resulting_entity(
     database = find_database(create_store(tmp_path))
     for each in entities:
         create_entity(open_store(database), *each)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, result, _ = call_tool(tool, arguments)
+    failed, result, _ = call_tool(database, tool, arguments)
 
     assert not failed
     assert result == expected
@@ -397,7 +395,6 @@ def test_parallel_edits_all_stay(
 )
 def test_refused_correction_says_why_and_changes_nothing(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     name: str,
     text: str,
     entities: list[tuple[str, str, list[str]]],
@@ -413,10 +410,9 @@ def test_refused_correction_says_why_and_changes_nothing(
     database, _ = survey_files(tmp_path, {name: text})
     for each in entities:
         create_entity(open_store(database), *each)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     before = list_changes(database)
 
-    failed, _, message = call_tool(tool, arguments)
+    failed, _, message = call_tool(database, tool, arguments)
 
     assert failed
     assert message.splitlines()[1:] == lines
@@ -428,7 +424,7 @@ def test_refused_correction_says_why_and_changes_nothing(
     [(("ledger", "table of postings"), ("journal", "posting table"), "Every id in the list leads to Q1")],
 )
 def test_merge_of_a_merged_pair_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: tuple[str, str], second: tuple[str, str], said: str
+    tmp_path: Path, first: tuple[str, str], second: tuple[str, str], said: str
 ) -> None:
     """
     Arrange: two entities, merged.
@@ -441,10 +437,9 @@ def test_merge_of_a_merged_pair_refused(
         create_entity(open_store(database), *second, []),
     )
     run_tool(database, merge_entities, [kept, gone])
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, _, message = call_tool(
-        "merge_entities", {"entities": [Letter.ENTITY.format_id(each) for each in (gone, kept)]}
+        database, "merge_entities", {"entities": [Letter.ENTITY.format_id(each) for each in (gone, kept)]}
     )
 
     assert failed
@@ -454,7 +449,7 @@ def test_merge_of_a_merged_pair_refused(
 @pytest.mark.parametrize(("name", "text", "description"), [("orders.sql", "select 1;\n", "file in the inventory")])
 @pytest.mark.parametrize("rewrite", ["script that reads orders"])
 def test_survey_refused_by_a_duplicate_names_the_path_and_the_way_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, description: str, rewrite: str
+    tmp_path: Path, name: str, text: str, description: str, rewrite: str
 ) -> None:
     """
     Arrange: a folder with one file, and an entity that has the file's path and the inventory's description.
@@ -466,12 +461,11 @@ def test_survey_refused_by_a_duplicate_names_the_path_and_the_way_out(
     entity = create_entity(create_store(tmp_path), label, description, [])
     holder = Letter.ENTITY.format_id(entity)
     before = list_changes(database)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, _, message = call_tool("list_inventory", {"location": str(location)})
+    failed, _, message = call_tool(database, "list_inventory", {"location": str(location)})
     unchanged = list_changes(database)
     run_tool(database, edit_entity, entity, description=rewrite)
-    failed_again, _, _ = call_tool("list_inventory", {"location": str(location)})
+    failed_again, _, _ = call_tool(database, "list_inventory", {"location": str(location)})
 
     assert failed
     assert message.splitlines()[1:] == [

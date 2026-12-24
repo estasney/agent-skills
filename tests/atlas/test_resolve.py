@@ -24,7 +24,7 @@ from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_
 from .files import survey_files
 from .ranges import build_create, build_match, lease_next_range
 from .reads import find_candidates, select_changes
-from .tools import build_environment_server, call_store, open_store, run_tool
+from .tools import build_server, call_store, choose_settings, open_store, run_tool
 from .writes import create_entity, write_merge
 
 
@@ -91,7 +91,6 @@ def test_a_range_whose_lease_ended_after_marking_is_leased_for_resolve(
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_a_range_waiting_for_resolve_is_leased_before_new_marking(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     clock: Traveller,
     text: str,
     first: str,
@@ -104,7 +103,7 @@ def test_a_range_waiting_for_resolve_is_leased_before_new_marking(
     Act: ask for a range.
     Assert: the first range comes back at stage resolve, before the second range is marked.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     database, _ = survey_files(tmp_path, {file: text.encode()})
     leased = lease_next_range(database)
     run_tool(database, mark, leased.range, [first])
@@ -739,7 +738,6 @@ def run_worker(database: Path, names: list[str], description: str) -> list[str]:
 @pytest.mark.parametrize(("names", "description"), [(["orders", "ledger"], "a table the test text names")])
 def test_parallel_workers_resolve_each_name_to_one_entity(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     files: int,
     lines: int,
     workers: int,
@@ -753,7 +751,7 @@ def test_parallel_workers_resolve_each_name_to_one_entity(
     Assert: every range is done once, each name is one entity, and that entity holds every mention of the name.
     """
     line = " ".join(names) + "\n"
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", str(len(line)))
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=len(line))
     database, _ = survey_files(tmp_path, {f"f{file}.txt": (line * lines).encode() for file in range(files)})
     total = run_tool(database, count_ranges).not_leased
 
@@ -782,8 +780,8 @@ def read_base(connection: Connection) -> str:
     return connection.scalars(select(orm.Setting.value).where(orm.Setting.name == "base")).one()
 
 
-async def resolve_with_tools(directive: str, decisions: list[JsonValue]) -> tuple[JsonValue, str]:
-    async with Client(build_environment_server()) as client:
+async def resolve_with_tools(database: Path, directive: str, decisions: list[JsonValue]) -> tuple[JsonValue, str]:
+    async with Client(build_server(database)) as client:
         leased = await client.call_tool("lease_range", {})
         match leased.structured_content:
             case {"range": str(bound)}:
@@ -807,7 +805,6 @@ async def resolve_with_tools(directive: str, decisions: list[JsonValue]) -> tupl
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_resolve_replies_through_the_server(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     text: str,
     directive: str,
     item: str,
@@ -821,10 +818,9 @@ def test_resolve_replies_through_the_server(
     Assert: the first reply gives the new entity. The second is refused in plain language and names that entity.
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     decisions: list[JsonValue] = [{"create": {"item": item, "label": label, "description": description}}]
 
-    first, refused = asyncio.run(resolve_with_tools(directive, decisions))
+    first, refused = asyncio.run(resolve_with_tools(database, directive, decisions))
 
     match first:
         case {"decided": [{"item": str(decided), "entity": str(entity)}]}:

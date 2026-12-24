@@ -11,7 +11,7 @@ from agent_skills_mcp.atlas.tools.entities import get_mentions, search_entities
 
 from .files import survey_files, write_files
 from .ranges import resolve_every_range
-from .tools import call_tool, find_database, open_store, run_tool, survey_location
+from .tools import call_tool, choose_settings, find_database, open_store, run_tool, survey_location
 from .writes import create_entity, create_store, write_merge
 
 
@@ -60,7 +60,6 @@ from .writes import create_entity, create_store, write_merge
 )
 def test_search_returns_every_exact_match_and_nothing_else(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     entities: list[tuple[str, str, list[str]]],
     sent: str,
     expected: list[dict[str, str]],
@@ -74,9 +73,8 @@ def test_search_returns_every_exact_match_and_nothing_else(
     database = find_database(create_store(tmp_path))
     for each in entities:
         create_entity(open_store(database), *each)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, result, _ = call_tool("search_entities", {"search": sent})
+    failed, result, _ = call_tool(database, "search_entities", {"search": sent})
 
     assert not failed
     assert result == {"result": expected}
@@ -154,7 +152,7 @@ def test_search_in_a_new_database_finds_no_word_of_the_export(tmp_path: Path, se
 
 @pytest.mark.parametrize(("label", "description", "count", "limit"), [("account", "table number", 4, 2)])
 def test_search_gives_every_exact_match_past_the_limit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str, description: str, count: int, limit: int
+    tmp_path: Path, label: str, description: str, count: int, limit: int
 ) -> None:
     """
     Arrange: more entities with one label than the limit.
@@ -163,7 +161,7 @@ def test_search_gives_every_exact_match_past_the_limit(
     """
     database = find_database(create_store(tmp_path))
     ids = [create_entity(open_store(database), label, f"{description} {index}", []) for index in range(count)]
-    monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
+    choose_settings(database, candidate_limit=limit)
 
     result = run_tool(database, search_entities, label).result
 
@@ -174,7 +172,7 @@ def test_search_gives_every_exact_match_past_the_limit(
     ("label", "description", "count", "sent", "limit"), [("customer account", "table number", 4, "account", 2)]
 )
 def test_search_fallback_is_limited(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str, description: str, count: int, sent: str, limit: int
+    tmp_path: Path, label: str, description: str, count: int, sent: str, limit: int
 ) -> None:
     """
     Arrange: more entities than the limit whose label contains the search as a word but does not equal it.
@@ -184,7 +182,7 @@ def test_search_fallback_is_limited(
     database = find_database(create_store(tmp_path))
     for index in range(count):
         create_entity(open_store(database), label, f"{description} {index}", [])
-    monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
+    choose_settings(database, candidate_limit=limit)
 
     result = run_tool(database, search_entities, sent).result
 
@@ -192,15 +190,14 @@ def test_search_fallback_is_limited(
 
 
 @pytest.mark.parametrize(("sent", "said"), [(" ", "- search is"), ("\n", "- search is")])
-def test_search_of_blank_plain_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sent: str, said: str) -> None:
+def test_search_of_blank_plain_error(tmp_path: Path, sent: str, said: str) -> None:
     """
-    Arrange: a database that DATA_ATLAS_DATABASE names.
+    Arrange: a database.
     Act: call search_entities with white space only.
     Assert: the call fails with a plain-language line that names the search argument.
     """
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(create_store(tmp_path))))
 
-    failed, _, message = call_tool("search_entities", {"search": sent})
+    failed, _, message = call_tool(find_database(create_store(tmp_path)), "search_entities", {"search": sent})
 
     assert failed
     assert said in message
@@ -231,7 +228,6 @@ def test_search_of_blank_plain_error(tmp_path: Path, monkeypatch: pytest.MonkeyP
 )
 def test_get_mentions_gives_item_absolute_file_line_and_quote(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     contents: dict[str, str],
     directives: list[str],
     limit: str,
@@ -245,13 +241,12 @@ def test_get_mentions_gives_item_absolute_file_line_and_quote(
     Assert: each mention is one row. It has the entity, the item, the absolute path, the line in the file and the
     exact quote.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     database, location = survey_files(tmp_path, contents)
     resolve_every_range(database, directives, label, description)
     [entity] = [each.id for each in run_tool(database, search_entities, label).result]
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, result, _ = call_tool("get_mentions", {"entities": [Letter.ENTITY.format_id(entity)]})
+    failed, result, _ = call_tool(database, "get_mentions", {"entities": [Letter.ENTITY.format_id(entity)]})
 
     assert not failed
     assert result == {
@@ -281,7 +276,6 @@ def test_get_mentions_gives_item_absolute_file_line_and_quote(
 )
 def test_get_mentions_cites_the_absolute_path_after_nested_surveys(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     locations: tuple[str, ...],
     contents: dict[str, str],
     directive: str,
@@ -299,9 +293,8 @@ def test_get_mentions_cites_the_absolute_path_after_nested_surveys(
         survey_location(database, str(tmp_path / location))
     resolve_every_range(database, [directive], label, description)
     [entity] = [each.id for each in run_tool(database, search_entities, label).result]
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, result, _ = call_tool("get_mentions", {"entities": [Letter.ENTITY.format_id(entity)]})
+    failed, result, _ = call_tool(database, "get_mentions", {"entities": [Letter.ENTITY.format_id(entity)]})
 
     assert not failed
     assert sorted(
@@ -338,18 +331,15 @@ def test_get_mentions_follows_a_merge(
 
 
 @pytest.mark.parametrize(("unknown", "said"), [("Q999", "- entities is")])
-def test_get_mentions_unknown_id_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unknown: str, said: str
-) -> None:
+def test_get_mentions_unknown_id_refused(tmp_path: Path, unknown: str, said: str) -> None:
     """
-    Arrange: a database that DATA_ATLAS_DATABASE names.
+    Arrange: a database.
     Act: call get_mentions through the server with an id the database does not hold.
     Assert: the call fails with one plain-language line that names the entities argument and the id.
     """
     database = find_database(create_store(tmp_path))
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, _, message = call_tool("get_mentions", {"entities": [unknown]})
+    failed, _, message = call_tool(database, "get_mentions", {"entities": [unknown]})
 
     assert failed
     assert said in message
@@ -381,7 +371,6 @@ def test_get_mentions_of_an_unknown_id_raises(tmp_path: Path, unknown: int, said
 )
 def test_an_empty_answer_is_an_empty_list(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     tool: str,
     arguments: dict[str, JsonValue],
     empty: str,
@@ -394,10 +383,9 @@ def test_an_empty_answer_is_an_empty_list(
     """
     store = create_store(tmp_path)
     create_entity(store, *entity, [])
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
     (tmp_path / "repo").mkdir()
     sent = {key: str(tmp_path / "repo") if value == "{folder}" else value for key, value in arguments.items()}
 
-    failed, result, said = call_tool(tool, sent)
+    failed, result, said = call_tool(find_database(store), tool, sent)
 
     assert (failed, result, said) == (False, json.loads(empty), empty)

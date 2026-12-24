@@ -17,7 +17,7 @@ from agent_skills_mcp.problems import format_value
 from .files import survey_files
 from .ranges import build_create, build_match, finish_range, lease_next_range
 from .reads import list_changes
-from .tools import call_tool, open_store, run_tool
+from .tools import call_tool, choose_settings, open_store, run_tool
 from .writes import create_entities
 
 
@@ -101,7 +101,7 @@ def test_a_create_after_a_match_moves_the_mentions_to_the_new_entity(
     "terms", [[("ledger", "table of postings"), ("account", "table of accounts"), ("client", "table of clients")]]
 )
 def test_a_match_on_a_merged_id_lands_on_the_kept_entity(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contents: dict[str, str], name: str, terms: list[tuple[str, str]]
+    tmp_path: Path, contents: dict[str, str], name: str, terms: list[tuple[str, str]]
 ) -> None:
     """
     Arrange: a finished item matched to one entity, and two other entities merged.
@@ -112,9 +112,9 @@ def test_a_match_on_a_merged_id_lands_on_the_kept_entity(
     wrong, kept, gone = create_entities(open_store(database), terms)
     item = finish_range(database, lease_next_range(database), [f"text={name}"], wrong)
     run_tool(database, merge_entities, [kept, gone])
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, result, _ = call_tool(
+        database,
         "revise",
         {"decisions": [{"match": {"item": Letter.ITEM.format_id(item), "entity": Letter.ENTITY.format_id(gone)}}]},
     )
@@ -190,7 +190,6 @@ def test_two_agents_revising_one_item_both_stay_in_the_history(
 @pytest.mark.parametrize("later", [10_000.0])
 def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     clock: Traveller,
     contents: dict[str, str],
     name: str,
@@ -212,16 +211,15 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
         run_tool(database, mark, leased.range, [f"text={name}"])
     clock.move_to(start)
     item = finish_range(database, lease_next_range(database), [f"text={name}"], wrong)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     sent, chosen = Letter.ENTITY.format_id(wrong), Letter.ENTITY.format_id(right)
 
-    before = call_tool("get_mentions", {"entities": [sent]})[1]
+    before = call_tool(database, "get_mentions", {"entities": [sent]})[1]
     [row] = TypeAdapter(dict[str, list[dict[str, JsonValue]]]).validate_python(before)["result"]
-    failed, _, _ = call_tool("revise", {"decisions": [{"match": {"item": row["item"], "entity": chosen}}]})
+    failed, _, _ = call_tool(database, "revise", {"decisions": [{"match": {"item": row["item"], "entity": chosen}}]})
 
     assert not failed
     assert row["item"] == Letter.ITEM.format_id(item)
-    assert call_tool("get_mentions", {"entities": [chosen]})[1] == {"result": [{**row, "entity": chosen}]}
+    assert call_tool(database, "get_mentions", {"entities": [chosen]})[1] == {"result": [{**row, "entity": chosen}]}
 
 
 @pytest.mark.parametrize(("contents", "limit"), [({"f.txt": "ledger\npostings\njournal\n"}, "9")])
@@ -278,7 +276,6 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
 )
 def test_refused_revision_says_why_and_changes_nothing(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     contents: dict[str, str],
     limit: str,
     done: str,
@@ -294,9 +291,8 @@ def test_refused_revision_says_why_and_changes_nothing(
     Act: send a revise call that cannot be done.
     Assert: the error has one plain line per refused decision, and the change log and the status are unchanged.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     database, _ = survey_files(tmp_path, contents)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     finish_range(
         database,
         lease_next_range(database),
@@ -309,7 +305,7 @@ def test_refused_revision_says_why_and_changes_nothing(
     run_tool(database, mark, lease_next_range(database).range, [f"text={open_mark}"])
     before = list_changes(database), run_tool(database, count_ranges)
 
-    failed, _, message = call_tool("revise", {"decisions": decisions})
+    failed, _, message = call_tool(database, "revise", {"decisions": decisions})
 
     assert failed
     assert message.splitlines()[1:] == lines
@@ -322,7 +318,6 @@ def test_refused_revision_says_why_and_changes_nothing(
 @pytest.mark.parametrize("tool", ["resolve", "revise"])
 def test_one_entity_created_twice_in_a_call_names_the_other_decision(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     contents: dict[str, str],
     names: list[str],
     terms: list[tuple[str, str]],
@@ -343,14 +338,13 @@ def test_one_entity_created_twice_in_a_call_names_the_other_decision(
     if tool == "revise":
         run_tool(database, resolve, leased.range, [build_match(item, entity) for item in items])
         run_tool(database, commit, leased.range)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     decisions: list[JsonValue] = [
         {"create": {"item": Letter.ITEM.format_id(item), "label": label, "description": description}} for item in items
     ]
     held: dict[str, JsonValue] = {"range": Letter.RANGE.format_id(leased.range)} if tool == "resolve" else {}
     before = list_changes(database)
 
-    failed, _, message = call_tool(tool, {**held, "decisions": decisions})
+    failed, _, message = call_tool(database, tool, {**held, "decisions": decisions})
 
     assert failed
     assert message.splitlines()[1:] == [

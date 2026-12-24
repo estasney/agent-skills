@@ -19,7 +19,7 @@ from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, 
 from .files import survey_files
 from .ranges import build_match, commit_once, finish_range, lease_every_range, lease_next_range, mark_once
 from .reads import find_inventoried, read_history
-from .tools import call_store, open_store, run_tool, survey_location
+from .tools import call_store, choose_settings, open_store, run_tool, survey_location
 from .writes import create_entity, end_leases
 
 
@@ -181,7 +181,6 @@ def test_one_current_hash_and_every_change_logged(
 )
 def test_unfinished_ranges_of_an_old_version_wait_until_it_is_back(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     name: str,
     limit: str,
     first: str,
@@ -196,7 +195,7 @@ def test_unfinished_ranges_of_an_old_version_wait_until_it_is_back(
     Assert: the edited file gives each of its own ranges. The first text goes on where it stopped. The marked range is at
     stage resolve with its item, and the others are at stage mark.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     database, file = survey_file(tmp_path, name, first.encode())
     leased = lease_next_range(database)
     marked = run_tool(database, mark, leased.range, [directive]).result
@@ -219,14 +218,14 @@ def test_unfinished_ranges_of_an_old_version_wait_until_it_is_back(
 @pytest.mark.parametrize("name", ["f.txt"])
 @pytest.mark.parametrize(("first", "second"), [("a\nb\n", "x\ny\n")])
 def test_ranges_of_an_old_version_are_not_leased_before_the_next_survey(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, first: str, second: str
+    tmp_path: Path, name: str, first: str, second: str
 ) -> None:
     """
     Arrange: a file cut into ranges, surveyed again after an edit, then changed back on disk without a survey.
     Act: lease, and read the status.
     Assert: no range is handed out, and the file counts as changed, because the latest survey found the other version.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", str(len(first) // 2))
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=len(first) // 2)
     database, file = survey_file(tmp_path, name, first.encode())
     lease_next_range(database)
     edit_file(database, file, second.encode())
@@ -359,14 +358,14 @@ def test_a_file_replaced_by_a_link_with_the_same_bytes_is_not_changed(tmp_path: 
 @pytest.mark.parametrize("limit", ["2"])
 @pytest.mark.parametrize(("first", "second"), [("a\nb\n", "x\ny\n"), ("a\nb\nc\n", "x\n")])
 def test_unfinished_ranges_of_an_old_version_do_not_hide_the_new_ones(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, limit: str, first: str, second: str
+    tmp_path: Path, name: str, limit: str, first: str, second: str
 ) -> None:
     """
     Arrange: a file with unfinished ranges, edited and surveyed again, whose new ranges are leased until the leases end.
     Act: lease all.
     Assert: each range of the new version is handed out again, and none of the old version.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     database, file = survey_file(tmp_path, name, first.encode())
     lease_every_range(database)
     edit_file(database, file, second.encode())

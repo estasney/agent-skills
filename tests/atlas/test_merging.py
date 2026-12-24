@@ -133,7 +133,6 @@ def test_merge_records_what_the_kept_entity_takes_from_each_other_one(
 )
 def test_a_refused_merge_names_each_bad_id_and_changes_no_table(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     name: str,
     entities: list[tuple[str, str]],
     sent: list[str],
@@ -146,10 +145,9 @@ def test_a_refused_merge_names_each_bad_id_and_changes_no_table(
     """
     database, _ = survey_files(tmp_path, {name: name})
     create_entities(open_store(database), entities)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     before = dump_tables(database)
 
-    failed, _, message = call_tool("merge_entities", {"entities": [*sent]})
+    failed, _, message = call_tool(database, "merge_entities", {"entities": [*sent]})
 
     assert failed
     lines = message.splitlines()[1:]

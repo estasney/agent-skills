@@ -105,7 +105,6 @@ def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sen
 @pytest.mark.parametrize("limit", [10])
 def test_the_threshold_decides_what_is_similar(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     threshold: str,
     expected: list[str],
     labels: list[str],
@@ -117,12 +116,11 @@ def test_the_threshold_decides_what_is_similar(
     Act: search.
     Assert: the names whose similarity is at least the threshold come back, most similar first.
     """
-    monkeypatch.setenv("DATA_ATLAS_TRIGRAM_THRESHOLD", threshold)
     store = create_store(tmp_path)
     for label in labels:
         create_entity(store, label, label, [])
 
-    result = call_store(store, search_names, limit_candidates(limit), sent)
+    result = call_store(store, search_names, limit_candidates(limit, trigram_threshold=threshold), sent)
 
     assert [each.label for each in result] == expected
 

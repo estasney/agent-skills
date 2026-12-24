@@ -31,15 +31,14 @@ def fill_line(line: str, values: dict[str, JsonValue]) -> str:
     return line
 
 
-def call_refused_tool(tool: str, arguments: JsonValue) -> tuple[bool, str]:
-    failed, _, message = call_tool(tool, TypeAdapter(dict[str, JsonValue]).validate_python(arguments))
+def call_refused_tool(database: Path, tool: str, arguments: JsonValue) -> tuple[bool, str]:
+    failed, _, message = call_tool(database, tool, TypeAdapter(dict[str, JsonValue]).validate_python(arguments))
     return failed, message
 
 
-def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str) -> dict[str, JsonValue]:
+def arrange_values(tmp_path: Path, name: str, text: str) -> dict[str, JsonValue]:
     database, location = survey_files(tmp_path, {name: text})
     (tmp_path / "elsewhere").mkdir()
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     return {
         "<location>": str(location),
         "<database>": str(database),
@@ -215,7 +214,6 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
 )
 def test_each_kind_of_error_is_one_plain_line(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     name: str,
     text: str,
     tool: str,
@@ -227,10 +225,10 @@ def test_each_kind_of_error_is_one_plain_line(
     Act: send the call through the MCP server.
     Assert: the call fails with a header and one line that names what was sent, what is wrong and what is accepted.
     """
-    values = arrange_values(tmp_path, monkeypatch, name, text)
+    values = arrange_values(tmp_path, name, text)
     expected = fill_line(line, values)
 
-    failed, message = call_refused_tool(tool, fill_template(arguments, values))
+    failed, message = call_refused_tool(Path(str(values["<database>"])), tool, fill_template(arguments, values))
 
     assert failed, f"{tool} accepted {arguments}"
     assert message == f"The call is refused and nothing changed. It has 1 problem.\n{expected}"
@@ -293,7 +291,6 @@ def test_each_kind_of_error_is_one_plain_line(
 )
 def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     name: str,
     text: str,
     tool: str,
@@ -306,11 +303,11 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     Act: send the call through the MCP server.
     Assert: the error has one line per bad item, and nothing is stored.
     """
-    values = arrange_values(tmp_path, monkeypatch, name, text)
+    values = arrange_values(tmp_path, name, text)
     database = tmp_path / "atlas.sqlite3"
     expected = [fill_line(line, values) for line in lines]
 
-    failed, message = call_refused_tool(tool, fill_template(arguments, values))
+    failed, message = call_refused_tool(Path(str(values["<database>"])), tool, fill_template(arguments, values))
 
     assert failed, f"the {tool} call was accepted"
     assert message.splitlines() == [

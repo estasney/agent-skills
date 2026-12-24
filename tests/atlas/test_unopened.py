@@ -452,7 +452,6 @@ def test_the_next_survey_of_the_location_clears_its_paths(
 def test_the_reply_has_result_and_unopened_when_they_are_empty(
     user_path: Path,
     close_path: Close,
-    monkeypatch: pytest.MonkeyPatch,
     contents: dict[str, str],
     closed: list[str],
     expected: JsonValue,
@@ -465,18 +464,15 @@ def test_the_reply_has_result_and_unopened_when_they_are_empty(
     location = write_files(user_path / "repo", contents)
     for name in closed:
         close_path(location / name)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(user_path / "atlas.sqlite3"))
 
-    failed, reply, _ = call_tool("list_inventory", {"location": str(location)})
+    failed, reply, _ = call_tool(user_path / "atlas.sqlite3", "list_inventory", {"location": str(location)})
 
     assert not failed
     assert reply == expected
 
 
 @pytest.mark.parametrize("contents", [{".gitignore": "*.key\n", "a.txt": "a"}])
-def test_closed_rules_are_refused_in_plain_words(
-    user_path: Path, close_path: Close, monkeypatch: pytest.MonkeyPatch, contents: dict[str, str]
-) -> None:
+def test_closed_rules_are_refused_in_plain_words(user_path: Path, close_path: Close, contents: dict[str, str]) -> None:
     """
     Arrange: a location whose .gitignore is closed.
     Act: call list_inventory on the server.
@@ -484,9 +480,8 @@ def test_closed_rules_are_refused_in_plain_words(
     """
     location = write_files(user_path / "repo", contents)
     close_path(location / ".gitignore")
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(user_path / "atlas.sqlite3"))
 
-    failed, _, said = call_tool("list_inventory", {"location": str(location)})
+    failed, _, said = call_tool(user_path / "atlas.sqlite3", "list_inventory", {"location": str(location)})
 
     assert failed
     assert "- location is" in said

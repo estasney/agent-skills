@@ -22,7 +22,7 @@ from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 from .files import create_location, run_git, write_files
 from .reads import Filed, list_changes, list_entities, read_inventory, read_label
 from .tools import (
-    build_environment_server,
+    build_server,
     call_store,
     call_tool,
     list_served_tools,
@@ -1077,9 +1077,9 @@ def test_tag_schema_is_closed(tool: str, closed: str, enum: str) -> None:
 
 
 async def run_round_trip(
-    repo: Path, bad: list[dict[str, str]], good: list[dict[str, str]]
+    database: Path, repo: Path, bad: list[dict[str, str]], good: list[dict[str, str]]
 ) -> tuple[JsonValue, bool, JsonValue]:
-    async with Client(build_environment_server()) as client:
+    async with Client(build_server(database)) as client:
         form = await client.call_tool("list_inventory", {"location": str(repo)})
         refused = await client.call_tool("tag_inventory", {"location": str(repo), "tags": bad}, raise_on_error=False)
         checked = await client.call_tool("tag_inventory", {"location": str(repo), "tags": good})
@@ -1090,9 +1090,7 @@ async def run_round_trip(
     ("entry", "bad_reason", "reason"),
     [pytest.param("a.py", "maybe", Reason.SOURCE), pytest.param("docs/b.md", "SOURCE", Reason.DOC)],
 )
-def test_tools_round_trip(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str, bad_reason: str, reason: Reason
-) -> None:
+def test_tools_round_trip(tmp_path: Path, entry: str, bad_reason: str, reason: Reason) -> None:
     """
     Arrange: a directory with one file, the database setting and the MCP server.
     Act: list it, send a tag with an unknown reason, then send a valid tag, through an MCP client.
@@ -1100,9 +1098,8 @@ def test_tools_round_trip(
     stored.
     """
     database, repo = create_location(tmp_path, build_contents([entry]))
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     good = Tag(entry=entry, reason=reason).model_dump(mode="json")
-    form, refused, checked = asyncio.run(run_round_trip(repo, [dict(good, reason=bad_reason)], [good]))
+    form, refused, checked = asyncio.run(run_round_trip(database, repo, [dict(good, reason=bad_reason)], [good]))
     assert form == Survey(result=[Row(entry=entry)], unopened=[]).model_dump()
     assert refused
     assert checked == Checked(done=True, missing=[], extra=[], repeated=[], unopened=[]).model_dump()
@@ -1110,7 +1107,7 @@ def test_tools_round_trip(
 
 
 @pytest.mark.parametrize("entry", ["a.py"])
-def test_the_tag_reply_says_that_it_is_not_done(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str) -> None:
+def test_the_tag_reply_says_that_it_is_not_done(tmp_path: Path, entry: str) -> None:
     """
     Arrange: a surveyed location with one file.
     Act: send no tags through the server.
@@ -1118,9 +1115,8 @@ def test_the_tag_reply_says_that_it_is_not_done(tmp_path: Path, monkeypatch: pyt
     """
     database, location = create_location(tmp_path, build_contents([entry]))
     survey_location(database, str(location))
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, reply, _ = call_tool("tag_inventory", {"location": str(location), "tags": []})
+    failed, reply, _ = call_tool(database, "tag_inventory", {"location": str(location), "tags": []})
 
     assert not failed
     assert reply == {"done": False, "missing": [entry], "extra": [], "repeated": [], "unopened": []}

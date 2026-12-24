@@ -151,7 +151,6 @@ def test_rewrite_into_existing_terms_refused(
 @pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
 def test_blank_terms_refused(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     label: str,
     description: str,
     argument: str,
@@ -165,9 +164,10 @@ def test_blank_terms_refused(
     store = create_store(tmp_path)
     entity = create_entity(store, label, description, [])
     before = call_store(store, list_rows)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
-    failed, _, message = call_tool("edit_entity", {"entity": Letter.ENTITY.format_id(entity), argument: sent})
+    failed, _, message = call_tool(
+        find_database(store), "edit_entity", {"entity": Letter.ENTITY.format_id(entity), argument: sent}
+    )
 
     assert failed
     assert f"- {argument}" in message
@@ -417,18 +417,15 @@ def test_a_merge_of_a_merged_id_with_its_live_entity_is_refused(
 
 
 @pytest.mark.parametrize("entities", [["Q1"], ["Q1", "P2"], ["Q1", 2]], ids=["one-id", "other-letter", "number"])
-def test_merge_of_one_id_or_no_entity_id_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entities: list[str | int]
-) -> None:
+def test_merge_of_one_id_or_no_entity_id_refused(tmp_path: Path, entities: list[str | int]) -> None:
     """
     Arrange: a store.
     Act: call merge_entities with one id, with an id of another kind or with a number.
     Assert: the call is refused and names entities.
     """
     store = create_store(tmp_path)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
-    failed, _, message = call_tool("merge_entities", {"entities": [*entities]})
+    failed, _, message = call_tool(find_database(store), "merge_entities", {"entities": [*entities]})
 
     assert failed
     assert "- entities" in message
@@ -464,20 +461,18 @@ def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: s
 )
 def test_get_entities_tool_shape(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     entity: tuple[str, str, list[str]],
     expected: dict[str, str | list[str]],
 ) -> None:
     """
-    Arrange: an entity in the database that DATA_ATLAS_DATABASE names.
+    Arrange: an entity in the database.
     Act: call get_entities on the server for its id.
     Assert: the reply is a list of one entity with its id, label, description and aliases.
     """
     store = create_store(tmp_path)
     kept = create_entity(store, *entity)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
-    failed, reply, _ = call_tool("get_entities", {"entities": [Letter.ENTITY.format_id(kept)]})
+    failed, reply, _ = call_tool(find_database(store), "get_entities", {"entities": [Letter.ENTITY.format_id(kept)]})
 
     assert not failed
     assert reply == {"result": [expected]}
@@ -500,21 +495,19 @@ def test_get_entities_tool_shape(
 )
 def test_get_entities_tool_shape_of_a_merged_id(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     entities: list[tuple[str, str, list[str]]],
     expected: dict[str, str | list[str]],
 ) -> None:
     """
-    Arrange: two entities in the database that DATA_ATLAS_DATABASE names. The second is merged into the first.
+    Arrange: two entities in the database. The second is merged into the first.
     Act: call get_entities on the server for the merged id.
     Assert: the reply is a list of the kept entity, with the merged id in redirected_from.
     """
     store = create_store(tmp_path)
     first, second = create_named_entities(store, entities)
     write_merge(store, [first, second])
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
-    failed, reply, _ = call_tool("get_entities", {"entities": [Letter.ENTITY.format_id(second)]})
+    failed, reply, _ = call_tool(find_database(store), "get_entities", {"entities": [Letter.ENTITY.format_id(second)]})
 
     assert not failed
     assert reply == {"result": [expected]}
@@ -684,18 +677,15 @@ def test_merge_with_inventory_entity_refused(
 
 
 @pytest.mark.parametrize(("unknown", "said"), [("Q999", "- entities is")])
-def test_get_entities_unknown_id_plain_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unknown: str, said: str
-) -> None:
+def test_get_entities_unknown_id_plain_error(tmp_path: Path, unknown: str, said: str) -> None:
     """
-    Arrange: a database that DATA_ATLAS_DATABASE names.
+    Arrange: a database.
     Act: call get_entities on the server with an id the database does not hold.
     Assert: the call fails with one plain-language line that names the entities argument and the id.
     """
     store = create_store(tmp_path)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
-    failed, _, message = call_tool("get_entities", {"entities": [unknown]})
+    failed, _, message = call_tool(find_database(store), "get_entities", {"entities": [unknown]})
     assert failed
     assert said in message
     assert unknown in message
