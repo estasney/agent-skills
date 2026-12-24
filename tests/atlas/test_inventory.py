@@ -2,7 +2,6 @@ import asyncio
 import json
 import os
 import shutil
-import subprocess
 from collections.abc import Callable, Iterable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
@@ -56,16 +55,6 @@ def mark_stale(folder: Path, marker: str | None) -> None:
             (folder / get_git_directory()).write_text(text)
 
 
-def read_git_error(folder: Path) -> str:
-    return subprocess.run(
-        ["git", "-C", str(folder), "ls-files", "--others"],
-        capture_output=True,
-        check=False,
-        text=True,
-        env={**os.environ, "LC_ALL": "C"},
-    ).stderr.strip()
-
-
 def get_exclude_file() -> str:
     return f"{get_git_directory()}/info/exclude"
 
@@ -78,10 +67,6 @@ def commit_files(repo: Path) -> Path:
 def stage_file(repo: Path, path: str) -> Path:
     run_git(repo, "add", path)
     return repo
-
-
-def set_format_version(repo: Path, version: str) -> None:
-    run_git(repo, "config", "core.repositoryformatversion", version)
 
 
 def survey_entries(settings: Settings, location: Path) -> list[str]:
