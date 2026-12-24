@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -8,7 +7,7 @@ from pydantic import JsonValue, TypeAdapter
 from time_machine import Traveller
 
 from agent_skills_mcp.atlas.models import changes
-from agent_skills_mcp.atlas.models.extraction import Decided, Decision, Leased
+from agent_skills_mcp.atlas.models.extraction import Decided, Leased
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import get_entities, get_mentions, merge_entities
@@ -18,7 +17,7 @@ from agent_skills_mcp.atlas.tools.schema import format_value
 from .files import survey_files
 from .ranges import build_create, build_match, finish_range, lease_next_range
 from .reads import list_changes
-from .tools import call_tool, run_tool
+from .tools import call_tool, run_tool, send_accepted, serve_together
 from .writes import create_entities
 
 
@@ -163,20 +162,29 @@ def test_two_agents_revising_one_item_both_stay_in_the_history(
 ) -> None:
     """
     Arrange: a finished item matched to one entity.
-    Act: two agents revise it at the same time, each to another entity.
+    Act: two agents revise it on one server at the same time, each to another entity.
     Assert: the mention is on the entity of the later revision only, and the change log has both revisions.
     """
     settings, _ = survey_files(tmp_path, contents)
     wrong, *others = create_entities(settings.get_engine(), terms)
     item = finish_range(settings, lease_next_range(settings), [f"text={name}"], wrong)
     start = len(list_changes(settings))
-    sent: list[list[Decision]] = [[build_match(item, entity)] for entity in others]
+    sent = [Letter.ENTITY.format_id(entity) for entity in others]
 
-    with ThreadPoolExecutor(len(others)) as pool:
-        replies = list(pool.map(partial(run_tool, settings, revise), sent))
+    replies = serve_together(
+        settings,
+        [
+            partial(
+                send_accepted,
+                name="revise",
+                arguments={"decisions": [{"match": {"item": Letter.ITEM.format_id(item), "entity": entity}}]},
+            )
+            for entity in sent
+        ],
+    )
 
     gained = [each.entity for each in list_changes(settings)[start:] if isinstance(each.body, changes.Decided)]
-    assert [each.entity for reply in replies for each in reply.result] == others
+    assert replies == [{"result": [{"item": Letter.ITEM.format_id(item), "entity": entity}]} for entity in sent]
     assert sorted(gained) == sorted(others)
     assert {entity: read_quotes(settings, entity) for entity in (wrong, *others)} == {
         wrong: [],

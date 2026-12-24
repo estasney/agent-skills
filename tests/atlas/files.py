@@ -1,9 +1,11 @@
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
+from threading import Event
 
 import pytest
 
+from agent_skills_mcp.atlas.inventory import git
 from agent_skills_mcp.atlas.models.inventory import Checked
 from agent_skills_mcp.atlas.settings import Settings
 
@@ -51,3 +53,19 @@ def run_git(repo: Path, *args: str) -> None:
 
 def build_checked(missing: list[str], unopened: list[str], extra: list[str]) -> Checked:
     return Checked(done=not missing, missing=missing, extra=extra, repeated=[], unopened=unopened)
+
+
+def hold_first_listing(monkeypatch: pytest.MonkeyPatch, limit: float) -> tuple[Event, Event]:
+    """Hold the first survey after it listed the disk. It sets the first event then, and goes on at the second."""
+    listed, released = Event(), Event()
+    original = git.find_listing
+
+    def hold_listing(location: Path) -> git.Listing:
+        found = original(location)
+        if not listed.is_set():
+            listed.set()
+            assert released.wait(limit)
+        return found
+
+    monkeypatch.setattr(git, "find_listing", hold_listing)
+    return listed, released

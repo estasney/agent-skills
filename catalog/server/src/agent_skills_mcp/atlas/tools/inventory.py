@@ -5,7 +5,7 @@ from typing import Annotated
 from pydantic import Field
 from sqlalchemy import Engine
 
-from agent_skills_mcp.atlas.deps import GetEngineDep, GetSettingsDep
+from agent_skills_mcp.atlas.deps import GetSettingsDep, GetWriteEngineDep
 from agent_skills_mcp.atlas.inventory.survey import survey_location
 from agent_skills_mcp.atlas.inventory.tags import tag_files
 from agent_skills_mcp.atlas.models.changes import SERVER_AGENT, WORKER_AGENT
@@ -16,7 +16,7 @@ from agent_skills_mcp.atlas.settings import Settings
 def list_inventory(
     location: Annotated[str, Field(description="the path of an existing folder or file")],
     settings: Settings = GetSettingsDep,
-    engine: Engine = GetEngineDep,
+    engine: Engine = GetWriteEngineDep,
 ) -> Survey:
     """
     Add the files at a location to the inventory.
@@ -36,7 +36,7 @@ def list_inventory(
 def tag_inventory(
     location: Annotated[str, Field(description="a location that list_inventory has surveyed")],
     tags: Annotated[list[Tag], Field(description="one tag per entry")],
-    engine: Engine = GetEngineDep,
+    engine: Engine = GetWriteEngineDep,
 ) -> Checked:
     """
     Give inventory entries their reasons.

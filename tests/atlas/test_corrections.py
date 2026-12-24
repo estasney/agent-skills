@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
@@ -6,6 +5,7 @@ import pytest
 from pydantic import JsonValue
 
 from agent_skills_mcp.atlas.models.changes import WORKER_AGENT, Created, Described
+from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import (
     edit_entity,
@@ -18,7 +18,7 @@ from agent_skills_mcp.atlas.tools.entities import (
 from .files import survey_files
 from .ranges import create_mentioned_entities
 from .reads import find_inventoried, list_changes, read_history
-from .tools import call_store, call_tool, run_tool
+from .tools import call_store, call_tool, run_tool, send_accepted, serve_together
 from .writes import create_entity, create_store
 
 
@@ -266,19 +266,23 @@ def test_parallel_edits_all_stay(
 ) -> None:
     """
     Arrange: an entity.
-    Act: edit its label, its description and its aliases at the same time, each alias in its own call.
+    Act: edit its label, its description and its aliases with calls on one server at the same time, each alias in its
+    own call.
     Assert: every edit is in the result, and none undid another.
     """
     settings = create_store(tmp_path)
     entity = create_entity(settings.get_engine(), label, description, [])
 
-    with ThreadPoolExecutor(len(aliases) + 2) as pool:
-        for done in [
-            pool.submit(partial(run_tool, settings, edit_entity), entity, label=new_label),
-            pool.submit(partial(run_tool, settings, edit_entity), entity, description=new_description),
-            *(pool.submit(partial(run_tool, settings, edit_entity), entity, aliases=[alias]) for alias in aliases),
-        ]:
-            done.result()
+    sent = Letter.ENTITY.format_id(entity)
+    edits: list[dict[str, JsonValue]] = [
+        {"label": new_label},
+        {"description": new_description},
+        *({"aliases": [alias]} for alias in aliases),
+    ]
+
+    serve_together(
+        settings, [partial(send_accepted, name="edit_entity", arguments={"entity": sent, **edit}) for edit in edits]
+    )
 
     [result] = run_tool(settings, get_entities, [entity]).result
     assert (result.label, result.description) == (new_label, new_description)

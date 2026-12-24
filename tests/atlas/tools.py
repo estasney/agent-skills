@@ -2,17 +2,18 @@ import asyncio
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from functools import partial
 from inspect import signature
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
 from typing import Concatenate
 
 from fastmcp import Client
+from fastmcp.client.transports import FastMCPTransport
 from mcp.types import TextContent, Tool
 from pydantic import JsonValue, TypeAdapter
-from sqlalchemy import Connection, Engine, event, update
+from sqlalchemy import Connection, Engine, update
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.models.inventory import Survey
@@ -20,6 +21,8 @@ from agent_skills_mcp.atlas.server import build_atlas_server
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.inventory import list_inventory
 from agent_skills_mcp.models.settings import UserSettings
+
+type Reply = tuple[bool, JsonValue, str]
 
 
 def build_settings(database: Path, **chosen: object) -> Settings:
@@ -77,14 +80,31 @@ def run_export(database: Path, variables: Mapping[str, str]) -> subprocess.Compl
     )
 
 
-def call_tool(settings: Settings, name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
-    async def run() -> tuple[bool, JsonValue, str]:
+async def send_call(client: Client[FastMCPTransport], name: str, arguments: dict[str, JsonValue]) -> Reply:
+    result = await client.call_tool(name, arguments, raise_on_error=False)
+    said = " ".join(block.text for block in result.content if isinstance(block, TextContent))
+    return result.is_error, result.structured_content, said
+
+
+async def send_accepted(client: Client[FastMCPTransport], name: str, arguments: dict[str, JsonValue]) -> JsonValue:
+    failed, reply, said = await send_call(client, name, arguments)
+    assert not failed, said
+    return reply
+
+
+def serve_together[R](
+    settings: Settings, works: Sequence[Callable[[Client[FastMCPTransport]], Awaitable[R]]]
+) -> list[R]:
+    async def run() -> list[R]:
         async with Client(build_atlas_server(settings)) as client:
-            result = await client.call_tool(name, arguments, raise_on_error=False)
-            said = " ".join(block.text for block in result.content if isinstance(block, TextContent))
-            return result.is_error, result.structured_content, said
+            return list(await asyncio.gather(*(work(client) for work in works)))
 
     return asyncio.run(run())
+
+
+def call_tool(settings: Settings, name: str, arguments: dict[str, JsonValue]) -> Reply:
+    [reply] = serve_together(settings, [partial(send_call, name=name, arguments=arguments)])
+    return reply
 
 
 def list_served_tools() -> dict[str, Tool]:
@@ -106,14 +126,3 @@ def read_parameter_text(tool: str, parameter: str) -> str:
                     raise LookupError(f"{parameter} of {tool} has no text")
         case _:
             raise LookupError(f"{tool} has no parameters")
-
-
-def watch_write_lock(engine: Engine) -> Event:
-    asked = Event()
-
-    def notice(_connection: Connection, _cursor: object, statement: str, *_rest: object) -> None:
-        if statement == "BEGIN IMMEDIATE":
-            asked.set()
-
-    event.listen(engine, "before_cursor_execute", notice)
-    return asked

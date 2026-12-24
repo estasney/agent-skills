@@ -4,7 +4,7 @@ from typing import Annotated
 from pydantic import Field
 from sqlalchemy import Engine
 
-from agent_skills_mcp.atlas.deps import GetEngineDep, GetSettingsDep
+from agent_skills_mcp.atlas.deps import GetEngineDep, GetSettingsDep, GetWriteEngineDep
 from agent_skills_mcp.atlas.entities import merges
 from agent_skills_mcp.atlas.entities.edits import edit_terms
 from agent_skills_mcp.atlas.entities.search import read_entities, read_mentions, search_names
@@ -60,7 +60,7 @@ def get_mentions(
 
 def merge_entities(
     entities: Annotated[list[SentEntity], Field(min_length=2, description="ids of different entities")],
-    engine: Engine = GetEngineDep,
+    engine: Engine = GetWriteEngineDep,
 ) -> Found:
     """
     Merge entities that are the same thing.
@@ -83,7 +83,7 @@ def edit_entity(
     aliases: Annotated[
         list[Text] | None, Field(description="aliases to add.\nThe entity keeps the ones it has.")
     ] = None,
-    engine: Engine = GetEngineDep,
+    engine: Engine = GetWriteEngineDep,
 ) -> Found:
     """
     Change the label or the description of an entity, or add aliases.

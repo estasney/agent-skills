@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from functools import partial
 from itertools import permutations
@@ -7,13 +6,15 @@ from pathlib import Path
 
 import hypothesis
 import pytest
+from fastmcp import Client
+from fastmcp.client.transports import FastMCPTransport
 from hypothesis import HealthCheck, given
 from hypothesis import strategies as st
 from pydantic import JsonValue
 from time_machine import Traveller
 
 from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
-from agent_skills_mcp.atlas.models.extraction import Counts, Leased, NothingLeft, Stage
+from agent_skills_mcp.atlas.models.extraction import Counts, NothingLeft, Stage
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_range, mark
@@ -21,7 +22,7 @@ from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_
 from .files import survey_files, write_files
 from .ranges import commit_once, lease_every_range, lease_next_range, mark_once
 from .reads import list_items, list_rows
-from .tools import build_settings, call_store, call_tool, run_tool, survey_location
+from .tools import build_settings, call_store, call_tool, run_tool, send_accepted, serve_together, survey_location
 
 
 def build_counts(not_leased: int, held: int, waiting: int, changed: int, missing: int) -> Counts:
@@ -626,14 +627,18 @@ def test_a_second_survey_gives_ranges_to_new_text_files(
     assert [each.text for each in lease_every_range(settings)] == texts
 
 
-def run_worker(settings: Settings) -> list[str]:
+async def run_worker(client: Client[FastMCPTransport]) -> list[str]:
     done: list[str] = []
-    while isinstance(leased := run_tool(settings, lease_range), Leased):
-        word = leased.text.split()[0]
-        run_tool(settings, mark, leased.range, [f"text={word}"] if leased.text.count(word) == 1 else [])
-        run_tool(settings, commit, leased.range)
-        done.append(leased.text)
-    return done
+    while True:
+        match await send_accepted(client, "lease_range", {}):
+            case {"range": str(leased), "text": str(text)}:
+                word = text.split()[0]
+                directives: list[JsonValue] = [f"text={word}"] if text.count(word) == 1 else []
+                await send_accepted(client, "mark", {"range": leased, "directives": directives})
+                await send_accepted(client, "commit", {"range": leased})
+                done.append(text)
+            case _:
+                return done
 
 
 @pytest.mark.parametrize(("files", "lines", "workers"), [(6, 5, 4), (12, 2, 8)])
@@ -643,15 +648,14 @@ def test_parallel_workers_each_take_a_range_once(
 ) -> None:
     """
     Arrange: a surveyed folder of several files of several lines, and a small range size.
-    Act: run workers in parallel. Each leases, marks and commits until nothing is left.
+    Act: run workers on one server at the same time. Each leases, marks and commits until nothing is left.
     Assert: every range was committed by exactly one worker, and status counts each as held for its resolve stage.
     """
     contents = {f"f{file}.txt": "".join(f"w{file}x{line}\n" for line in range(lines)).encode() for file in range(files)}
     settings, _ = survey_files(tmp_path, contents, range_max=limit)
     total = run_tool(settings, count_ranges).not_leased
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        result = [text for done in pool.map(run_worker, [settings] * workers) for text in done]
+    result = [text for done in serve_together(settings, [run_worker] * workers) for text in done]
 
     assert len(result) == total
     assert sorted("".join(result).splitlines()) == sorted(
@@ -759,12 +763,12 @@ def test_a_symbolic_link_is_not_leased(tmp_path: Path, target: str, link: str, d
     assert result == [str(location / target)]
 
 
-@pytest.mark.parametrize(("words", "threads"), [(12, 8), (30, 4)])
+@pytest.mark.parametrize("words", [12, 30])
 @pytest.mark.parametrize("file", ["f.txt"])
-def test_parallel_marks_on_one_range_lose_no_writes(tmp_path: Path, words: int, threads: int, file: str) -> None:
+def test_parallel_marks_on_one_range_lose_no_writes(tmp_path: Path, words: int, file: str) -> None:
     """
     Arrange: one leased range of distinct words.
-    Act: mark each word in its own call, the calls in parallel threads, then commit.
+    Act: mark each word in its own call, the calls on one server at the same time, then commit.
     Assert: every word is one item with one mention.
     """
     text = " ".join(f"w{word}y" for word in range(words)) + "\n"
@@ -772,8 +776,17 @@ def test_parallel_marks_on_one_range_lose_no_writes(tmp_path: Path, words: int, 
     leased = lease_next_range(settings)
     sent = [f"text=w{word}y" for word in range(words)]
 
-    with ThreadPoolExecutor(max_workers=threads) as pool:
-        list(pool.map(partial(run_tool, settings, mark), [leased.range] * len(sent), [[one] for one in sent]))
+    serve_together(
+        settings,
+        [
+            partial(
+                send_accepted,
+                name="mark",
+                arguments={"range": Letter.RANGE.format_id(leased.range), "directives": [one]},
+            )
+            for one in sent
+        ],
+    )
     run_tool(settings, commit, leased.range)
 
     assert sorted((kept.name, len(kept.mentions)) for kept in list_items(settings)) == sorted(

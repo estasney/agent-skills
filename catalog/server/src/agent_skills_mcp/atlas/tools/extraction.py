@@ -4,7 +4,7 @@ from typing import Annotated
 from pydantic import Field
 from sqlalchemy import Engine
 
-from agent_skills_mcp.atlas.deps import GetEngineDep, GetSettingsDep
+from agent_skills_mcp.atlas.deps import GetEngineDep, GetSettingsDep, GetWriteEngineDep
 from agent_skills_mcp.atlas.extraction.decisions import resolve_items, revise_items
 from agent_skills_mcp.atlas.extraction.leases import count_chunks, lease_chunk
 from agent_skills_mcp.atlas.extraction.marks import mark_directives
@@ -27,7 +27,7 @@ from agent_skills_mcp.atlas.settings import Settings
 
 def lease_range(
     settings: Settings = GetSettingsDep,
-    engine: Engine = GetEngineDep,
+    engine: Engine = GetWriteEngineDep,
 ) -> Leased | NothingLeft:
     """
     Lease the next range of text that needs work.
@@ -58,7 +58,7 @@ def mark(
         ),
     ],
     settings: Settings = GetSettingsDep,
-    engine: Engine = GetEngineDep,
+    engine: Engine = GetWriteEngineDep,
 ) -> Results[Item]:
     """
     Mark names in the text of a leased range.
@@ -75,7 +75,7 @@ def resolve(
         list[Decision], Field(description="decisions on items of this range, at most one per item in a call")
     ],
     settings: Settings = GetSettingsDep,
-    engine: Engine = GetEngineDep,
+    engine: Engine = GetWriteEngineDep,
 ) -> Resolved:
     """
     Decide which entity each item of a range is.
@@ -90,7 +90,7 @@ def resolve(
 def commit(
     range: SentRange,
     settings: Settings = GetSettingsDep,
-    engine: Engine = GetEngineDep,
+    engine: Engine = GetWriteEngineDep,
 ) -> Committed:
     """
     Close the current stage of a range.
@@ -108,7 +108,7 @@ def revise(
     decisions: Annotated[
         list[Decision], Field(description="decisions on items of finished ranges, at most one per item in a call")
     ],
-    engine: Engine = GetEngineDep,
+    engine: Engine = GetWriteEngineDep,
 ) -> Results[Decided]:
     """
     Change the decision on an item of a finished range.

@@ -1,6 +1,5 @@
 import multiprocessing
 import signal
-from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from hashlib import sha256
 from multiprocessing.synchronize import Event
@@ -15,12 +14,20 @@ from sqlalchemy import Connection, Nullable, select
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.models.changes import WORKER_AGENT
 from agent_skills_mcp.atlas.models.extraction import Counts
-from agent_skills_mcp.atlas.models.inventory import Kind, Row, Survey
+from agent_skills_mcp.atlas.models.inventory import Kind
 from agent_skills_mcp.atlas.tools.extraction import count_ranges
 
 from .files import create_location, write_files
 from .reads import list_changes, list_entities, read_base, read_history, read_label
-from .tools import build_settings, call_store, create_database, run_tool, survey_location
+from .tools import (
+    build_settings,
+    call_store,
+    create_database,
+    run_tool,
+    send_accepted,
+    serve_together,
+    survey_location,
+)
 from .writes import insert_entities
 
 
@@ -68,10 +75,6 @@ def test_a_new_store_counts_no_ranges(tmp_path: Path, name: str) -> None:
     assert result == Counts(**dict.fromkeys(Counts.model_fields, 0))
 
 
-def survey_apart(database: Path, location: str) -> Survey:
-    return survey_location(build_settings(database), location)
-
-
 def write_until_killed(database: Path, batch: int, writing: Event) -> None:
     store = build_settings(database).get_engine()
     entities = [(f"name {index}", "thing", [f"alias {index}"]) for index in range(batch)]
@@ -113,7 +116,7 @@ def test_a_killed_writer_leaves_whole_batches(tmp_path: Path, name: str, batch: 
 
 
 @pytest.mark.parametrize(
-    ("surveyed", "added", "processes", "paths"),
+    ("surveyed", "added", "calls", "paths"),
     [
         pytest.param({}, {"a.py": "a"}, 4, ["", "a.py"], id="first-survey"),
         pytest.param({"a.py": "a"}, {"b/c.md": "c"}, 2, ["", "a.py", "b", "b/c.md"], id="second-survey-of-two"),
@@ -121,26 +124,26 @@ def test_a_killed_writer_leaves_whole_batches(tmp_path: Path, name: str, batch: 
     ],
 )
 def test_parallel_surveys_of_one_location_make_one_entity_per_path(
-    tmp_path: Path, surveyed: dict[str, str], added: dict[str, str], processes: int, paths: list[str]
+    tmp_path: Path, surveyed: dict[str, str], added: dict[str, str], calls: int, paths: list[str]
 ) -> None:
     """
     Arrange: a location with new files. It was surveyed before in the cases that have earlier files.
-    Act: survey it from several processes at the same time.
+    Act: survey it with several calls on one server at the same time.
     Assert: every survey lists every file, and the store has one entity for each path.
     """
     settings, location = create_location(tmp_path, surveyed)
-    settings.get_engine().dispose()
     if surveyed:
         survey_location(settings, str(location))
     write_files(location, added)
 
-    with ProcessPoolExecutor(max_workers=processes, mp_context=multiprocessing.get_context("spawn")) as workers:
-        outcomes = list(workers.map(partial(survey_apart, settings.database), [str(location)] * processes))
+    outcomes = serve_together(
+        settings, [partial(send_accepted, name="list_inventory", arguments={"location": str(location)})] * calls
+    )
 
     store = settings.get_engine()
-    assert [each.result for each in outcomes] == [
-        [Row(entry=entry) for entry in sorted({**surveyed, **added})]
-    ] * processes
+    assert (
+        outcomes == [{"result": [{"entry": entry} for entry in sorted({**surveyed, **added})], "unopened": []}] * calls
+    )
     assert sorted(call_store(store, read_label, entity) for entity in call_store(store, list_entities)) == [
         str(location.resolve() / path) for path in paths
     ]

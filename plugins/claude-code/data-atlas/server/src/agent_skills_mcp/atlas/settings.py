@@ -16,12 +16,11 @@ class Settings(Closed):
     lease_seconds: PositiveFloat
     trigram_threshold: float = Field(gt=0, le=1)
     candidate_limit: PositiveInt = 10
-    lock_seconds: PositiveFloat = 60
     base: str = "urn:data-atlas:"
 
     @cached_property
     def _engine(self) -> Engine:
-        engine = create_database_engine(self.database, self.lock_seconds)
+        engine = create_database_engine(self.database)
         migrate_database(engine, self.base)
         return engine
 
