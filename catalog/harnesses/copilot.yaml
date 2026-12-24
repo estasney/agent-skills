@@ -12,7 +12,7 @@ plugins:
 manifest_fields:
   skills: skills/
 server_hooks:
-  source: hooks/copilot.json.j2
+  source: hooks/copilot.json
   manifest_field: hooks
 agents:
   directory: agents
@@ -22,6 +22,11 @@ agents:
     mid: claude-sonnet-5.5
     top: claude-opus-5.5
     small_batch_tokens: 90000
+result_limits:
+  - unit: bytes
+    variable: COPILOT_LARGE_OUTPUT_THRESHOLD_BYTES
+    default: 20480
+    source: docs.github.com/en/copilot/concepts/agents/copilot-cli/context-management
 variables:
   plugin_root: '${PLUGIN_ROOT}'
   skill_dir_note: 'Replace `<skill dir>` with the directory that holds this SKILL.md.'

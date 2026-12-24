@@ -20,7 +20,10 @@
         "--no-python-downloads",
         "agent-skills-mcp",
         "--tool-groups=atlas"
-      ]
+      ],
+      "env": {
+        "AGENT_SKILLS_RESULT_LIMITS": "[{\"unit\": \"tokens\", \"variable\": \"MAX_MCP_OUTPUT_TOKENS\", \"default\": 25000, \"source\": \"code.claude.com/docs/en/mcp#mcp-output-limits-and-warnings\"}, {\"unit\": \"characters\", \"default\": 50000, \"source\": \"code.claude.com/docs/en/mcp#mcp-output-limits-and-warnings\"}]"
+      }
     }
   }
 }

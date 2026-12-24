@@ -17,7 +17,7 @@ from .tools import build_settings, call_store, set_base
 
 def create_store(folder: Path, **chosen: object) -> Settings:
     settings = build_settings(folder / "atlas.sqlite3", **chosen)
-    call_store(settings.engine, set_base, "urn:test:")
+    call_store(settings.get_engine(), set_base, "urn:test:")
     return settings
 
 
@@ -103,5 +103,5 @@ def write_merge(store: Engine, entities: Sequence[int]) -> int:
 
 
 def end_leases(settings: Settings) -> None:
-    with settings.engine.begin() as connection:
+    with settings.get_engine().begin() as connection:
         connection.execute(update(orm.Lease).values(held_until=0))

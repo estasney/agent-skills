@@ -49,6 +49,10 @@ class Kept:
     mentions: list[Mention]
 
 
+def read_base(connection: Connection) -> str:
+    return connection.scalars(select(orm.Setting.value).where(orm.Setting.name == "base")).one()
+
+
 def read_label(connection: Connection, entity: int) -> str:
     return search.read_terms(connection, [entity])[entity].label
 
@@ -106,7 +110,7 @@ def select_items(connection: Connection) -> list[Kept]:
 
 
 def list_items(settings: Settings) -> list[Kept]:
-    return call_store(settings.engine, select_items)
+    return call_store(settings.get_engine(), select_items)
 
 
 def select_inventory(connection: Connection, location: Path) -> list[Filed]:
@@ -124,7 +128,7 @@ def select_inventory(connection: Connection, location: Path) -> list[Filed]:
 
 
 def read_inventory(settings: Settings, location: Path) -> list[Filed]:
-    return call_store(settings.engine, select_inventory, location.expanduser().resolve())
+    return call_store(settings.get_engine(), select_inventory, location.expanduser().resolve())
 
 
 def search_candidates(connection: Connection, name: str, settings: Settings) -> list[Candidate]:
@@ -132,7 +136,7 @@ def search_candidates(connection: Connection, name: str, settings: Settings) -> 
 
 
 def find_candidates(settings: Settings, name: str) -> list[Candidate]:
-    return call_store(settings.engine, search_candidates, name, settings)
+    return call_store(settings.get_engine(), search_candidates, name, settings)
 
 
 def list_rows(connection: Connection) -> dict[str, list[tuple[object, ...]]]:
@@ -154,7 +158,7 @@ def select_changes(connection: Connection) -> list[Change]:
 
 
 def list_changes(settings: Settings) -> list[Change]:
-    return call_store(settings.engine, select_changes)
+    return call_store(settings.get_engine(), select_changes)
 
 
 def read_history(connection: Connection, entity: int) -> list[Body]:

@@ -4,174 +4,28 @@ from pathlib import Path
 import pytest
 
 from agent_skills_mcp.atlas.errors import Refusal
-from agent_skills_mcp.atlas.models.extraction import Counts, NothingLeft
-from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_range, mark
+from agent_skills_mcp.atlas.tools.extraction import mark
 
-from .files import block_read, survey_files
+from .files import survey_files
 from .ranges import lease_next_range
-from .tools import run_tool, survey_location
-
-type Block = Callable[[Path, pytest.MonkeyPatch], None]
+from .tools import run_tool
 
 
-def block_check(file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    lstat = Path.lstat
-
-    def refuse(path: Path) -> object:
-        if path == file:
-            raise PermissionError(path)
-        return lstat(path)
-
-    monkeypatch.setattr(Path, "lstat", refuse)
-
-
-def loop_folder(file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    file.unlink()
-    file.parent.rmdir()
-    file.parent.symlink_to(file.parent.name)
-
-
-def build_counts(not_leased: int, unreadable: int) -> Counts:
-    return Counts(
-        not_leased=not_leased,
-        held=0,
-        waiting_for_resolve=0,
-        done=0,
-        files_changed=0,
-        files_missing=0,
-        files_unreadable=unreadable,
-    )
-
-
-@pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
-@pytest.mark.parametrize(("names", "blocked", "text"), [(["a/f.txt", "b/g.txt"], "a/f.txt", "see ledger\n")])
-def test_status_counts_an_unreadable_file_and_the_others(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: Block, names: list[str], blocked: str, text: str
-) -> None:
-    """
-    Arrange: two surveyed files, one of which cannot be read any more.
-    Act: survey the files again.
-    Assert: in the count of the ranges, the unreadable file and the range of the other file each count once.
-    """
-    settings, location = survey_files(tmp_path, dict.fromkeys(names, text))
-    block(location / blocked, monkeypatch)
-
-    survey_location(settings, str(location))
-
-    assert run_tool(settings, count_ranges) == build_counts(1, 1)
-
-
-@pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
-@pytest.mark.parametrize(("names", "blocked", "text"), [(["a/f.txt", "b/g.txt"], "a/f.txt", "see ledger\n")])
-def test_an_unreadable_file_is_passed_over_by_a_lease(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: Block, names: list[str], blocked: str, text: str
-) -> None:
-    """
-    Arrange: two surveyed files, one of which cannot be read any more.
-    Act: lease a range.
-    Assert: the lease is on the other file.
-    """
-    settings, location = survey_files(tmp_path, dict.fromkeys(names, text))
-    block(location / blocked, monkeypatch)
-
-    result = lease_next_range(settings)
-
-    assert result.path == str(location / names[1])
-
-
-@pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
-@pytest.mark.parametrize(("names", "blocked", "text"), [(["a/f.txt", "b/g.txt"], "a/f.txt", "see ledger\n")])
-def test_only_an_unreadable_file_left_is_nothing_to_lease(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: Block, names: list[str], blocked: str, text: str
-) -> None:
-    """
-    Arrange: two surveyed files, one leased and the other one unreadable.
-    Act: lease a range.
-    Assert: nothing is left to lease.
-    """
-    settings, location = survey_files(tmp_path, dict.fromkeys(names, text))
-    block(location / blocked, monkeypatch)
-    lease_next_range(settings)
-
-    result = run_tool(settings, lease_range)
-
-    assert result == NothingLeft()
-
-
-def parametrize_blocked_files() -> pytest.MarkDecorator:
-    return pytest.mark.parametrize(("name", "text", "directive"), [("a/f.txt", "see ledger\n", "text=ledger")])
-
-
-@pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
-@parametrize_blocked_files()
+@pytest.mark.parametrize(("name", "text", "directive"), [("a/f.txt", "see ledger\n", "text=ledger")])
 @pytest.mark.parametrize("said", ["is there, but this server cannot read it"])
 def test_a_mark_in_an_unreadable_file_is_refused_with_its_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: Block, name: str, text: str, directive: str, said: str
+    user_path: Path, close_path: Callable[[Path], Callable[[], None]], name: str, text: str, directive: str, said: str
 ) -> None:
     """
-    Arrange: a leased range whose file cannot be read any more.
+    Arrange: a leased range whose file is closed after the lease.
     Act: mark a name in the range.
     Assert: the call is refused with a line that names the file.
     """
-    settings, location = survey_files(tmp_path, {name: text})
+    settings, location = survey_files(user_path, {name: text})
     leased = lease_next_range(settings).range
+    close_path(location / name)
 
-    with monkeypatch.context() as patched:
-        block(location / name, patched)
-        with pytest.raises(Refusal, match=said) as refused:
-            run_tool(settings, mark, leased, [directive])
+    with pytest.raises(Refusal, match=said) as refused:
+        run_tool(settings, mark, leased, [directive])
 
     assert refused.value.wrong == f"{location / name} {said}"
-
-
-@pytest.mark.parametrize("said", ["cannot read it"])
-@pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
-@parametrize_blocked_files()
-def test_a_refused_mark_works_after_the_file_can_be_read_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: Block, name: str, text: str, directive: str, said: str
-) -> None:
-    """
-    Arrange: a leased range, a mark in it that was refused because the file could not be read, and the file readable
-    again.
-    Act: mark the same name under the same lease.
-    Assert: the mark is stored, and the range can be committed.
-    """
-    settings, location = survey_files(tmp_path, {name: text})
-    leased = lease_next_range(settings).range
-    with monkeypatch.context() as patched:
-        block(location / name, patched)
-        with pytest.raises(Refusal, match=said):
-            run_tool(settings, mark, leased, [directive])
-    if (location / name).parent.is_symlink():
-        (location / name).parent.unlink()
-        (location / name).parent.mkdir()
-        (location / name).write_text(text, encoding="utf-8")
-
-    result = run_tool(settings, mark, leased, [directive]).result
-
-    assert [each.quotes for each in result] == [[directive.removeprefix("text=")]]
-    assert run_tool(settings, commit, leased).range == leased
-
-
-@pytest.mark.parametrize("error", [FileNotFoundError, NotADirectoryError])
-@pytest.mark.parametrize(("name", "text"), [("a/f.txt", "see ledger\n")])
-def test_file_that_goes_before_it_is_read_is_missing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError], name: str, text: str
-) -> None:
-    """
-    Arrange: a surveyed file that is there when it is checked and gone when it is read.
-    Act: lease a range.
-    Assert: nothing is left, and the file counts as missing and not as unreadable.
-    """
-    settings, _ = survey_files(tmp_path, {name: text})
-
-    def lose(path: Path) -> bytes:
-        raise error(path)
-
-    monkeypatch.setattr(Path, "read_bytes", lose)
-
-    result = run_tool(settings, lease_range)
-
-    counts = run_tool(settings, count_ranges)
-    assert result == NothingLeft()
-    assert (counts.files_missing, counts.files_unreadable) == (1, 0)

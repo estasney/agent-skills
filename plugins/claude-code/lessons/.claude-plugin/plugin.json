@@ -18,7 +18,7 @@
     "embedding_repo_id": {
       "type": "string",
       "title": "Embedding model",
-      "description": "Model a skill uses when it creates a space. With a GPU, sentence-transformers/multi-qa-mpnet-base-cos-v1 is better. A space keeps the model it was created with.",
+      "description": "Model a skill uses when it creates a space. With a GPU, sentence-transformers/multi-qa-mpnet-base-cos-v1 is better.",
       "required": true,
       "default": "sentence-transformers/multi-qa-MiniLM-L6-cos-v1"
     },
@@ -57,6 +57,7 @@
         "--tool-groups=vexicon"
       ],
       "env": {
+        "AGENT_SKILLS_RESULT_LIMITS": "[{\"unit\": \"tokens\", \"variable\": \"MAX_MCP_OUTPUT_TOKENS\", \"default\": 25000, \"source\": \"code.claude.com/docs/en/mcp#mcp-output-limits-and-warnings\"}, {\"unit\": \"characters\", \"default\": 50000, \"source\": \"code.claude.com/docs/en/mcp#mcp-output-limits-and-warnings\"}]",
         "AGENT_SKILLS_USER_SETTINGS__LESSONS_SPACE": "${user_config.lessons_space}",
         "AGENT_SKILLS_USER_SETTINGS__EMBEDDING_REPO_ID": "${user_config.embedding_repo_id}",
         "AGENT_SKILLS_USER_SETTINGS__DEVICE": "${user_config.device}",

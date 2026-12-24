@@ -10,11 +10,11 @@
             "args": [
               "sync",
               "--quiet",
+              "--project",
+              "${CLAUDE_PLUGIN_ROOT}/server",
               "--frozen",
               "--no-dev",
-              "--no-python-downloads",
-              "--project",
-              "${CLAUDE_PLUGIN_ROOT}/server"
+              "--no-python-downloads"
             ],
             "timeout": 300,
             "statusMessage": "Syncing agent-skills server environment"

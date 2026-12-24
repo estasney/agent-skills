@@ -8,12 +8,12 @@ from pydantic import JsonValue, TypeAdapter
 from time_machine import Traveller
 
 from agent_skills_mcp.atlas.models import changes
-from agent_skills_mcp.atlas.models.extraction import Decided, Decision
+from agent_skills_mcp.atlas.models.extraction import Decided, Decision, Leased
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import get_entities, get_mentions, merge_entities
 from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, resolve, revise
-from agent_skills_mcp.problems import format_value
+from agent_skills_mcp.atlas.tools.schema import format_value
 
 from .files import survey_files
 from .ranges import build_create, build_match, finish_range, lease_next_range
@@ -50,7 +50,7 @@ def test_a_match_corrected_and_corrected_back_keeps_the_full_history(
     each move under the worker's agent.
     """
     settings, _ = survey_files(tmp_path, contents)
-    first, second = create_entities(settings.engine, terms)
+    first, second = create_entities(settings.get_engine(), terms)
     start = len(list_changes(settings))
     item = finish_range(settings, lease_next_range(settings), [f"text={name}" for name in names], first)
 
@@ -84,7 +84,7 @@ def test_a_create_after_a_match_moves_the_mentions_to_the_new_entity(
     stays done.
     """
     settings, _ = survey_files(tmp_path, contents)
-    [wrong] = create_entities(settings.engine, terms)
+    [wrong] = create_entities(settings.get_engine(), terms)
     item = finish_range(settings, lease_next_range(settings), [f"text={name}"], wrong)
     before = run_tool(settings, count_ranges)
 
@@ -110,7 +110,7 @@ def test_a_match_on_a_merged_id_lands_on_the_kept_entity(
     Assert: the reply has the kept entity and the id that was sent, and the kept entity has the mention.
     """
     settings, _ = survey_files(tmp_path, contents)
-    wrong, kept, gone = create_entities(settings.engine, terms)
+    wrong, kept, gone = create_entities(settings.get_engine(), terms)
     item = finish_range(settings, lease_next_range(settings), [f"text={name}"], wrong)
     run_tool(settings, merge_entities, [kept, gone])
 
@@ -145,7 +145,7 @@ def test_a_match_is_corrected_after_its_file_is_gone(
     Assert: the mention is on the new entity.
     """
     settings, _ = survey_files(tmp_path, contents)
-    wrong, right = create_entities(settings.engine, terms)
+    wrong, right = create_entities(settings.get_engine(), terms)
     item = finish_range(settings, lease_next_range(settings), [f"text={name}"], wrong)
     (tmp_path / file).unlink()
 
@@ -167,7 +167,7 @@ def test_two_agents_revising_one_item_both_stay_in_the_history(
     Assert: the mention is on the entity of the later revision only, and the change log has both revisions.
     """
     settings, _ = survey_files(tmp_path, contents)
-    wrong, *others = create_entities(settings.engine, terms)
+    wrong, *others = create_entities(settings.get_engine(), terms)
     item = finish_range(settings, lease_next_range(settings), [f"text={name}"], wrong)
     start = len(list_changes(settings))
     sent: list[list[Decision]] = [[build_match(item, entity)] for entity in others]
@@ -204,7 +204,7 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
     Assert: the row has the item of the committed mark stage, and get_mentions gives the same row on the right entity.
     """
     settings, _ = survey_files(tmp_path, contents)
-    wrong, right = create_entities(settings.engine, terms)
+    wrong, right = create_entities(settings.get_engine(), terms)
     start = datetime.now(UTC)
     for lease in range(abandoned):
         clock.move_to(start - timedelta(seconds=(abandoned - lease) * later))
@@ -223,7 +223,7 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
     assert call_tool(settings, "get_mentions", {"entities": [chosen]})[1] == {"result": [{**row, "entity": chosen}]}
 
 
-@pytest.mark.parametrize(("contents", "limit"), [({"f.txt": "ledger\npostings\njournal\n"}, "9")])
+@pytest.mark.parametrize(("contents", "limit"), [({"f.txt": "ledger\npostings\njournal\n"}, 9)])
 @pytest.mark.parametrize(("done", "waiting", "open_mark"), [("ledger", "postings", "journal")])
 @pytest.mark.parametrize("terms", [[("ledger", "table of postings"), ("ledger", "paper book")]])
 @pytest.mark.parametrize(
@@ -278,7 +278,7 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
 def test_refused_revision_says_why_and_changes_nothing(
     tmp_path: Path,
     contents: dict[str, str],
-    limit: str,
+    limit: int,
     done: str,
     waiting: str,
     open_mark: str,
@@ -297,7 +297,7 @@ def test_refused_revision_says_why_and_changes_nothing(
         settings,
         lease_next_range(settings),
         [f"text={done}"],
-        create_entities(settings.engine, terms)[0],
+        create_entities(settings.get_engine(), terms)[0],
     )
     second = lease_next_range(settings)
     run_tool(settings, mark, second.range, [f"text={waiting}"])
@@ -312,44 +312,81 @@ def test_refused_revision_says_why_and_changes_nothing(
     assert (list_changes(settings), run_tool(settings, count_ranges)) == before
 
 
-@pytest.mark.parametrize(("contents", "names"), [({"f.txt": "ledger ledgers\n"}, ["ledger,-%20", "ledgers"])])
-@pytest.mark.parametrize("terms", [[("journal", "book of entries")]])
-@pytest.mark.parametrize(("label", "description"), [("general ledger", "table of postings")])
-@pytest.mark.parametrize("tool", ["resolve", "revise"])
-def test_one_entity_created_twice_in_a_call_names_the_other_decision(
-    tmp_path: Path,
-    contents: dict[str, str],
-    names: list[str],
-    terms: list[tuple[str, str]],
-    label: str,
-    description: str,
-    tool: str,
-) -> None:
-    """
-    Arrange: a range with two items, at stage resolve for resolve and finished for revise.
-    Act: create an entity with the same label and description for both items in one call.
-    Assert: the error names the decision that creates the entity and gives no entity id, and nothing is stored.
-    """
-    settings, _ = survey_files(tmp_path, contents)
-    [entity] = create_entities(settings.engine, terms)
+def parametrize_twin_creates() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("contents", "names", "label", "description"),
+        [({"f.txt": "ledger ledgers\n"}, ["ledger,-%20", "ledgers"], "general ledger", "table of postings")],
+    )
+
+
+def mark_two_items(base: Path, contents: dict[str, str], names: list[str]) -> tuple[Settings, Leased, list[int]]:
+    settings, _ = survey_files(base, contents)
     leased = lease_next_range(settings)
     items = [each.id for each in run_tool(settings, mark, leased.range, [f"text={name}" for name in names]).result]
     run_tool(settings, commit, leased.range)
-    if tool == "revise":
-        run_tool(settings, resolve, leased.range, [build_match(item, entity) for item in items])
-        run_tool(settings, commit, leased.range)
-    decisions: list[JsonValue] = [
+    return settings, leased, items
+
+
+def build_twin_creates(items: list[int], label: str, description: str) -> list[JsonValue]:
+    return [
         {"create": {"item": Letter.ITEM.format_id(item), "label": label, "description": description}} for item in items
     ]
-    held: dict[str, JsonValue] = {"range": Letter.RANGE.format_id(leased.range)} if tool == "resolve" else {}
-    before = list_changes(settings)
 
-    failed, _, message = call_tool(settings, tool, {**held, "decisions": decisions})
 
-    assert failed
-    assert message.splitlines()[1:] == [
-        f"- decisions[1] is {format_value(decisions[1])}. decisions[0] in this call creates an entity with this "
+def describe_second_create(decision: JsonValue) -> list[str]:
+    return [
+        f"- decisions[1] is {format_value(decision)}. decisions[0] in this call creates an entity with this "
         "label and description. Use one create for that entity in this call and match its id in "
         "a later call. Or use a create whose label or description tells the new entity apart."
     ]
+
+
+@parametrize_twin_creates()
+def test_resolve_with_one_entity_created_twice_names_the_other_decision(
+    tmp_path: Path, contents: dict[str, str], names: list[str], label: str, description: str
+) -> None:
+    """
+    Arrange: a range at stage resolve with two items.
+    Act: call resolve with a create for each item, both with the same label and description.
+    Assert: the error names the decision that creates the entity and gives no entity id, and nothing is stored.
+    """
+    settings, leased, items = mark_two_items(tmp_path, contents, names)
+    decisions = build_twin_creates(items, label, description)
+    before = list_changes(settings)
+
+    failed, _, message = call_tool(
+        settings, "resolve", {"range": Letter.RANGE.format_id(leased.range), "decisions": decisions}
+    )
+
+    assert failed
+    assert message.splitlines()[1:] == describe_second_create(decisions[1])
+    assert list_changes(settings) == before
+
+
+@parametrize_twin_creates()
+@pytest.mark.parametrize("terms", [[("journal", "book of entries")]])
+def test_revise_with_one_entity_created_twice_names_the_other_decision(
+    tmp_path: Path,
+    contents: dict[str, str],
+    names: list[str],
+    label: str,
+    description: str,
+    terms: list[tuple[str, str]],
+) -> None:
+    """
+    Arrange: a finished range whose two items match one entity.
+    Act: call revise with a create for each item, both with the same label and description.
+    Assert: the error names the decision that creates the entity and gives no entity id, and nothing is stored.
+    """
+    settings, leased, items = mark_two_items(tmp_path, contents, names)
+    [entity] = create_entities(settings.get_engine(), terms)
+    run_tool(settings, resolve, leased.range, [build_match(item, entity) for item in items])
+    run_tool(settings, commit, leased.range)
+    decisions = build_twin_creates(items, label, description)
+    before = list_changes(settings)
+
+    failed, _, message = call_tool(settings, "revise", {"decisions": decisions})
+
+    assert failed
+    assert message.splitlines()[1:] == describe_second_create(decisions[1])
     assert list_changes(settings) == before

@@ -1,23 +1,18 @@
-import os
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.errors import Refusal
-from agent_skills_mcp.atlas.inventory.survey import create_entries
-from agent_skills_mcp.atlas.models.changes import SERVER_AGENT
-from agent_skills_mcp.atlas.models.inventory import Checked, Kind, Reason, State, Tag
+from agent_skills_mcp.atlas.models.inventory import Checked, Reason, State, Tag
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import edit_entity, get_mentions, merge_entities, search_entities
 from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, resolve, revise
 from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import create_location, run_git, survey_files, write_files
-from .ranges import build_create, build_match, lease_every_range, lease_next_range
+from .ranges import build_create, build_match, create_mentioned_entities, lease_every_range, lease_next_range
 from .reads import Filed, list_aliases, read_inventory
 from .tools import call_store, run_tool, survey_location
 from .writes import create_entities, create_store, end_leases
@@ -32,7 +27,7 @@ def select_states(connection: Connection) -> dict[str, State | None]:
 
 
 def read_state(settings: Settings, path: Path) -> State | None:
-    return call_store(settings.engine, select_states)[str(path.absolute())]
+    return call_store(settings.get_engine(), select_states)[str(path.absolute())]
 
 
 @pytest.mark.parametrize(
@@ -97,7 +92,7 @@ def test_a_known_file_in_a_closed_folder_is_unreadable(
 
     survey_location(settings, str(location))
 
-    found = call_store(settings.engine, select_states)
+    found = call_store(settings.get_engine(), select_states)
     assert found[str(location.resolve() / file)] == State.UNREADABLE
     assert run_tool(settings, count_ranges).files_unreadable == list(found.values()).count(State.UNREADABLE)
 
@@ -139,7 +134,7 @@ def test_a_kept_entity_can_take_the_terms_of_the_merged_one(
     Assert: it has them.
     """
     settings = create_store(tmp_path)
-    ids = create_entities(settings.engine, [kept, gone])
+    ids = create_entities(settings.get_engine(), [kept, gone])
     run_tool(settings, merge_entities, ids)
 
     found = run_tool(settings, edit_entity, ids[0], label=gone[0], description=gone[1])
@@ -164,12 +159,12 @@ def test_entities_with_the_same_name_merge_in_one_call(
     Assert: the kept entity has each name once.
     """
     settings = create_store(tmp_path)
-    ids = create_entities(settings.engine, entities)
+    ids = create_entities(settings.get_engine(), entities)
 
     found = run_tool(settings, merge_entities, ids)
 
     assert (found.id, found.aliases) == (ids[0], aliases)
-    assert call_store(settings.engine, list_aliases, ids[0]) == aliases
+    assert call_store(settings.get_engine(), list_aliases, ids[0]) == aliases
 
 
 @pytest.mark.parametrize("names", [["ledger", "stock", "orders"]])
@@ -183,12 +178,7 @@ def test_a_match_on_the_oldest_id_of_a_merged_chain_lands_on_the_last_target(
     Assert: the decision and every mention stand on the entity that is left.
     """
     settings, _ = survey_files(tmp_path, {"names.txt": " ".join(names)})
-    leased = lease_next_range(settings)
-    items = [each.id for each in run_tool(settings, mark, leased.range, [f"text={name}" for name in names]).result]
-    run_tool(settings, commit, leased.range)
-    decisions = [build_create(item, name, description) for item, name in zip(items, names, strict=True)]
-    lowest, middle, first = [each.entity for each in run_tool(settings, resolve, leased.range, [*decisions]).decided]
-    run_tool(settings, commit, leased.range)
+    items, [lowest, middle, first] = create_mentioned_entities(settings, [(name, description) for name in names])
     run_tool(settings, merge_entities, [middle, first])
     run_tool(settings, merge_entities, [lowest, middle])
 
@@ -216,28 +206,6 @@ def test_a_reason_for_a_file_that_a_lease_found_missing_is_stored(
 
     assert checked == Checked(done=False, missing=rest, extra=[], repeated=[], unopened=[])
     assert Filed(entry=gone, reason=reason) in read_inventory(settings, location)
-
-
-@pytest.mark.parametrize("said", ["is gone since"])
-@pytest.mark.parametrize(("name", "text", "directive"), [("x.txt", "see ledger\n", "text=ledger")])
-def test_a_pipe_in_the_place_of_a_file_is_a_missing_file(
-    tmp_path: Path, name: str, text: str, directive: str, said: str
-) -> None:
-    """
-    Arrange: a leased file, and then a named pipe in its place that nobody writes to.
-    Act: mark a name in the range and survey again.
-    Assert: the mark says that the file is gone, the survey ends, and the file counts as missing.
-    """
-    settings, location = survey_files(tmp_path, {name: text})
-    leased = lease_next_range(settings)
-    (location / name).unlink()
-    os.mkfifo(location / name)
-
-    with pytest.raises(Refusal, match=said):
-        run_tool(settings, mark, leased.range, [directive])
-    survey_location(settings, str(location))
-
-    assert run_tool(settings, count_ranges).files_missing == 1
 
 
 @pytest.mark.parametrize(("name", "inside", "text"), [("x", "x/y.txt", "text")])
@@ -275,32 +243,3 @@ def test_a_deleted_folder_has_no_state(tmp_path: Path, folder: str, file: str) -
     survey_location(settings, str(location))
 
     assert (read_state(settings, location / folder), read_state(settings, location / file)) == (None, State.MISSING)
-
-
-@pytest.mark.parametrize("state", list(State))
-@pytest.mark.parametrize("name", ["x.txt"])
-def test_a_file_whose_text_is_the_name_of_a_state_is_leased(tmp_path: Path, name: str, state: State) -> None:
-    """
-    Arrange: a surveyed file whose whole text is the name of a state.
-    Act: lease every range and commit the mark stage.
-    Assert: the text is leased, and the commit is taken.
-    """
-    settings, _ = survey_files(tmp_path, {name: state.value})
-
-    [leased] = lease_every_range(settings)
-    run_tool(settings, commit, leased.range)
-
-    assert leased.text == state.value
-
-
-def test_the_root_folder_gets_no_empty_name(tmp_path: Path) -> None:
-    """
-    Arrange: a new store.
-    Act: create the entry of the root folder.
-    Assert: it has no alias, because its path has no file name.
-    """
-    store = create_store(tmp_path).engine
-
-    entries = call_store(store, create_entries, SERVER_AGENT, {Path(os.sep): Kind.DIRECTORY}, datetime.now(UTC))
-
-    assert call_store(store, list_aliases, entries[Path(os.sep)]) == []

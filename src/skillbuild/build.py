@@ -1,29 +1,169 @@
+import argparse
+import json
 import shutil
+import sys
+import tempfile
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Literal, get_args, get_origin
 
-from jinja2 import Environment
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from skillbuild.catalog import load_harnesses, load_plugin
-from skillbuild.models import Harness, Marketplace, Plugin, load_yaml
-from skillbuild.output import write_json, write_schemas
-from skillbuild.plugin import build_plugin
-from skillbuild.render import create_environment
+from agent_skills_mcp.models.settings import UserSettings
+from agent_skills_mcp.settings import ToolGroup
+from skillbuild.models import Harness, Marketplace, McpConfig, Plugin, ServerUse, UserConfig, load_yaml, schemas
 
 
-def build_marketplace(marketplace: Marketplace, harness: Harness, plugins: list[Plugin]) -> dict[str, object]:
+def load_plugin(catalog: Path, name: str) -> Plugin:
+    path = catalog / "plugins" / f"{name}.yaml"
+    if not path.is_file():
+        raise FileNotFoundError(f"plugin {name!r} has no {path}")
+    plugin = load_yaml(Plugin, path)
+    if plugin.name != name:
+        raise ValueError(f"{path} names plugin {plugin.name!r}, not {name!r}")
+    return plugin
+
+
+def load_harnesses(catalog: Path) -> list[Harness]:
+    return [load_yaml(Harness, path) for path in sorted((catalog / "harnesses").glob("*.yaml"))]
+
+
+def write_schemas(catalog: Path) -> None:
+    for name, schema in schemas().items():
+        write_json(catalog / "schemas" / name, schema)
+
+
+def write_json(path: Path, data: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def skill_files(skill: Path) -> list[Path]:
+    return sorted(
+        path for path in skill.rglob("*") if path.is_file() and "__pycache__" not in path.relative_to(skill).parts
+    )
+
+
+def render_skill(env: Environment, catalog: Path, name: str, dest: Path, context: Mapping[str, object]) -> None:
+    skill = catalog / "skills" / name
+    if not (skill / "SKILL.md.j2").is_file() and not (skill / "SKILL.md").is_file():
+        raise FileNotFoundError(f"skill {name!r} has no SKILL.md or SKILL.md.j2 in {skill}")
+    for source in skill_files(skill):
+        relative = source.relative_to(skill)
+        match source.suffix:
+            case ".j2":
+                target = dest / relative.with_suffix("")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(
+                    env.get_template(source.relative_to(catalog).as_posix()).render(context),
+                    encoding="utf-8",
+                )
+            case _:
+                target = dest / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+
+
+def render_agent(env: Environment, catalog: Path, name: str, dest: Path, context: Mapping[str, object]) -> None:
+    source = catalog / "agents" / f"{name}.md.j2"
+    if not source.is_file():
+        raise FileNotFoundError(f"subagent {name!r} has no {source}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(env.get_template(source.relative_to(catalog).as_posix()).render(context), encoding="utf-8")
+
+
+def user_config_option(key: str) -> dict[str, object]:
+    field = UserSettings.model_fields[key]
+    match field.annotation, get_origin(field.annotation):
+        case (annotation, _) if annotation is bool:
+            kind_fields: dict[str, object] = {"type": "boolean"}
+        case (annotation, origin) if origin is Literal:
+            kind_fields = {"type": "string", "options": list(get_args(annotation))}
+        case _:
+            kind_fields = {"type": "string"}
     return {
-        "name": marketplace.name,
-        "owner": {"name": marketplace.author.name},
-        "plugins": [
-            {
-                "name": plugin.name,
-                "source": f"./{(harness.plugins_dir / plugin.name).as_posix()}",
-                "description": plugin.description,
-                "version": plugin.version,
-            }
-            for plugin in plugins
-        ],
+        **kind_fields,
+        "title": field.title,
+        "description": field.description,
+        "required": True,
+        "default": field.default,
     }
+
+
+def user_settings_env(user_config: UserConfig, keys: list[str]) -> dict[str, str]:
+    return {f"AGENT_SKILLS_USER_SETTINGS__{key.upper()}": user_config.reference.replace("{key}", key) for key in keys}
+
+
+def mcp_servers(catalog: Path, harness: Harness, plugin: Plugin, server: ServerUse) -> dict[str, object]:
+    config = load_yaml(McpConfig, catalog / "mcp.yaml")
+    extra_env = {} if harness.user_config is None else user_settings_env(harness.user_config, plugin.user_settings)
+    return {
+        name.replace("{plugin}", plugin.name): entry.build_manifest_entry(
+            harness.variables.plugin_root, server.tool_groups, harness.result_limits, extra_env
+        )
+        for name, entry in config.servers.items()
+    }
+
+
+def bundle_server(
+    catalog: Path, harness: Harness, plugin: Plugin, server: ServerUse, plugin_root: Path
+) -> dict[str, object]:
+    """
+    Copy the server and its hooks into the plugin and return the manifest fields that start it. A folder named
+    after a tool group is copied only when the plugin turns that group on.
+    """
+    unused = [group for group in ToolGroup if group not in server.tool_groups]
+    shutil.copytree(
+        catalog / "server",
+        plugin_root / "server",
+        ignore=shutil.ignore_patterns(".venv", "__pycache__", "*.egg-info", ".pytest_cache", *unused),
+    )
+    hook_fields: dict[str, object] = {}
+    if harness.server_hooks is not None:
+        write_json(
+            plugin_root / "hooks" / "hooks.json",
+            json.loads((catalog / harness.server_hooks.source).read_text(encoding="utf-8")),
+        )
+        if harness.server_hooks.manifest_field is not None:
+            hook_fields[harness.server_hooks.manifest_field] = "hooks/hooks.json"
+    user_config_fields = (
+        {harness.user_config.manifest_field: {key: user_config_option(key) for key in plugin.user_settings}}
+        if harness.user_config is not None and plugin.user_settings
+        else {}
+    )
+    return {**hook_fields, **user_config_fields, "mcpServers": mcp_servers(catalog, harness, plugin, server)}
+
+
+def build_plugin(
+    env: Environment, catalog: Path, out: Path, marketplace: Marketplace, harness: Harness, plugin: Plugin
+) -> None:
+    plugin_root = out / harness.plugins_dir / plugin.name
+    context = {
+        "harness": harness.name,
+        **harness.variables.model_dump(),
+        "tool_prefix": harness.variables.tool_prefix.replace("{plugin}", plugin.name),
+        "subagent": harness.variables.subagent.replace("{plugin}", plugin.name),
+        "models": harness.agents.models.model_dump(),
+    }
+    for name in plugin.skills:
+        render_skill(env, catalog, name, plugin_root / "skills" / name, context)
+    for name in plugin.agents:
+        render_agent(
+            env, catalog, name, plugin_root / harness.agents.directory / f"{name}{harness.agents.suffix}", context
+        )
+    server_fields = {} if plugin.server is None else bundle_server(catalog, harness, plugin, plugin.server, plugin_root)
+    write_json(
+        plugin_root / harness.manifest,
+        {
+            "name": plugin.name,
+            "version": plugin.version,
+            "description": plugin.description,
+            "author": marketplace.author.model_dump(),
+            "homepage": marketplace.homepage,
+            **harness.manifest_fields,
+            **server_fields,
+        },
+    )
 
 
 def build_harness(env: Environment, catalog: Path, out: Path, marketplace: Marketplace, harness: Harness) -> None:
@@ -31,15 +171,85 @@ def build_harness(env: Environment, catalog: Path, out: Path, marketplace: Marke
     plugins = [load_plugin(catalog, name) for name in harness.plugins]
     for plugin in plugins:
         build_plugin(env, catalog, out, marketplace, harness, plugin)
-    write_json(out / harness.marketplace, build_marketplace(marketplace, harness, plugins))
+    write_json(
+        out / harness.marketplace,
+        {
+            "name": marketplace.name,
+            "owner": {"name": marketplace.author.name},
+            "plugins": [
+                {
+                    "name": plugin.name,
+                    "source": f"./{(harness.plugins_dir / plugin.name).as_posix()}",
+                    "description": plugin.description,
+                    "version": plugin.version,
+                }
+                for plugin in plugins
+            ],
+        },
+    )
 
 
-def build_catalog(root: Path, out: Path) -> list[Harness]:
+def build(root: Path, out: Path) -> list[Harness]:
     catalog = root / "catalog"
-    env = create_environment(catalog)
+    env = Environment(
+        loader=FileSystemLoader(catalog, encoding="utf-8"),
+        undefined=StrictUndefined,
+        keep_trailing_newline=True,
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
     write_schemas(out / "catalog")
     marketplace = load_yaml(Marketplace, catalog / "marketplace.yaml")
     harnesses = load_harnesses(catalog)
     for harness in harnesses:
         build_harness(env, catalog, out, marketplace, harness)
     return harnesses
+
+
+def generated_files(base: Path, harnesses: list[Harness]) -> dict[Path, bytes]:
+    plugin_files = {
+        path.relative_to(base): path.read_bytes()
+        for harness in harnesses
+        if (base / harness.plugins_dir).is_dir()
+        for path in (base / harness.plugins_dir).rglob("*")
+        if path.is_file() and not {".venv", "__pycache__"} & set(path.relative_to(base).parts)
+    }
+    marketplace_files = {
+        harness.marketplace: (base / harness.marketplace).read_bytes()
+        for harness in harnesses
+        if (base / harness.marketplace).is_file()
+    }
+    schema_files = {
+        Path("catalog/schemas") / name: (base / "catalog/schemas" / name).read_bytes()
+        for name in schemas()
+        if (base / "catalog/schemas" / name).is_file()
+    }
+    return plugin_files | marketplace_files | schema_files
+
+
+def check(root: Path) -> list[str]:
+    """Build into a temporary directory and list the paths that differ from the committed output."""
+    with tempfile.TemporaryDirectory() as tmp:
+        harnesses = build(root, Path(tmp))
+        expected = generated_files(Path(tmp), harnesses)
+    actual = generated_files(root, harnesses)
+    return sorted(str(path) for path in expected.keys() | actual.keys() if expected.get(path) != actual.get(path))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Render each harness's plugin from the shared skill catalog.")
+    parser.add_argument("--root", type=Path, default=Path.cwd(), help="repository root (default: current directory)")
+    parser.add_argument("--check", action="store_true", help="fail if the committed output is out of date")
+    args = parser.parse_args()
+    root: Path = args.root
+    check_only: bool = args.check
+    match check_only:
+        case True:
+            stale = check(root)
+            if stale:
+                print("Out of date. Run `make build` and commit the result:", *stale, sep="\n  ", file=sys.stderr)
+                sys.exit(1)
+            print("Generated output is up to date.")
+        case False:
+            for harness in build(root, root):
+                print(f"{harness.name}: {', '.join(harness.plugins)} -> {harness.plugins_dir}")

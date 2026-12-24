@@ -19,13 +19,9 @@ from agent_skills_mcp.atlas.models.inventory import Kind, Row, Survey
 from agent_skills_mcp.atlas.tools.extraction import count_ranges
 
 from .files import create_location, write_files
-from .reads import list_changes, list_entities, read_history, read_label
+from .reads import list_changes, list_entities, read_base, read_history, read_label
 from .tools import build_settings, call_store, create_database, run_tool, survey_location
 from .writes import insert_entities
-
-
-def read_base(connection: Connection) -> str:
-    return connection.scalars(select(orm.Setting.value).where(orm.Setting.name == "base")).one()
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
@@ -35,11 +31,11 @@ def test_opening_a_store_again_changes_nothing(tmp_path: Path, name: str) -> Non
     Act: open it again.
     Assert: the base of the exported ids is the same, and no change is written.
     """
-    base = call_store(build_settings(tmp_path / name).engine, read_base)
+    base = call_store(build_settings(tmp_path / name).get_engine(), read_base)
 
     again = build_settings(tmp_path / name)
 
-    assert call_store(again.engine, read_base) == base
+    assert call_store(again.get_engine(), read_base) == base
     assert list_changes(again) == []
 
 
@@ -52,7 +48,7 @@ def test_each_store_has_its_own_base(tmp_path: Path, folders: list[str], name: s
     Act: read the base of the exported ids of each.
     Assert: they all differ, and each has the form urn:data-atlas:<id>:.
     """
-    bases = [call_store(build_settings(tmp_path / folder / name).engine, read_base) for folder in folders]
+    bases = [call_store(build_settings(tmp_path / folder / name).get_engine(), read_base) for folder in folders]
 
     assert len(set(bases)) == len(folders)
     assert all(base.startswith(prefix) and base.endswith(suffix) for base in bases)
@@ -77,7 +73,7 @@ def survey_apart(database: Path, location: str) -> Survey:
 
 
 def write_until_killed(database: Path, batch: int, writing: Event) -> None:
-    store = build_settings(database).engine
+    store = build_settings(database).get_engine()
     entities = [(f"name {index}", "thing", [f"alias {index}"]) for index in range(batch)]
     call_store(store, insert_entities, WORKER_AGENT, entities)
     with store.begin() as connection:
@@ -108,7 +104,7 @@ def test_a_killed_writer_leaves_whole_batches(tmp_path: Path, name: str, batch: 
         process.kill()
         process.join()
 
-    store = settings.engine
+    store = settings.get_engine()
     entities = call_store(store, list_entities)
     assert started == [True] * kills
     assert len(entities) == kills * batch
@@ -133,7 +129,7 @@ def test_parallel_surveys_of_one_location_make_one_entity_per_path(
     Assert: every survey lists every file, and the store has one entity for each path.
     """
     settings, location = create_location(tmp_path, surveyed)
-    settings.engine.dispose()
+    settings.get_engine().dispose()
     if surveyed:
         survey_location(settings, str(location))
     write_files(location, added)
@@ -141,7 +137,7 @@ def test_parallel_surveys_of_one_location_make_one_entity_per_path(
     with ProcessPoolExecutor(max_workers=processes, mp_context=multiprocessing.get_context("spawn")) as workers:
         outcomes = list(workers.map(partial(survey_apart, settings.database), [str(location)] * processes))
 
-    store = settings.engine
+    store = settings.get_engine()
     assert [each.result for each in outcomes] == [
         [Row(entry=entry) for entry in sorted({**surveyed, **added})]
     ] * processes
@@ -192,7 +188,7 @@ def test_a_survey_stores_every_file_and_folder(
     survey_location(settings, str(location))
 
     folders = {folder for path in written for folder in path.parents if folder.is_relative_to(location)}
-    assert call_store(settings.engine, select_files) == {
+    assert call_store(settings.get_engine(), select_files) == {
         **dict.fromkeys(folders, (Kind.DIRECTORY, None)),
         **{path: (Kind.FILE, sha256(data).hexdigest()) for path, data in written.items()},
     }

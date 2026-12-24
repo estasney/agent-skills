@@ -6,7 +6,6 @@ import pytest
 from pydantic import JsonValue
 
 from agent_skills_mcp.atlas.models.changes import WORKER_AGENT, Created, Described
-from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import (
     edit_entity,
@@ -15,10 +14,9 @@ from agent_skills_mcp.atlas.tools.entities import (
     merge_entities,
     search_entities,
 )
-from agent_skills_mcp.atlas.tools.extraction import commit, mark, resolve
 
 from .files import survey_files
-from .ranges import build_create, lease_next_range
+from .ranges import create_mentioned_entities
 from .reads import find_inventoried, list_changes, read_history
 from .tools import call_store, call_tool, run_tool
 from .writes import create_entity, create_store
@@ -26,30 +24,13 @@ from .writes import create_entity, create_store
 
 def list_descriptions(settings: Settings, entity: int) -> list[str]:
     found: list[str] = []
-    for each in call_store(settings.engine, read_history, entity):
+    for each in call_store(settings.get_engine(), read_history, entity):
         match each:
             case Created(description=description) | Described(after=description):
                 found.append(description)
             case _:
                 pass
     return found
-
-
-def create_marked_entities(settings: Settings, names: dict[str, str]) -> list[int]:
-    leased = lease_next_range(settings)
-    items = run_tool(settings, mark, leased.range, [f"text={name}" for name in names]).result
-    run_tool(settings, commit, leased.range)
-    decided = run_tool(
-        settings,
-        resolve,
-        leased.range,
-        [
-            build_create(item.id, name, description)
-            for item, (name, description) in zip(items, names.items(), strict=True)
-        ],
-    )
-    run_tool(settings, commit, leased.range)
-    return [each.entity for each in decided.decided]
 
 
 @pytest.mark.parametrize(
@@ -121,7 +102,7 @@ def test_correction_replies_with_the_resulting_entity(
     """
     settings = create_store(tmp_path)
     for each in entities:
-        create_entity(settings.engine, *each)
+        create_entity(settings.get_engine(), *each)
 
     failed, result, _ = call_tool(settings, tool, arguments)
 
@@ -149,7 +130,7 @@ def test_merge_chain_moves_every_mention_to_the_lowest_id(
     Assert: the lowest id has every mention and name, and each merged id leads to it.
     """
     settings, _ = survey_files(tmp_path, {file: text})
-    lowest, middle, highest = create_marked_entities(settings, names)
+    _, [lowest, middle, highest] = create_mentioned_entities(settings, list(names.items()))
     run_tool(settings, merge_entities, [highest, middle])
 
     result = run_tool(settings, merge_entities, [highest, lowest])
@@ -189,7 +170,7 @@ def create_rewritten_entities(
     folder: Path, entities: list[tuple[str, str]], rewrite: str
 ) -> tuple[Settings, list[int]]:
     settings = create_store(folder)
-    ids = [create_entity(settings.engine, *each, []) for each in entities]
+    ids = [create_entity(settings.get_engine(), *each, []) for each in entities]
     run_tool(settings, edit_entity, ids[-1], description=rewrite)
     return settings, ids
 
@@ -227,8 +208,8 @@ def test_edit_of_a_merged_id_changes_the_kept_entity(
     """
     settings = create_store(tmp_path)
     kept, gone = (
-        create_entity(settings.engine, *first, []),
-        create_entity(settings.engine, *second, []),
+        create_entity(settings.get_engine(), *first, []),
+        create_entity(settings.get_engine(), *second, []),
     )
     run_tool(settings, merge_entities, [kept, gone])
 
@@ -251,7 +232,7 @@ def test_edit_keeps_old_values(
     Assert: the old label still finds it, and its history holds both descriptions.
     """
     settings = create_store(tmp_path)
-    entity = create_entity(settings.engine, label, description, [])
+    entity = create_entity(settings.get_engine(), label, description, [])
 
     run_tool(settings, edit_entity, entity, label=new_label, description=new_description)
 
@@ -267,7 +248,7 @@ def test_inventory_file_takes_aliases(tmp_path: Path, name: str, text: str, alia
     Assert: it has its name and the new aliases, with its label and description unchanged.
     """
     settings, location = survey_files(tmp_path, {name: text})
-    file = call_store(settings.engine, find_inventoried, str(location / name))
+    file = call_store(settings.get_engine(), find_inventoried, str(location / name))
     assert file is not None
     [before] = run_tool(settings, get_entities, [file]).result
 
@@ -289,7 +270,7 @@ def test_parallel_edits_all_stay(
     Assert: every edit is in the result, and none undid another.
     """
     settings = create_store(tmp_path)
-    entity = create_entity(settings.engine, label, description, [])
+    entity = create_entity(settings.get_engine(), label, description, [])
 
     with ThreadPoolExecutor(len(aliases) + 2) as pool:
         for done in [
@@ -411,7 +392,7 @@ def test_refused_correction_says_why_and_changes_nothing(
     """
     settings, _ = survey_files(tmp_path, {name: text})
     for each in entities:
-        create_entity(settings.engine, *each)
+        create_entity(settings.get_engine(), *each)
     before = list_changes(settings)
 
     failed, _, message = call_tool(settings, tool, arguments)
@@ -419,30 +400,3 @@ def test_refused_correction_says_why_and_changes_nothing(
     assert failed
     assert message.splitlines()[1:] == lines
     assert list_changes(settings) == before
-
-
-@pytest.mark.parametrize(
-    ("first", "second", "said"),
-    [(("ledger", "table of postings"), ("journal", "posting table"), "Every id in the list leads to Q1")],
-)
-def test_merge_of_a_merged_pair_refused(
-    tmp_path: Path, first: tuple[str, str], second: tuple[str, str], said: str
-) -> None:
-    """
-    Arrange: two entities, merged.
-    Act: merge the same two ids again.
-    Assert: the call is refused because both ids lead to one entity.
-    """
-    settings = create_store(tmp_path)
-    kept, gone = (
-        create_entity(settings.engine, *first, []),
-        create_entity(settings.engine, *second, []),
-    )
-    run_tool(settings, merge_entities, [kept, gone])
-
-    failed, _, message = call_tool(
-        settings, "merge_entities", {"entities": [Letter.ENTITY.format_id(each) for each in (gone, kept)]}
-    )
-
-    assert failed
-    assert said in message

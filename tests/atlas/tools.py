@@ -9,8 +9,8 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from typing import Concatenate
 
-from fastmcp import Client, FastMCP
-from mcp.types import Tool
+from fastmcp import Client
+from mcp.types import TextContent, Tool
 from pydantic import JsonValue, TypeAdapter
 from sqlalchemy import Connection, Engine, event, update
 
@@ -20,8 +20,6 @@ from agent_skills_mcp.atlas.server import build_atlas_server
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.inventory import list_inventory
 from agent_skills_mcp.models.settings import UserSettings
-from agent_skills_mcp.plain_errors import PlainErrors
-from tests.replies import join_text
 
 
 def build_settings(database: Path, **chosen: object) -> Settings:
@@ -40,14 +38,8 @@ def build_settings(database: Path, **chosen: object) -> Settings:
 
 def create_database(database: Path) -> Settings:
     settings = build_settings(database)
-    settings.engine.dispose()
+    settings.get_engine().dispose()
     return settings
-
-
-def build_server(settings: Settings) -> FastMCP:
-    server = build_atlas_server(settings)
-    server.add_middleware(PlainErrors())
-    return server
 
 
 def limit_candidates(limit: int, **chosen: object) -> Settings:
@@ -59,7 +51,7 @@ def set_base(connection: Connection, base: str) -> None:
 
 
 def run_tool[**P, R](settings: Settings, function: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
-    kwargs.setdefault("engine", settings.engine)
+    kwargs.setdefault("engine", settings.get_engine())
     if "settings" in signature(function).parameters:
         kwargs.setdefault("settings", settings)
     return function(*args, **kwargs)
@@ -87,9 +79,9 @@ def run_export(database: Path, variables: Mapping[str, str]) -> subprocess.Compl
 
 def call_tool(settings: Settings, name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
     async def run() -> tuple[bool, JsonValue, str]:
-        async with Client(build_server(settings)) as client:
+        async with Client(build_atlas_server(settings)) as client:
             result = await client.call_tool(name, arguments, raise_on_error=False)
-            said = join_text(result.content)
+            said = " ".join(block.text for block in result.content if isinstance(block, TextContent))
             return result.is_error, result.structured_content, said
 
     return asyncio.run(run())

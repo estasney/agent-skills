@@ -23,9 +23,9 @@ def begin_immediate(connection: Connection) -> None:
     connection.execute(text("BEGIN IMMEDIATE"))
 
 
-def create_database_engine(path: Path) -> Engine:
+def create_database_engine(path: Path, lock_seconds: float) -> Engine:
     engine = create_engine(
-        URL.create("sqlite", database=str(path)), connect_args={"isolation_level": None, "timeout": 60}
+        URL.create("sqlite", database=str(path)), connect_args={"isolation_level": None, "timeout": lock_seconds}
     )
     event.listen(engine, "connect", set_pragmas)
     event.listen(engine, "begin", begin_immediate)

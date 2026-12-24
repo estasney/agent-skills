@@ -7,7 +7,6 @@ ignores:
   - plugins/**
   - catalog/skills/jb-db-parser/**
   - catalog/server/src/agent_skills_mcp/atlas/database/engine.py
-  - tests/atlas/test_structure.py
 utils:
   driver:
     regex: ^(sqlite3|aiosqlite)(\.|$)

@@ -33,9 +33,30 @@ def test_the_export_is_utf_8_in_every_output_encoding(
     Act: run the export command.
     Assert: it ends without an error, and the label is in the UTF-8 text.
     """
-    create_loose_entity(build_settings(tmp_path / name).engine, label, description)
+    create_loose_entity(build_settings(tmp_path / name).get_engine(), label, description)
 
     done = run_export(tmp_path / name, variables)
 
     assert (done.returncode, done.stderr) == (0, b"")
     assert label in done.stdout.decode("utf-8")
+
+
+@pytest.mark.parametrize(("work", "data"), [("work", "data")])
+@pytest.mark.parametrize(("name", "label", "description"), [("atlas.sqlite3", "ledger", "table of postings")])
+def test_the_export_reads_a_relative_path_from_the_working_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, work: str, data: str, name: str, label: str, description: str
+) -> None:
+    """
+    Arrange: a database with an entity in the working folder, and an empty data folder in another place.
+    Act: run the export command with the name of the file alone.
+    Assert: it ends without an error, the label is in the text, and the data folder is still empty.
+    """
+    create_loose_entity(build_settings(tmp_path / work / name).get_engine(), label, description)
+    (tmp_path / data).mkdir()
+    monkeypatch.chdir(tmp_path / work)
+
+    done = run_export(Path(name), {"AGENT_SKILLS_DATA_DIR": str(tmp_path / data)})
+
+    assert (done.returncode, done.stderr) == (0, b"")
+    assert label in done.stdout.decode("utf-8")
+    assert list((tmp_path / data).iterdir()) == []

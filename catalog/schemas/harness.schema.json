@@ -46,7 +46,7 @@
           "type": "string"
         },
         "small_batch_tokens": {
-          "description": "Estimated tokens of file text that one small-model subagent reads in one batch. Start with the most prompt tokens that the small model bills at its base rate. Use its context window instead when it has no higher rate. Then subtract the subagent's own system prompt, tool definitions and messages.",
+          "description": "Estimated tokens of file text that one small-model subagent reads in one batch: the most prompt tokens the small model bills at its base rate, or its context window if it has no higher rate, less the subagent's own system prompt, tool definitions and messages",
           "exclusiveMinimum": 0,
           "title": "Small Batch Tokens",
           "type": "integer"
@@ -61,21 +61,64 @@
       "title": "ModelTiers",
       "type": "object"
     },
+    "ResultLimit": {
+      "additionalProperties": false,
+      "description": "One limit of the harness on one text tool result. Over it, the harness saves the result to a file and shows\nthe agent only its path.",
+      "properties": {
+        "unit": {
+          "$ref": "#/$defs/ResultUnit"
+        },
+        "variable": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Environment variable that the harness reads for the limit, if it has one.",
+          "title": "Variable"
+        },
+        "default": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "description": "The limit that the harness documents for when `variable` is unset.",
+          "title": "Default"
+        },
+        "source": {
+          "description": "Where the harness documents the limit.",
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit",
+        "default",
+        "source"
+      ],
+      "title": "ResultLimit",
+      "type": "object"
+    },
+    "ResultUnit": {
+      "description": "What a harness counts to decide that a tool result is too large to show the agent.",
+      "enum": [
+        "characters",
+        "bytes",
+        "tokens"
+      ],
+      "title": "ResultUnit",
+      "type": "string"
+    },
     "ServerHooks": {
       "additionalProperties": false,
       "properties": {
         "source": {
-          "description": "Template of the hooks file in this harness's own format, relative to `catalog/`. `sync_command` holds the words of the command that installs the server. The server folder follows them.",
+          "description": "Hooks file in this harness's own format, relative to `catalog/`",
           "format": "path",
           "title": "Source",
           "type": "string"
-        },
-        "sync_seconds": {
-          "default": 300,
-          "description": "Longest time that the install may take",
-          "exclusiveMinimum": 0,
-          "title": "Sync Seconds",
-          "type": "integer"
         },
         "manifest_field": {
           "anyOf": [
@@ -126,16 +169,9 @@
           "type": "string"
         },
         "skill_dir_note": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Sentence that explains a placeholder in `script`, or null when the harness expands the path",
-          "title": "Skill Dir Note"
+          "description": "Sentence that explains a placeholder in `script`, or empty when the harness expands the path",
+          "title": "Skill Dir Note",
+          "type": "string"
         },
         "tool_prefix": {
           "description": "Prefix of a plugin's MCP tool names in tool permissions and in a subagent's tool list. `{plugin}` becomes the plugin name",
@@ -201,7 +237,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "What one harness gets and where its files go, from `catalog/harnesses/<name>.yaml`.",
+  "description": "`catalog/harnesses/<name>.yaml`: what one harness gets and where its files go.",
   "properties": {
     "name": {
       "description": "Value of the `harness` template variable",
@@ -268,6 +304,15 @@
       ],
       "default": null
     },
+    "result_limits": {
+      "description": "The harness's documented limits on one text tool result, each with the environment variable that changes it, if any. The server reads that variable at run time and pages long results to fit every limit.",
+      "items": {
+        "$ref": "#/$defs/ResultLimit"
+      },
+      "minItems": 1,
+      "title": "Result Limits",
+      "type": "array"
+    },
     "variables": {
       "$ref": "#/$defs/Variables"
     }
@@ -279,6 +324,7 @@
     "marketplace",
     "plugins",
     "agents",
+    "result_limits",
     "variables"
   ],
   "title": "Harness",

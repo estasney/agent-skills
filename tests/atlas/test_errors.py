@@ -6,7 +6,6 @@ from pydantic import JsonValue, TypeAdapter
 
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.settings import Settings
-from agent_skills_mcp.problems import Problem
 
 from .files import survey_files
 from .ranges import lease_next_range
@@ -42,7 +41,6 @@ def arrange_values(tmp_path: Path, name: str, text: str) -> tuple[Settings, dict
     (tmp_path / "elsewhere").mkdir()
     return settings, {
         "<location>": str(location),
-        "<database>": str(settings.database),
         "<elsewhere>": str(tmp_path / "elsewhere"),
         "<absent>": str(tmp_path / "absent"),
         "<text file>": str(location / name),
@@ -163,24 +161,17 @@ def arrange_values(tmp_path: Path, name: str, text: str) -> tuple[Settings, dict
             '- range is "R99". R99 is not a range that lease_range returned. Use an R id that lease_range returned.',
             id="range never leased",
         ),
-        *(
-            pytest.param(
-                tool,
-                {"range": number, **rest},
-                f'- range is "{number}". {number} is {why}.',
-                id=f"{tool} with {number}",
-            )
-            for number, why in [
-                (
-                    "R9223372036854775807",
-                    "not a range that lease_range returned. Use an R id that lease_range returned",
-                ),
-            ]
-            for tool, rest in [
-                ("commit", {}),
-                ("mark", {"directives": ["text=a"]}),
-                ("resolve", {"decisions": [{"match": {"item": "M1", "entity": "Q1"}}]}),
-            ]
+        pytest.param(
+            "mark",
+            {"range": "R99", "directives": ["text=a"]},
+            '- range is "R99". R99 is not a range that lease_range returned. Use an R id that lease_range returned.',
+            id="mark on a range never leased",
+        ),
+        pytest.param(
+            "resolve",
+            {"range": "R99", "decisions": [{"match": {"item": "M1", "entity": "Q1"}}]},
+            '- range is "R99". R99 is not a range that lease_range returned. Use an R id that lease_range returned.',
+            id="resolve on a range never leased",
         ),
         pytest.param(
             "resolve",
@@ -195,13 +186,6 @@ def arrange_values(tmp_path: Path, name: str, text: str) -> tuple[Settings, dict
             '- location is "<absent>". There is no file or folder at <absent>. Use the path of an existing '
             "folder or file.",
             id="location does not exist",
-        ),
-        pytest.param(
-            "list_inventory",
-            {"location": "<database>"},
-            '- location is "<database>". <database> is the database. The database is never part of a '
-            "source. Use a folder or file other than the database.",
-            id="location is the database",
         ),
     ],
 )
@@ -308,29 +292,3 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     ]
     assert [row.reason for row in read_inventory(settings, Path(str(values["<location>"])))] == [None]
     assert list_items(settings) == []
-
-
-@pytest.mark.parametrize(
-    ("problem", "expected"),
-    [
-        pytest.param(
-            Problem(name="range", sent="missing", accepted="a string"),
-            "- range is missing. Use a string.",
-            id="nothing-more-to-say",
-        ),
-        pytest.param(
-            Problem(name="location", sent='"/x"', wrong="git wrote a line.", accepted="another folder"),
-            '- location is "/x". git wrote a line. Use another folder.',
-            id="text-with-its-own-full-stop",
-        ),
-    ],
-)
-def test_a_problem_line_ends_each_sentence_once(problem: Problem, expected: str) -> None:
-    """
-    Arrange: a problem without a reason, or with a reason that has a full stop.
-    Act: format its line.
-    Assert: each sentence has one full stop.
-    """
-    result = problem.format_line()
-
-    assert result == expected

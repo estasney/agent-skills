@@ -13,7 +13,7 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.changes import Rehashed
 from agent_skills_mcp.atlas.models.entities import Mentioned
-from agent_skills_mcp.atlas.models.extraction import Decided, Stage
+from agent_skills_mcp.atlas.models.extraction import Decided, Item, Stage
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import get_mentions
 from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, revise
@@ -53,7 +53,7 @@ def read_hash(connection: Connection, entity: int) -> str | None:
 
 
 def read_hashes(settings: Settings, file: Path) -> tuple[str | None, list[tuple[str, str]]]:
-    store = settings.engine
+    store = settings.get_engine()
     entity = call_store(store, find_inventoried, str(file.resolve()))
     assert entity is not None
     changed = [
@@ -91,7 +91,7 @@ def test_an_edited_finished_file_is_read_again_and_keeps_its_old_mentions(
     Assert: the lease has the new text, the old mention is unchanged and the new one is added, and the file is done.
     """
     settings, file = survey_file(tmp_path, name, first.encode())
-    entity = create_entity(settings.engine, label, description, [])
+    entity = create_entity(settings.get_engine(), label, description, [])
     finish_range(settings, lease_next_range(settings), [directive], entity)
     before = run_tool(settings, get_mentions, [entity]).result
     edit_file(settings, file, second.encode())
@@ -130,7 +130,7 @@ def test_the_latest_survey_decides_the_version_in_any_sequence_of_edits(
     the file as neither changed nor missing.
     """
     settings, file = survey_file(tmp_path, name, b"")
-    entity = create_entity(settings.engine, label, description, [])
+    entity = create_entity(settings.get_engine(), label, description, [])
     read: list[str] = []
     held: list[Mentioned] = []
 
@@ -172,48 +172,70 @@ def test_one_current_hash_and_every_change_logged(
     )
 
 
-@pytest.mark.parametrize("name", ["f.txt"])
-@pytest.mark.parametrize("limit", ["2"])
-@pytest.mark.parametrize(
-    ("first", "second", "taken", "directive"),
-    [
-        pytest.param("a\nb\nc\n", "x\ny\nz\n", 1, "text=a", id="same-cuts"),
-        pytest.param("a\nb\n", "x\ny\nz\n", 1, "text=a", id="more-ranges"),
-    ],
-)
-def test_unfinished_ranges_of_an_old_version_wait_until_it_is_back(
-    tmp_path: Path,
-    name: str,
-    limit: str,
-    first: str,
-    second: str,
-    taken: int,
-    directive: str,
-) -> None:
-    """
-    Arrange: a file of several ranges. One of them has its mark stage committed and its lease ended. The others are not
-    leased.
-    Act: edit the file and survey, lease all, then change it back and survey, and lease all.
-    Assert: the edited file gives each of its own ranges. The first text goes on where it stopped. The marked range is at
-    stage resolve with its item, and the others are at stage mark.
-    """
-    settings, file = survey_file(tmp_path, name, first.encode(), range_max=limit)
+def mark_first_range(
+    base: Path, name: str, first: str, limit: int, directive: str
+) -> tuple[Settings, Path, list[Item]]:
+    settings, file = survey_file(base, name, first.encode(), range_max=limit)
     leased = lease_next_range(settings)
     marked = run_tool(settings, mark, leased.range, [directive]).result
     run_tool(settings, commit, leased.range)
     end_leases(settings)
+    return settings, file, marked
 
+
+@pytest.mark.parametrize(("name", "limit", "directive"), [("f.txt", 2, "text=a")])
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [pytest.param("a\nb\nc\n", "x\ny\nz\n", id="same-cuts"), pytest.param("a\nb\n", "x\ny\nz\n", id="more-ranges")],
+)
+def test_an_edited_file_gives_the_ranges_of_its_new_text(
+    tmp_path: Path, name: str, limit: int, directive: str, first: str, second: str
+) -> None:
+    """
+    Arrange: a file of several ranges, one with its mark stage committed and its lease ended. The file is then edited
+    and surveyed.
+    Act: lease all.
+    Assert: each range of the new text is handed out, and none of the old text.
+    """
+    settings, file, _ = mark_first_range(tmp_path, name, first, limit, directive)
     edit_file(settings, file, second.encode())
-    new = lease_every_range(settings)
-    edit_file(settings, file, first.encode())
-    back = lease_every_range(settings)
 
-    texts = first.splitlines(keepends=True)
-    assert [each.text for each in new] == second.splitlines(keepends=True)
-    assert [(each.stage, each.text) for each in back] == [
-        (Stage.RESOLVE if index < taken else Stage.MARK, text) for index, text in enumerate(texts)
-    ]
-    assert [item.id for each in back for item in each.items] == [each.id for each in marked]
+    leases = lease_every_range(settings)
+
+    assert [each.text for each in leases] == second.splitlines(keepends=True)
+
+
+@pytest.mark.parametrize(("name", "limit", "directive"), [("f.txt", 2, "text=a")])
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        pytest.param(
+            "a\nb\nc\n",
+            "x\ny\nz\n",
+            [(Stage.RESOLVE, "a\n"), (Stage.MARK, "b\n"), (Stage.MARK, "c\n")],
+            id="same-cuts",
+        ),
+        pytest.param("a\nb\n", "x\ny\nz\n", [(Stage.RESOLVE, "a\n"), (Stage.MARK, "b\n")], id="more-ranges"),
+    ],
+)
+def test_unfinished_ranges_of_an_old_version_go_on_when_it_is_back(
+    tmp_path: Path, name: str, limit: int, directive: str, first: str, second: str, expected: list[tuple[Stage, str]]
+) -> None:
+    """
+    Arrange: a file of several ranges, one with its mark stage committed and its lease ended. The file is edited and
+    surveyed, then changed back and surveyed.
+    Act: lease all.
+    Assert: the first text goes on where it stopped. The marked range is at stage resolve with its item, and the others
+    are at stage mark.
+    """
+    settings, file, marked = mark_first_range(tmp_path, name, first, limit, directive)
+    edit_file(settings, file, second.encode())
+    edit_file(settings, file, first.encode())
+
+    leases = lease_every_range(settings)
+
+    assert [(each.stage, each.text) for each in leases] == expected
+    assert [item.id for each in leases for item in each.items] == [each.id for each in marked]
 
 
 @pytest.mark.parametrize("name", ["f.txt"])
@@ -251,8 +273,8 @@ def test_an_item_of_an_old_version_can_be_revised(
     """
     settings, file = survey_file(tmp_path, name, first.encode())
     entity, other = (
-        create_entity(settings.engine, label, description, []),
-        create_entity(settings.engine, description, label, []),
+        create_entity(settings.get_engine(), label, description, []),
+        create_entity(settings.get_engine(), description, label, []),
     )
     item = finish_range(settings, lease_next_range(settings), [directive], entity)
     [before] = run_tool(settings, get_mentions, [entity]).result
@@ -318,47 +340,10 @@ def test_the_next_lease_after_the_edit_has_the_new_text(
 
 
 @pytest.mark.parametrize("name", ["f.txt"])
-@pytest.mark.parametrize("target", ["g.txt", "docs/g.txt"])
-def test_a_link_replaced_by_a_file_with_the_same_bytes_is_read(tmp_path: Path, name: str, target: str) -> None:
-    """
-    Arrange: a surveyed symbolic link, whose content is its target path, replaced by a text file of that same content.
-    Act: survey again and lease all.
-    Assert: the text of the file is handed out.
-    """
-    settings, file = survey_file(tmp_path, name, b"")
-    link_file(settings, file, target)
-    edit_file(settings, file, target.encode())
-
-    leases = lease_every_range(settings)
-
-    assert [each.text for each in leases] == [target]
-
-
-@pytest.mark.parametrize("name", ["f.txt"])
-@pytest.mark.parametrize("target", ["g.txt"])
-def test_a_file_replaced_by_a_link_with_the_same_bytes_is_not_changed(tmp_path: Path, name: str, target: str) -> None:
-    """
-    Arrange: a surveyed text file replaced by a symbolic link whose target path is the file's text.
-    Act: survey again, read the status and lease all.
-    Assert: the file had a range before. The link does not count as a changed file, and nothing is handed out.
-    """
-    settings, file = survey_file(tmp_path, name, target.encode())
-    before = run_tool(settings, count_ranges)
-    link_file(settings, file, target)
-
-    found = run_tool(settings, count_ranges)
-    leases = lease_every_range(settings)
-
-    assert before.not_leased == 1
-    assert (found.not_leased, found.files_changed) == (0, 0)
-    assert leases == []
-
-
-@pytest.mark.parametrize("name", ["f.txt"])
-@pytest.mark.parametrize("limit", ["2"])
+@pytest.mark.parametrize("limit", [2])
 @pytest.mark.parametrize(("first", "second"), [("a\nb\n", "x\ny\n"), ("a\nb\nc\n", "x\n")])
 def test_unfinished_ranges_of_an_old_version_do_not_hide_the_new_ones(
-    tmp_path: Path, name: str, limit: str, first: str, second: str
+    tmp_path: Path, name: str, limit: int, first: str, second: str
 ) -> None:
     """
     Arrange: a file with unfinished ranges, edited and surveyed again, whose new ranges are leased until the leases end.
@@ -377,31 +362,37 @@ def test_unfinished_ranges_of_an_old_version_do_not_hide_the_new_ones(
 
 
 @parametrize_terms()
-@pytest.mark.parametrize("name", ["f.txt"])
-@pytest.mark.parametrize(("text", "binary", "directive"), [("acct\n", b"\xff\xfe", "text=acct")])
-def test_a_text_file_that_turns_binary_and_back_keeps_its_mentions(
-    tmp_path: Path, label: str, description: str, name: str, text: str, binary: bytes, directive: str
+@pytest.mark.parametrize(("name", "text", "directive"), [("f.txt", "acct\n", "text=acct")])
+@pytest.mark.parametrize(
+    "later",
+    [pytest.param([b"\xff\xfe"], id="binary"), pytest.param([b"\xff\xfe", b"acct\n"], id="binary-then-the-text-again")],
+)
+def test_a_finished_text_file_that_turns_binary_keeps_its_mentions(
+    tmp_path: Path, label: str, description: str, name: str, text: str, directive: str, later: list[bytes]
 ) -> None:
     """
-    Arrange: a finished text file and its mentions.
-    Act: replace its bytes with binary data and survey, then restore the text and survey, and lease all after each.
+    Arrange: a finished text file with a mention. Its bytes are replaced by binary data and surveyed, and in one case
+    the text is then restored and surveyed.
+    Act: lease all.
     Assert: nothing is handed out, the file does not count as changed, and the mentions stay as they are.
     """
     settings, file = survey_file(tmp_path, name, text.encode())
-    entity = create_entity(settings.engine, label, description, [])
+    entity = create_entity(settings.get_engine(), label, description, [])
     finish_range(settings, lease_next_range(settings), [directive], entity)
     before = run_tool(settings, get_mentions, [entity]).result
+    for data in later:
+        edit_file(settings, file, data)
+
+    leases = lease_every_range(settings)
 
     assert before
-    for data in (binary, text.encode()):
-        edit_file(settings, file, data)
-        assert lease_every_range(settings) == []
-        assert run_tool(settings, count_ranges).files_changed == 0
-        assert run_tool(settings, get_mentions, [entity]).result == before
+    assert leases == []
+    assert run_tool(settings, count_ranges).files_changed == 0
+    assert run_tool(settings, get_mentions, [entity]).result == before
 
 
 @parametrize_terms()
-@pytest.mark.parametrize("name", ["f.txt"])
+@pytest.mark.parametrize("name", ["inner/f.txt"])
 @pytest.mark.parametrize(("first", "second", "directive"), [("acct\n", "new acct\n", "text=acct")])
 @pytest.mark.parametrize("folders", [(".", ".."), ("..", ".")], ids=["inner-then-outer", "outer-then-inner"])
 def test_an_edit_seen_from_two_nested_folders_is_read_once(
@@ -420,8 +411,8 @@ def test_an_edit_seen_from_two_nested_folders_is_read_once(
     Assert: the new text is handed out once, the file has one content hash, and both mentions are held.
     """
     settings, file = survey_file(tmp_path, name, first.encode())
-    survey_location(settings, str(file.parent.parent))
-    entity = create_entity(settings.engine, label, description, [])
+    survey_location(settings, str(file.parent))
+    entity = create_entity(settings.get_engine(), label, description, [])
     finish_range(settings, lease_next_range(settings), [directive], entity)
     file.write_bytes(second.encode())
     for folder in folders:

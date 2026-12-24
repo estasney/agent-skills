@@ -25,7 +25,7 @@ def tag_every_file(settings: Settings, location: Path) -> None:
         settings,
         tag_inventory,
         str(location),
-        [Tag(entry=each.entry, reason=next(iter(Reason))) for each in listed],
+        [Tag(entry=each.entry, reason=Reason.SOURCE) for each in listed],
     )
 
 
@@ -109,7 +109,7 @@ def test_a_lease_that_ends_while_the_call_waits_for_the_lock_is_refused(
     settings, _ = survey_files(tmp_path, contents)
     leased = lease_next_range(settings)
 
-    with ThreadPoolExecutor() as pool, settings.engine.connect() as other:
+    with ThreadPoolExecutor() as pool, settings.get_engine().connect() as other:
         held = other.begin()
         asked = watch_write_lock(other.engine)
         running = pool.submit(call, settings, leased.range, directive)

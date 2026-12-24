@@ -79,7 +79,7 @@ def test_the_export_command_writes_every_fact_of_a_file(
     and on a statement, with the file as source and the agent that recorded it. The top folder has its location.
     """
     settings, location = create_location(tmp_path.resolve(), {f"{folder}/{name}": text})
-    call_store(settings.engine, set_base, base)
+    call_store(settings.get_engine(), set_base, base)
     survey_location(settings, str(location))
     run_tool(settings, tag_inventory, str(location), [Tag(entry=f"{folder}/{name}", reason=reason)])
 
@@ -91,20 +91,19 @@ def test_the_export_command_writes_every_fact_of_a_file(
         path: graph.value(predicate=RDFS.label, object=Literal(str(path))) for path in (location, file.parent, file)
     }
     kinds = {kind: URIRef(f"{base}{kind}") for kind in Kind}
-    server = SERVER_AGENT
     assert read_facts(graph, base, URIRef(str(nodes[file]))) == {
-        Property.INSTANCE_OF: build_fact(kinds[Kind.FILE], file, server),
-        Property.PART_OF: build_fact(URIRef(str(nodes[file.parent])), file, server),
-        Property.PATH: build_fact(Literal(str(file), datatype=XSD.string), file, server),
+        Property.INSTANCE_OF: build_fact(kinds[Kind.FILE], file, SERVER_AGENT),
+        Property.PART_OF: build_fact(URIRef(str(nodes[file.parent])), file, SERVER_AGENT),
+        Property.PATH: build_fact(Literal(str(file), datatype=XSD.string), file, SERVER_AGENT),
         Property.CONTENT_HASH: build_fact(
-            Literal(sha256(text.encode()).hexdigest(), datatype=XSD.string), file, server
+            Literal(sha256(text.encode()).hexdigest(), datatype=XSD.string), file, SERVER_AGENT
         ),
         Property.INVENTORY_REASON: build_fact(Literal(reason.value, datatype=XSD.string), file, WORKER_AGENT),
     }
     assert read_facts(graph, base, URIRef(str(nodes[location]))) == {
-        Property.INSTANCE_OF: build_fact(kinds[Kind.DIRECTORY], location, server),
-        Property.PATH: build_fact(Literal(str(location), datatype=XSD.string), location, server),
-        Property.LOCATION: build_fact(Literal(location.as_uri(), datatype=XSD.string), location, server),
+        Property.INSTANCE_OF: build_fact(kinds[Kind.DIRECTORY], location, SERVER_AGENT),
+        Property.PATH: build_fact(Literal(str(location), datatype=XSD.string), location, SERVER_AGENT),
+        Property.LOCATION: build_fact(Literal(location.as_uri(), datatype=XSD.string), location, SERVER_AGENT),
     }
 
 
@@ -134,7 +133,7 @@ def test_any_label_and_description_survive_the_export(
     Act: export the database to Turtle and parse it again.
     Assert: the parse gives the same triples, with the label and the description unchanged.
     """
-    store = create_store(tmp_path_factory.mktemp("export")).engine
+    store = create_store(tmp_path_factory.mktemp("export")).get_engine()
     create_loose_entity(store, label, description)
     graph = call_store(store, build_graph)
 
@@ -145,11 +144,11 @@ def test_any_label_and_description_survive_the_export(
 
 
 def export_graph(settings: Settings) -> Graph:
-    return call_store(settings.engine, build_graph)
+    return call_store(settings.get_engine(), build_graph)
 
 
 def list_times(settings: Settings, base: str, path: Path) -> dict[Property, datetime]:
-    entity = call_store(settings.engine, find_inventoried, str(path.resolve()))
+    entity = call_store(settings.get_engine(), find_inventoried, str(path.resolve()))
     assert entity is not None
     graph = export_graph(settings)
     return {
@@ -181,7 +180,7 @@ def test_a_fact_whose_time_is_not_recorded_has_no_time_in_the_export(
     and its place as a location have no time.
     """
     settings, location = create_location(tmp_path, contents)
-    call_store(settings.engine, set_base, base)
+    call_store(settings.get_engine(), set_base, base)
     first = datetime.now(UTC)
     for each in order:
         survey_location(settings, str(location / each))
@@ -211,7 +210,7 @@ def test_a_fact_has_the_time_of_its_last_change_in_the_export(
     that of the tag.
     """
     settings, location = create_location(tmp_path, {})
-    call_store(settings.engine, set_base, base)
+    call_store(settings.get_engine(), set_base, base)
     first = datetime.now(UTC)
     for content in contents:
         write_files(location, {name: content})

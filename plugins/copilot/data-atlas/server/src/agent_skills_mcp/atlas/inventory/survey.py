@@ -26,7 +26,7 @@ type Known = Row[int, str, Kind, Reason | None, State | None, str | None]
 def survey_location(
     connection: Connection, agent: Agent, settings: Settings, location: Path, now: datetime
 ) -> inventory.Survey:
-    entries = list_entries(location, settings.database)
+    entries = list_entries(location)
     contents, closed = read_files(entries.files)
     kinds = list_kinds(location, entries, contents)
     unopened = sorted([*entries.unopened, *closed])

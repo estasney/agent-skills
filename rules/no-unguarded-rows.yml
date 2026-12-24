@@ -8,7 +8,6 @@ ignores:
   - catalog/skills/**
   - catalog/server/src/agent_skills_mcp/atlas/database/rows.py
   - catalog/server/src/agent_skills_mcp/atlas/database/migrations/**
-  - tests/atlas/test_structure.py
 rule:
   kind: call
   all:

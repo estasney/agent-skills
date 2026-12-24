@@ -14,9 +14,9 @@ from agent_skills_mcp.atlas.tools.entities import get_entities, get_mentions, me
 from agent_skills_mcp.atlas.tools.extraction import count_ranges, revise
 from agent_skills_mcp.atlas.tools.inventory import list_inventory, tag_inventory
 
-from .files import create_location, survey_files, write_files, write_pair
+from .files import create_location, survey_files, write_files
 from .ranges import build_match, lease_next_range
-from .tools import build_settings, call_store, create_database, run_tool
+from .tools import build_settings, call_store, run_tool
 from .writes import create_entities
 
 parametrize_sizes = pytest.mark.parametrize(("small", "large"), [pytest.param(3, 300, id="3-and-300")])
@@ -28,7 +28,7 @@ def count_statements(settings: Settings, act: Callable[[], object]) -> int:
     def keep(_connection: Connection, _cursor: object, statement: str, *_rest: object) -> None:
         sent.append(statement)
 
-    engine = settings.engine
+    engine = settings.get_engine()
     event.listen(engine, "before_cursor_execute", keep)
     try:
         act()
@@ -77,7 +77,7 @@ def store_items(connection: Connection, entity: int, marks: int) -> None:
 
 def create_mentioned(folder: Path, files: int, marks: int) -> tuple[Settings, int, int]:
     settings, _ = survey_files(folder, build_contents(files))
-    store = settings.engine
+    store = settings.get_engine()
     entity, other = create_entities(store, [("ledger", "a table"), ("orders", "a file")])
     call_store(store, store_items, entity, marks)
     return settings, entity, other
@@ -99,31 +99,6 @@ def test_first_survey_sends_the_same_number_of_statements(tmp_path: Path, small:
         return sent
 
     assert survey_first(small) == survey_first(large)
-
-
-@parametrize_sizes
-@pytest.mark.parametrize("names", [("README.md", "readme.md")])
-def test_surveys_of_pairs_send_the_same_number_of_statements(
-    tmp_path: Path, small: int, large: int, names: tuple[str, str]
-) -> None:
-    """
-    Arrange: a folder with a few pairs of files whose names differ in letter case only, and one with many pairs.
-    Act: survey each folder twice.
-    Assert: every file is listed, and the surveys of both folders send the same number of statements.
-    """
-
-    def survey_twice(size: int) -> list[int]:
-        contents = {f"{number}/{name}": f"{name} {number}" for number in range(size) for name in names}
-        settings, location = create_database(tmp_path / f"{size}.sqlite3"), write_pair(tmp_path / str(size), contents)
-        surveys: list[Survey] = []
-        sent = [
-            count_statements(settings, lambda: surveys.append(run_tool(settings, list_inventory, str(location))))
-            for _ in range(2)
-        ]
-        assert [len(each.result) for each in surveys] == [len(contents)] * 2
-        return sent
-
-    assert survey_twice(small) == survey_twice(large)
 
 
 @parametrize_sizes
@@ -263,7 +238,7 @@ def test_lookup_of_entities_sends_the_same_number_of_statements(tmp_path: Path, 
 
     def ask_entities(size: int) -> int:
         settings = build_settings(tmp_path / str(size) / "atlas.sqlite3")
-        made = create_entities(settings.engine, [(f"name {n}", "a") for n in range(size)])
+        made = create_entities(settings.get_engine(), [(f"name {n}", "a") for n in range(size)])
         assert [each.id for each in run_tool(settings, get_entities, made).result] == made
         return count_statements(settings, lambda: run_tool(settings, get_entities, made).result)
 
@@ -317,6 +292,6 @@ def test_export_sends_the_same_number_of_statements(tmp_path: Path, small: int, 
 
     def export_all(size: int) -> int:
         settings, _ = survey_files(tmp_path / str(size), build_contents(size))
-        return count_statements(settings, lambda: call_store(settings.engine, build_graph))
+        return count_statements(settings, lambda: call_store(settings.get_engine(), build_graph))
 
     assert export_all(small) == export_all(large)

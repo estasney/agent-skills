@@ -8,18 +8,23 @@ from fastmcp.tools.function_tool import FunctionTool
 from pydantic import BaseModel, TypeAdapter
 
 
-def require_row_model(return_type: object) -> type[BaseModel]:
+def row_model(return_type: object) -> type[BaseModel]:
     if get_origin(return_type) is list:
         (item,) = get_args(return_type)
         if isinstance(item, type) and issubclass(item, BaseModel):
             return item
-    raise TypeError(f"build_table_tool requires a list[BaseModel] return annotation, got {return_type!r}")
+    raise TypeError(f"table_tool requires a list[BaseModel] return annotation, got {return_type!r}")
 
 
-def require_record_model(return_type: object) -> type[BaseModel]:
+def check_lines(return_type: object) -> None:
+    if return_type != list[str]:
+        raise TypeError(f"lines_tool requires a list[str] return annotation, got {return_type!r}")
+
+
+def record_model(return_type: object) -> type[BaseModel]:
     if isinstance(return_type, type) and issubclass(return_type, BaseModel):
         return return_type
-    raise TypeError(f"build_record_tool requires a BaseModel return annotation, got {return_type!r}")
+    raise TypeError(f"record_tool requires a BaseModel return annotation, got {return_type!r}")
 
 
 def render_cell(value: object) -> str:
@@ -33,6 +38,7 @@ def render_cell(value: object) -> str:
 
 
 def render_table(model: type[BaseModel], rows: Iterable[BaseModel], max_width: int = 60) -> str:
+    """Columns padded to their widest cell, two spaces apart, like ``docker ps``. Cells wider than max_width are cut."""
     columns = list(model.model_json_schema(mode="serialization")["properties"])
     grid = [columns]
     for row in rows:
@@ -48,14 +54,19 @@ def indent(text: str) -> str:
     return "\n".join(f"  {line}" if line else line for line in text.splitlines())
 
 
+def render_records(records: Iterable[BaseModel]) -> str:
+    return "\n\n".join(render_record(record) for record in records)
+
+
 def render_record(record: BaseModel) -> str:
+    """One ``field: value`` line per field. Nested models and multi-line text go indented under the field name."""
     lines: list[str] = []
     dumped = record.model_dump(mode="json")
     for field in dumped:
         match getattr(record, field):
             case [BaseModel(), *_] as models:
                 lines.append(f"{field}:")
-                lines.append(indent("\n\n".join(render_record(each) for each in models)))
+                lines.append(indent(render_records(models)))
             case BaseModel() as model:
                 lines.append(f"{field}:")
                 lines.append(indent(render_record(model)))
@@ -68,6 +79,8 @@ def render_record(record: BaseModel) -> str:
 
 
 class TextTool(FunctionTool):
+    """Sends the validated result as text content only, without declaring an output schema."""
+
     def render(self, value: object) -> str:
         raise NotImplementedError
 
@@ -77,7 +90,12 @@ class TextTool(FunctionTool):
 
 class TableTool(TextTool):
     def render(self, value: object) -> str:
-        return render_table(require_row_model(self.return_type), TypeAdapter(list[BaseModel]).validate_python(value))
+        return render_table(row_model(self.return_type), TypeAdapter(list[BaseModel]).validate_python(value))
+
+
+class LinesTool(TextTool):
+    def render(self, value: object) -> str:
+        return "\n".join(TypeAdapter(list[str]).validate_python(value))
 
 
 class RecordTool(TextTool):
@@ -85,17 +103,34 @@ class RecordTool(TextTool):
         return render_record(TypeAdapter(BaseModel).validate_python(value))
 
 
-def build_plain_tool(fn: Callable[..., object]) -> FunctionTool:
+class RecordsTool(TextTool):
+    def render(self, value: object) -> str:
+        return "\n\n".join(render_record(record) for record in TypeAdapter(list[BaseModel]).validate_python(value))
+
+
+def plain_tool(fn: Callable[..., object]) -> FunctionTool:
     return FunctionTool.from_function(fn)
 
 
-def build_table_tool(fn: Callable[..., object]) -> FunctionTool:
+def table_tool(fn: Callable[..., object]) -> FunctionTool:
     tool = TableTool.from_function(fn, output_schema=None)
-    require_row_model(tool.return_type)
+    row_model(tool.return_type)
     return tool
 
 
-def build_record_tool(fn: Callable[..., object]) -> FunctionTool:
+def lines_tool(fn: Callable[..., object]) -> FunctionTool:
+    tool = LinesTool.from_function(fn, output_schema=None)
+    check_lines(tool.return_type)
+    return tool
+
+
+def record_tool(fn: Callable[..., object]) -> FunctionTool:
     tool = RecordTool.from_function(fn, output_schema=None)
-    require_record_model(tool.return_type)
+    record_model(tool.return_type)
+    return tool
+
+
+def records_tool(fn: Callable[..., object]) -> FunctionTool:
+    tool = RecordsTool.from_function(fn, output_schema=None)
+    row_model(tool.return_type)
     return tool

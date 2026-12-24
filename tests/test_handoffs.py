@@ -14,8 +14,8 @@ from agent_skills_mcp.models.names import ProjectName, Slug
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
 
-@pytest.fixture(name="store")
-def create_store(tmp_path: Path) -> HandoffStore:
+@pytest.fixture
+def store(tmp_path: Path) -> HandoffStore:
     return HandoffStore(tmp_path / "handoffs")
 
 
@@ -148,7 +148,7 @@ def test_tools_round_trip(call_tool: ToolCaller) -> None:
             {"project_dir": "/work/repo", "name": "20261201T093000-missing"},
             "No handoff named '20261201T093000-missing'",
         ),
-        ({"project_dir": "/work/repo", "name": "20261201T093000-broken"}, "could not be read"),
+        ({"project_dir": "/work/repo", "name": "20261201T093000-broken"}, "Could not read handoff"),
         ({"project_dir": "/work/repo", "name": "../20261201T093000-x"}, "must be a handoff name"),
         ({"project_dir": "/", "name": "20261201T093000-x"}, "directory name"),
     ],

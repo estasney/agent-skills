@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_skills_mcp.atlas.models.inventory import Checked
 from agent_skills_mcp.atlas.settings import Settings
 
 from .tools import build_settings, survey_location
@@ -48,12 +49,5 @@ def run_git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
-def block_read(file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    read_bytes = Path.read_bytes
-
-    def refuse(path: Path) -> bytes:
-        if path == file:
-            raise PermissionError(path)
-        return read_bytes(path)
-
-    monkeypatch.setattr(Path, "read_bytes", refuse)
+def build_checked(missing: list[str], unopened: list[str], extra: list[str]) -> Checked:
+    return Checked(done=not missing, missing=missing, extra=extra, repeated=[], unopened=unopened)

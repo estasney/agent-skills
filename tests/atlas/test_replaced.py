@@ -14,13 +14,13 @@ from agent_skills_mcp.atlas.inventory import git
 from agent_skills_mcp.atlas.models.changes import Body, KindChanged
 from agent_skills_mcp.atlas.models.entities import Found
 from agent_skills_mcp.atlas.models.extraction import NothingLeft, Stage
-from agent_skills_mcp.atlas.models.inventory import Checked, Kind, Reason, Row, Tag
+from agent_skills_mcp.atlas.models.inventory import Kind, Reason, Row, Tag
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import edit_entity, get_entities, get_mentions
 from agent_skills_mcp.atlas.tools.extraction import count_ranges, lease_range, mark
 from agent_skills_mcp.atlas.tools.inventory import list_inventory, tag_inventory
 
-from .files import survey_files, write_files
+from .files import build_checked, survey_files, write_files
 from .ranges import finish_range, lease_next_range
 from .reads import find_inventoried, read_history
 from .tools import build_settings, call_store, run_tool, survey_location, watch_write_lock
@@ -55,14 +55,14 @@ def find_kind(content: Content) -> Kind:
 
 
 def find_entity(settings: Settings, path: Path) -> int:
-    store = settings.engine
+    store = settings.get_engine()
     found = call_store(store, find_inventoried, str(path.resolve()))
     assert found is not None
     return found
 
 
 def read_bodies(settings: Settings, entity: int) -> list[Body]:
-    return call_store(settings.engine, read_history, entity)
+    return call_store(settings.get_engine(), read_history, entity)
 
 
 def read_kind(connection: Connection, entity: int) -> tuple[Kind, bool, str]:
@@ -81,15 +81,6 @@ def read_aliases(settings: Settings, entity: int) -> list[str]:
             return held
 
 
-def build_reply(missing: list[str]) -> Checked:
-    return Checked(done=not missing, missing=missing, extra=[], repeated=[], unopened=[])
-
-
-def parametrize_lister(name: str) -> pytest.MarkDecorator:
-    return pytest.mark.parametrize("lister", [name])
-
-
-@parametrize_lister(git.find_listing.__name__)
 @pytest.mark.parametrize(
     ("files", "ignored", "expected", "blocked", "limit"),
     [
@@ -101,7 +92,6 @@ def parametrize_lister(name: str) -> pytest.MarkDecorator:
 def test_an_older_listing_never_replaces_a_newer_one(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    lister: str,
     files: dict[str, str],
     ignored: dict[str, str],
     expected: list[str],
@@ -124,13 +114,13 @@ def test_an_older_listing_never_replaces_a_newer_one(
             assert released.wait(limit)
         return found
 
-    monkeypatch.setattr(git, lister, hold_listing)
+    monkeypatch.setattr(git, "find_listing", hold_listing)
     with ThreadPoolExecutor() as running:
         first = running.submit(partial(run_tool, settings, list_inventory), str(repo))
         try:
             started = listed.wait(limit)
             write_files(repo, ignored)
-            asked = watch_write_lock(settings.engine)
+            asked = watch_write_lock(settings.get_engine())
             second = running.submit(partial(run_tool, settings, list_inventory), str(repo))
             asked_second = asked.wait(limit)
             waiting = wait([second], timeout=blocked).not_done
@@ -142,7 +132,7 @@ def test_an_older_listing_never_replaces_a_newer_one(
     assert started
     assert asked_second
     assert waiting == {second}
-    assert run_tool(settings, tag_inventory, str(repo), []) == build_reply(expected)
+    assert run_tool(settings, tag_inventory, str(repo), []) == build_checked(expected, [], [])
 
 
 @pytest.mark.parametrize(
@@ -186,7 +176,7 @@ def test_a_path_that_changes_kind_keeps_its_entity_and_history(
     assert find_entity(settings, path) == entity
     assert read_aliases(settings, entity) == sorted([alias, name])
     assert [(each.before, each.after) for each in changed] == list(pairwise(kinds))
-    assert call_store(settings.engine, read_kind, entity) == (
+    assert call_store(settings.get_engine(), read_kind, entity) == (
         kinds[-1],
         kinds[-1] == Kind.FILE,
         f"{kinds[-1]} in the inventory",
@@ -206,7 +196,7 @@ def create_half_finished_file(
     settings, repo = survey_files(base, {f"{name}/{each}": found for each, found in folder.items()}, range_max=limit)
     replace_path(repo / name, text)
     survey_location(settings, str(repo))
-    entity = create_entity(settings.engine, label, description, [])
+    entity = create_entity(settings.get_engine(), label, description, [])
     finish_range(settings, lease_next_range(settings), [directive], entity)
     return settings, repo, entity
 
@@ -307,7 +297,7 @@ def test_a_location_that_changes_kind_asks_only_for_what_is_there(
     rows = survey_location(settings, str(location)).result
 
     assert rows == [Row(entry=entry) for entry in listed]
-    assert run_tool(settings, tag_inventory, str(location), []) == build_reply(listed)
+    assert run_tool(settings, tag_inventory, str(location), []) == build_checked(listed, [], [])
 
 
 @parametrize_kind_changes()
@@ -325,20 +315,31 @@ def test_tags_for_a_location_that_changed_kind_complete_the_inventory(
 
     reply = run_tool(settings, tag_inventory, str(location), [Tag(entry=entry, reason=reason) for entry in listed])
 
-    assert reply == build_reply([])
+    assert reply == build_checked([], [], [])
 
 
-@pytest.mark.parametrize(("name", "text", "directive"), [("gone.txt", "acct\n", "text=acct")])
-@pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
+def parametrize_finished_files() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("name", "text", "directive", "label", "description"),
+        [("gone.txt", "acct\n", "text=acct", "ledger", "table of postings")],
+    )
+
+
+def finish_untagged_file(
+    base: Path, name: str, text: str, directive: str, label: str, description: str
+) -> tuple[Settings, Path, int, int]:
+    settings, repo = survey_files(base, {name: text})
+    entity = create_entity(settings.get_engine(), label, description, [])
+    finish_range(settings, lease_next_range(settings), [directive], entity)
+    return settings, repo, entity, find_entity(settings, repo / name)
+
+
+@parametrize_finished_files()
 @pytest.mark.parametrize(
-    ("others", "ignored", "expected"),
-    [
-        pytest.param({"a.py": "a"}, {}, ["a.py"], id="deleted"),
-        pytest.param({}, {}, [], id="deleted-folder-is-empty"),
-        pytest.param({"a.py": "a"}, {".gitignore": "gone.txt\n"}, [".gitignore", "a.py"], id="newly-ignored"),
-    ],
+    ("others", "expected"),
+    [pytest.param({"a.py": "a"}, ["a.py"], id="beside-another"), pytest.param({}, [], id="folder-is-empty")],
 )
-def test_a_file_that_left_the_listing_is_not_asked_for_and_keeps_its_records(
+def test_a_deleted_file_is_not_asked_for_and_keeps_its_records(
     tmp_path: Path,
     name: str,
     text: str,
@@ -346,57 +347,107 @@ def test_a_file_that_left_the_listing_is_not_asked_for_and_keeps_its_records(
     label: str,
     description: str,
     others: dict[str, str],
-    ignored: dict[str, str],
     expected: list[str],
 ) -> None:
     """
-    Arrange: a surveyed folder with an untagged, finished file that has a mention.
-    Act: delete the file, or ignore it, and survey again.
-    Assert: tag_inventory no longer asks for it. Its history and its mention are unchanged. Status counts it as missing
-    only when it is not on disk.
+    Arrange: a surveyed folder with an untagged, finished file that has a mention, and the file is then deleted.
+    Act: survey again.
+    Assert: tag_inventory no longer asks for it. Its history and its mention are unchanged. Status counts it as missing.
     """
-    settings, repo = survey_files(tmp_path, {name: text})
-    entity = create_entity(settings.engine, label, description, [])
-    finish_range(settings, lease_next_range(settings), [directive], entity)
-    file = find_entity(settings, repo / name)
+    settings, repo, entity, file = finish_untagged_file(tmp_path, name, text, directive, label, description)
     mentions = run_tool(settings, get_mentions, [entity]).result
     history = read_bodies(settings, file)
-    write_files(repo, {**others, **ignored})
-    if not ignored:
-        (repo / name).unlink()
+    write_files(repo, others)
+    (repo / name).unlink()
 
     survey_location(settings, str(repo))
 
-    assert run_tool(settings, tag_inventory, str(repo), []) == build_reply(expected)
+    assert run_tool(settings, tag_inventory, str(repo), []) == build_checked(expected, [], [])
     assert mentions
     assert run_tool(settings, get_mentions, [entity]).result == mentions
     assert history
     assert read_bodies(settings, file) == history
-    assert run_tool(settings, count_ranges).files_missing == int(not ignored)
+    assert run_tool(settings, count_ranges).files_missing == 1
 
 
-@pytest.mark.parametrize(("files", "gone", "reason"), [({"a.py": "a", "b.py": "b"}, "b.py", Reason.SOURCE)])
-def test_a_file_that_comes_back_is_asked_for_again_or_keeps_its_reason(
+@parametrize_finished_files()
+@pytest.mark.parametrize(("rules", "expected"), [({".gitignore": "gone.txt\n"}, [".gitignore"])])
+def test_a_newly_ignored_file_is_not_asked_for_and_keeps_its_records(
+    tmp_path: Path,
+    name: str,
+    text: str,
+    directive: str,
+    label: str,
+    description: str,
+    rules: dict[str, str],
+    expected: list[str],
+) -> None:
+    """
+    Arrange: a surveyed folder with an untagged, finished file that has a mention, and a new .gitignore that names it.
+    Act: survey again.
+    Assert: tag_inventory no longer asks for it. Its history and its mention are unchanged. Status does not count it as
+    missing.
+    """
+    settings, repo, entity, file = finish_untagged_file(tmp_path, name, text, directive, label, description)
+    mentions = run_tool(settings, get_mentions, [entity]).result
+    history = read_bodies(settings, file)
+    write_files(repo, rules)
+
+    survey_location(settings, str(repo))
+
+    assert run_tool(settings, tag_inventory, str(repo), []) == build_checked(expected, [], [])
+    assert mentions
+    assert run_tool(settings, get_mentions, [entity]).result == mentions
+    assert history
+    assert read_bodies(settings, file) == history
+    assert run_tool(settings, count_ranges).files_missing == 0
+
+
+def parametrize_returned_files() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(("files", "gone", "reason"), [({"a.py": "a", "b.py": "b"}, "b.py", Reason.SOURCE)])
+
+
+def bring_back_file(
+    base: Path, files: dict[str, str], gone: str, tagged: list[str], reason: Reason
+) -> tuple[Settings, Path]:
+    settings, repo = survey_files(base, files)
+    run_tool(settings, tag_inventory, str(repo), [Tag(entry=entry, reason=reason) for entry in tagged])
+    (repo / gone).unlink()
+    survey_location(settings, str(repo))
+    write_files(repo, files)
+    return settings, repo
+
+
+@parametrize_returned_files()
+def test_an_untagged_file_that_comes_back_is_asked_for_again(
     tmp_path: Path, files: dict[str, str], gone: str, reason: Reason
 ) -> None:
     """
-    Arrange: a surveyed folder whose files are tagged, except one that is deleted and surveyed as gone.
-    Act: bring the file back and survey, tag it, then delete it, survey, bring it back and survey once more.
-    Assert: it is asked for the first time it is back, and not the second time, because its reason stayed.
+    Arrange: a surveyed folder whose files are tagged, except one that was deleted, surveyed as gone and brought back.
+    Act: survey again.
+    Assert: the survey asks for that file.
     """
-    settings, repo = survey_files(tmp_path, files)
-    run_tool(settings, tag_inventory, str(repo), [Tag(entry=entry, reason=reason) for entry in files if entry != gone])
-    asks: list[list[Row]] = []
+    settings, repo = bring_back_file(tmp_path, files, gone, [entry for entry in files if entry != gone], reason)
 
-    for _ in files:
-        (repo / gone).unlink()
-        assert survey_location(settings, str(repo)).result == []
-        assert run_tool(settings, tag_inventory, str(repo), []) == build_reply([])
-        write_files(repo, files)
-        asks.append(survey_location(settings, str(repo)).result)
-        run_tool(settings, tag_inventory, str(repo), [Tag(entry=row.entry, reason=reason) for row in asks[-1]])
+    asked = survey_location(settings, str(repo)).result
 
-    assert asks == [[Row(entry=gone)], []]
+    assert asked == [Row(entry=gone)]
+
+
+@parametrize_returned_files()
+def test_a_tagged_file_that_comes_back_keeps_its_reason(
+    tmp_path: Path, files: dict[str, str], gone: str, reason: Reason
+) -> None:
+    """
+    Arrange: a surveyed folder whose files are all tagged, and one was deleted, surveyed as gone and brought back.
+    Act: survey again.
+    Assert: the survey asks for nothing, because the reason stayed.
+    """
+    settings, repo = bring_back_file(tmp_path, files, gone, list(files), reason)
+
+    asked = survey_location(settings, str(repo)).result
+
+    assert asked == []
 
 
 def parametrize_inner_folders() -> pytest.MarkDecorator:
@@ -427,8 +478,8 @@ def test_a_survey_of_the_outer_folder_counts_for_the_inner_one(
 
     survey_location(settings, str(repo))
 
-    assert run_tool(settings, tag_inventory, str(repo / inner), []) == build_reply(
-        [entry for entry in listed if entry != gone]
+    assert run_tool(settings, tag_inventory, str(repo / inner), []) == build_checked(
+        [entry for entry in listed if entry != gone], [], []
     )
 
 
@@ -445,8 +496,8 @@ def test_a_survey_of_the_inner_folder_replaces_its_listing(
 
     survey_location(settings, str(repo / inner))
 
-    assert run_tool(settings, tag_inventory, str(repo / inner), []) == build_reply(
-        [entry for entry in listed if entry != gone]
+    assert run_tool(settings, tag_inventory, str(repo / inner), []) == build_checked(
+        [entry for entry in listed if entry != gone], [], []
     )
 
 
@@ -495,25 +546,4 @@ def test_a_range_held_while_its_file_turns_into_a_folder_goes_on_when_the_file_i
 
     [item] = run_tool(settings, mark, held, [directive]).result
 
-    assert "".join(item.quotes) in directive
-
-
-@pytest.mark.parametrize(("files", "database"), [({"a.py": "a", "b/c.py": "c"}, "b/atlas.sqlite3")])
-def test_an_open_database_in_the_location_is_never_listed(tmp_path: Path, files: dict[str, str], database: str) -> None:
-    """
-    Arrange: a folder that holds the database, whose open engine keeps its side files on disk.
-    Act: survey the folder twice, before and after the database exists, and ask with tag_inventory after each.
-    Assert: neither the surveys nor tag_inventory name the database or its side files.
-    """
-    repo = tmp_path / "repo"
-    write_files(repo, files)
-    settings = build_settings(repo / database)
-    first = survey_location(settings, str(repo)).result
-    asks = [run_tool(settings, tag_inventory, str(repo), [])]
-    side = sorted(path.name for path in settings.database.parent.glob(f"{settings.database.name}-*"))
-    second = survey_location(settings, str(repo)).result
-    asks.append(run_tool(settings, tag_inventory, str(repo), []))
-
-    assert side
-    assert first == second == [Row(entry=entry) for entry in files]
-    assert asks == [build_reply(list(files))] * len(asks)
+    assert item.quotes == [directive.removeprefix("text=")]

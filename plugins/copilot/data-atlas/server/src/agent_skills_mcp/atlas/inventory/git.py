@@ -1,9 +1,7 @@
-import os
 import subprocess
 import tempfile
 from pathlib import Path
 
-from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.base import Closed
 
 
@@ -16,51 +14,23 @@ class Listing(Closed):
 
 def run_git(location: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        [
-            "git",
-            "-c",
-            f"core.excludesFile={os.devnull}",
-            *[arg for folder in (location, *location.parents) for arg in ("-c", f"safe.directory={folder}")],
-            "-C",
-            str(location),
-            *args,
-        ],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        check=False,
-        env={
-            **{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
-            "LC_ALL": "C",
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_NOSYSTEM": "1",
-        },
+        ["git", "-C", str(location), *args], stdin=subprocess.DEVNULL, capture_output=True, check=False
     )
 
 
-def read_git_output(location: Path, *args: str) -> bytes:
-    match run_git(location, *args):
-        case subprocess.CompletedProcess(returncode=0, stdout=out):
-            return out
-        case done:
-            raise Refusal(
-                "location",
-                f"git ended with exit code {done.returncode} for {location} and wrote {done.stderr.decode().strip()}",
-                "a folder that git can read",
-            )
-
-
 def read_names(location: Path, *args: str) -> list[str]:
-    return [name for name in read_git_output(location, *args).decode().split("\0") if name]
+    done = run_git(location, *args)
+    done.check_returncode()
+    return [name for name in done.stdout.decode().split("\0") if name]
 
 
 def read_listing(location: Path, top: Path, *options: str) -> Listing:
-    rules = "--exclude-per-directory=.gitignore"
-    others = read_names(location, *options, "ls-files", "-z", "--others", rules)
+    others = read_names(location, *options, "ls-files", "-z", "--others", "--exclude-standard")
     tracked = [
         (entry.partition(" ")[0], entry.partition("\t")[2])
         for entry in read_names(location, *options, "ls-files", "-z", "--stage")
     ]
-    ignored = read_names(top, *options, "ls-files", "-z", "--others", "--ignored", "--directory", rules)
+    ignored = read_names(top, *options, "ls-files", "-z", "--others", "--ignored", "--directory", "--exclude-standard")
     return Listing(
         top=top,
         files=frozenset({*(name for name in others if not name.endswith("/")), *(name for _, name in tracked)}),
@@ -76,7 +46,7 @@ def read_listing(location: Path, top: Path, *options: str) -> Listing:
 
 def read_folder_listing(location: Path) -> Listing:
     with tempfile.TemporaryDirectory() as scratch:
-        read_git_output(Path(scratch), "init", "-q", "--bare", ".")
+        run_git(Path(scratch), "init", "-q", "--bare", ".").check_returncode()
         return read_listing(location, location, f"--git-dir={scratch}", f"--work-tree={location}")
 
 

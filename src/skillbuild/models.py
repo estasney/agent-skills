@@ -1,3 +1,5 @@
+import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -5,7 +7,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
 from agent_skills_mcp.models.settings import UserSettings
-from agent_skills_mcp.settings import ToolGroup
+from agent_skills_mcp.settings import ResultLimit, ToolGroup
 
 
 class Strict(BaseModel):
@@ -18,15 +20,11 @@ class Author(Strict):
 
 
 class Marketplace(Strict):
-    """The marketplace in `catalog/marketplace.yaml`. It lists every plugin and has what the plugins share."""
+    """`catalog/marketplace.yaml`: the marketplace that lists every plugin, and what its plugins share."""
 
     name: str = Field(description="Marketplace name in every marketplace file")
     homepage: str
     author: Author
-
-
-class GroupFiles(Strict):
-    folder: Path = Field(description="Folder that only plugins with the group get, relative to `catalog/server`")
 
 
 class ServerUse(Strict):
@@ -34,7 +32,7 @@ class ServerUse(Strict):
 
 
 class Plugin(Strict):
-    """One plugin of the marketplace, from `catalog/plugins/<name>.yaml`."""
+    """`catalog/plugins/<name>.yaml`: one plugin in the marketplace."""
 
     name: str = Field(description="Plugin name in its manifest and in every marketplace file")
     version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
@@ -52,18 +50,14 @@ class Plugin(Strict):
     @model_validator(mode="after")
     def check_user_settings(self) -> "Plugin":
         if unknown := set(self.user_settings) - set(UserSettings.model_fields):
-            raise ValueError(f"No user setting is named {', '.join(sorted(unknown))}")
+            raise ValueError(f"unknown user settings: {', '.join(sorted(unknown))}")
         if self.user_settings and self.server is None:
             raise ValueError("user_settings needs server")
         return self
 
 
 class ServerHooks(Strict):
-    source: Path = Field(
-        description="Template of the hooks file in this harness's own format, relative to `catalog/`. "
-        "`sync_command` holds the words of the command that installs the server. The server folder follows them."
-    )
-    sync_seconds: PositiveInt = Field(default=300, description="Longest time that the install may take")
+    source: Path = Field(description="Hooks file in this harness's own format, relative to `catalog/`")
     manifest_field: str | None = Field(
         default=None,
         description="Manifest key that points at `hooks/hooks.json`, for a harness that does not find it there itself",
@@ -74,8 +68,8 @@ class Variables(Strict):
     """Template variables. Every harness must set every one."""
 
     plugin_root: str = Field(description="Variable that holds the installed plugin directory in MCP config")
-    skill_dir_note: str | None = Field(
-        description="Sentence that explains a placeholder in `script`, or null when the harness expands the path"
+    skill_dir_note: str = Field(
+        description="Sentence that explains a placeholder in `script`, or empty when the harness expands the path"
     )
     tool_prefix: str = Field(
         description="Prefix of a plugin's MCP tool names in tool permissions and in a subagent's tool list. "
@@ -103,10 +97,9 @@ class ModelTiers(Strict):
     mid: str = Field(description="Model for subagents that write from extracted facts")
     top: str = Field(description="Model for subagents that verify the work of the other tiers")
     small_batch_tokens: PositiveInt = Field(
-        description="Estimated tokens of file text that one small-model subagent reads in one batch. "
-        "Start with the most prompt tokens that the small model bills at its base rate. "
-        "Use its context window instead when it has no higher rate. "
-        "Then subtract the subagent's own system prompt, tool definitions and messages."
+        description="Estimated tokens of file text that one small-model subagent reads in one batch: the most "
+        "prompt tokens the small model bills at its base rate, or its context window if it has no higher rate, "
+        "less the subagent's own system prompt, tool definitions and messages"
     )
 
 
@@ -122,7 +115,7 @@ class AgentLayout(Strict):
 
 
 class Harness(Strict):
-    """What one harness gets and where its files go, from `catalog/harnesses/<name>.yaml`."""
+    """`catalog/harnesses/<name>.yaml`: what one harness gets and where its files go."""
 
     name: str = Field(description="Value of the `harness` template variable")
     plugins_dir: Path = Field(
@@ -139,6 +132,12 @@ class Harness(Strict):
     )
     agents: AgentLayout = Field(description="Where subagent files go and which model each tier runs on")
     user_config: UserConfig | None = None
+    result_limits: list[ResultLimit] = Field(
+        min_length=1,
+        description="The harness's documented limits on one text tool result, each with the environment variable "
+        "that changes it, if any. The server reads that variable at run time and pages long results to fit every "
+        "limit.",
+    )
     variables: Variables
 
 
@@ -148,12 +147,41 @@ class McpServer(Strict):
     args: list[str] = Field(
         default_factory=list,
         description="`{plugin_root}` becomes the harness's `plugin_root` variable. "
-        "`{tool_groups}` becomes the plugin's tool groups, separated by commas.",
+        "`{tool_groups}` becomes the plugin's tool groups, separated by commas. "
+        "`{result_limits}` becomes the harness's result limits as JSON.",
     )
+    env: dict[str, str] = Field(default_factory=dict, description="Takes the same placeholders as `args`")
+
+    def build_manifest_entry(
+        self,
+        plugin_root: str,
+        tool_groups: list[ToolGroup],
+        result_limits: list[ResultLimit],
+        extra_env: Mapping[str, str],
+    ) -> dict[str, object]:
+        limits = json.dumps([limit.model_dump(mode="json", exclude_none=True) for limit in result_limits])
+
+        def expand(text: str) -> str:
+            return (
+                text.replace("{plugin_root}", plugin_root)
+                .replace("{tool_groups}", ",".join(tool_groups))
+                .replace("{result_limits}", limits)
+            )
+
+        return {
+            "type": self.type,
+            "command": self.command,
+            "args": [expand(arg) for arg in self.args],
+            **(
+                {"env": env}
+                if (env := {**{key: expand(value) for key, value in self.env.items()}, **extra_env})
+                else {}
+            ),
+        }
 
 
 class McpConfig(Strict):
-    """The MCP servers of every plugin that bundles the server, from `catalog/mcp.yaml`."""
+    """`catalog/mcp.yaml`: MCP servers that start in every plugin that bundles the server."""
 
     servers: dict[str, McpServer] = Field(
         description="Server name to its entry. `{plugin}` in a name becomes the plugin name, "
@@ -165,7 +193,7 @@ def load_yaml[T: BaseModel](model: type[T], path: Path) -> T:
     return model.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
 
 
-def build_schemas() -> dict[str, dict[str, object]]:
+def schemas() -> dict[str, dict[str, object]]:
     return {
         "marketplace.schema.json": Marketplace.model_json_schema(),
         "plugin.schema.json": Plugin.model_json_schema(),

@@ -12,3 +12,5 @@ servers:
       - --no-python-downloads
       - agent-skills-mcp
       - '--tool-groups={tool_groups}'
+    env:
+      AGENT_SKILLS_RESULT_LIMITS: '{result_limits}'
