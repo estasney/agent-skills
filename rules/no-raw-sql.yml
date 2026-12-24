@@ -6,7 +6,7 @@ note: Build the statement with SQLAlchemy, or put a SQL string in text(). Only t
 ignores:
   - plugins/**
   - catalog/skills/jb-db-parser/**
-  - catalog/server/src/agent_skills_mcp/atlas/database/engine.py
+  - catalog/server/src/agent_skills_mcp/atlas/settings.py
 utils:
   driver:
     regex: ^(sqlite3|aiosqlite)(\.|$)
