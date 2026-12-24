@@ -12,23 +12,18 @@ from sqlalchemy import Engine, event
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import build_engine, build_migration_config, open_migration, upgrade_tables
 from agent_skills_mcp.atlas.errors.database import ForeignDatabase
-from agent_skills_mcp.atlas.mcp import (
-    commit_range,
-    count_ranges,
-    edit_entity,
-    get_entities,
-    get_mentions,
-    lease_range,
-    mark_range,
-    merge_entities,
-    resolve_range,
-    revise_decisions,
-    search_entities,
-    tag_inventory,
-)
 from agent_skills_mcp.atlas.models.extraction import Decision
 from agent_skills_mcp.atlas.models.inventory import Reason, Tag
 from agent_skills_mcp.atlas.ownership import get_application_id
+from agent_skills_mcp.atlas.tools.entities import (
+    edit_entity,
+    get_entities,
+    get_mentions,
+    merge_entities,
+    search_entities,
+)
+from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_range, mark, resolve, revise
+from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import survey_files, write_files
 from .ranges import build_create, build_match, fill_database, lease_next_range
@@ -470,7 +465,7 @@ def test_a_tool_refuses_a_database_of_another_version(
     before = database.read_bytes()
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, _, message = call_tool("status", {})
+    failed, _, message = call_tool("count_ranges", {})
 
     assert failed
     assert said.format(database=database) in message
@@ -495,17 +490,17 @@ def list_statements(work: Callable[[], None]) -> list[str]:
 
 def call_every_tool(database: Path, location: Path) -> None:
     leased = lease_next_range(database)
-    items = [each.id for each in run_tool(database, mark_range, leased.range, ["text=ledger", "text=orders"])]
-    run_tool(database, commit_range, leased.range)
+    items = [each.id for each in run_tool(database, mark, leased.range, ["text=ledger", "text=orders"]).result]
+    run_tool(database, commit, leased.range)
     decisions: list[Decision] = [build_create(item, f"thing {item}", "a database table") for item in items]
-    one, other = [each.entity for each in run_tool(database, resolve_range, leased.range, decisions).decided]
-    run_tool(database, commit_range, leased.range)
+    one, other = [each.entity for each in run_tool(database, resolve, leased.range, decisions).decided]
+    run_tool(database, commit, leased.range)
     write_files(location, {"a.sql": "a new text", "new/d.sql": "a new file"})
     survey_location(database, str(location))
     run_tool(database, tag_inventory, str(location), [Tag(entry="a.sql", reason=Reason.SOURCE)])
     run_tool(database, lease_range)
     run_tool(database, count_ranges)
-    run_tool(database, revise_decisions, [build_match(items[0], other)])
+    run_tool(database, revise, [build_match(items[0], other)])
     run_tool(database, edit_entity, one, label="ledgers", description="a table", aliases=["books"])
     run_tool(database, merge_entities, [one, other])
     run_tool(database, get_entities, [one, other])

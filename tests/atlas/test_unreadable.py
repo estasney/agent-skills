@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 
 from agent_skills_mcp.atlas.errors.extraction import FileUnreadable
-from agent_skills_mcp.atlas.mcp import commit_range, count_ranges, lease_range, mark_range
 from agent_skills_mcp.atlas.models.extraction import Counts, NothingLeft
+from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_range, mark
 
 from .files import block_read, survey_files
 from .ranges import lease_next_range
@@ -119,7 +119,7 @@ def test_a_mark_in_an_unreadable_file_is_refused_with_its_name(
     with monkeypatch.context() as patched:
         block(location / name, patched)
         with pytest.raises(FileUnreadable) as refused:
-            run_tool(database, mark_range, leased, [directive])
+            run_tool(database, mark, leased, [directive])
 
     [problem] = refused.value.list_problems({"range": leased})
     assert problem.wrong == f"{location / name} {said}"
@@ -141,16 +141,16 @@ def test_a_refused_mark_works_after_the_file_can_be_read_again(
     with monkeypatch.context() as patched:
         block(location / name, patched)
         with pytest.raises(FileUnreadable):
-            run_tool(database, mark_range, leased, [directive])
+            run_tool(database, mark, leased, [directive])
     if (location / name).parent.is_symlink():
         (location / name).parent.unlink()
         (location / name).parent.mkdir()
         (location / name).write_text(text, encoding="utf-8")
 
-    result = run_tool(database, mark_range, leased, [directive])
+    result = run_tool(database, mark, leased, [directive]).result
 
     assert [each.quotes for each in result] == [[directive.removeprefix("text=")]]
-    assert run_tool(database, commit_range, leased).range == leased
+    assert run_tool(database, commit, leased).range == leased
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError, NotADirectoryError])

@@ -556,7 +556,7 @@ def test_start_up_makes_only_the_first_database(
         ("update_settings", {"atlas_range_max": 100}),
         ("save_handoff", {"project_dir": "/work/shop", "slug": "first", "content": "note"}),
         ("list_handoffs", {"project_dir": "/work/shop"}),
-        ("atlas_inventory_list", {"location": "{repo}"}),
+        ("atlas_list_inventory", {"location": "{repo}"}),
     ],
 )
 def test_first_call_works_without_a_data_folder(
@@ -605,7 +605,7 @@ def test_get_settings_names_a_data_folder_that_cannot_be_made(
     [
         ("update_settings", {"atlas_range_max": 100}),
         ("save_handoff", {"project_dir": "/work/shop", "slug": "first", "content": "note"}),
-        ("atlas_inventory_list", {"location": "{repo}"}),
+        ("atlas_list_inventory", {"location": "{repo}"}),
     ],
 )
 def test_a_write_says_that_the_data_folder_cannot_be_made(

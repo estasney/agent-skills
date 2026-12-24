@@ -1,3 +1,4 @@
+import json
 from itertools import permutations
 from pathlib import Path
 
@@ -5,8 +6,8 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from agent_skills_mcp.atlas.errors.entities import UnknownEntity
-from agent_skills_mcp.atlas.mcp import get_mentions, search_entities
 from agent_skills_mcp.atlas.models.ids import Letter
+from agent_skills_mcp.atlas.tools.entities import get_mentions, search_entities
 
 from .files import survey_files, write_files
 from .ranges import resolve_every_range
@@ -132,7 +133,7 @@ def test_search_falls_back_when_nothing_matches_exactly(
     for each in entities:
         create_entity(open_store(database), *each)
 
-    result = run_tool(database, search_entities, sent)
+    result = run_tool(database, search_entities, sent).result
 
     assert [(each.id, each.match) for each in result] == expected
 
@@ -146,7 +147,7 @@ def test_search_in_a_new_database_finds_no_word_of_the_export(tmp_path: Path, se
     """
     database = find_database(create_store(tmp_path))
 
-    result = run_tool(database, search_entities, sent)
+    result = run_tool(database, search_entities, sent).result
 
     assert result == []
 
@@ -164,7 +165,7 @@ def test_search_gives_every_exact_match_past_the_limit(
     ids = [create_entity(open_store(database), label, f"{description} {index}", []) for index in range(count)]
     monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
-    result = run_tool(database, search_entities, label)
+    result = run_tool(database, search_entities, label).result
 
     assert [each.id for each in result] == ids
 
@@ -185,7 +186,7 @@ def test_search_fallback_is_limited(
         create_entity(open_store(database), label, f"{description} {index}", [])
     monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
-    result = run_tool(database, search_entities, sent)
+    result = run_tool(database, search_entities, sent).result
 
     assert len(result) == limit
 
@@ -247,7 +248,7 @@ def test_get_mentions_gives_item_absolute_file_line_and_quote(
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, location = survey_files(tmp_path, contents)
     resolve_every_range(database, directives, label, description)
-    [entity] = [each.id for each in run_tool(database, search_entities, label)]
+    [entity] = [each.id for each in run_tool(database, search_entities, label).result]
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, result, _ = call_tool("get_mentions", {"entities": [Letter.ENTITY.format_id(entity)]})
@@ -297,7 +298,7 @@ def test_get_mentions_cites_the_absolute_path_after_nested_surveys(
     for location in locations:
         survey_location(database, str(tmp_path / location))
     resolve_every_range(database, [directive], label, description)
-    [entity] = [each.id for each in run_tool(database, search_entities, label)]
+    [entity] = [each.id for each in run_tool(database, search_entities, label).result]
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, result, _ = call_tool("get_mentions", {"entities": [Letter.ENTITY.format_id(entity)]})
@@ -324,10 +325,12 @@ def test_get_mentions_follows_a_merge(
     database, _ = survey_files(tmp_path, {file: text})
     resolve_every_range(database, [directive], label, descriptions[0])
     kept = create_entity(open_store(database), label, descriptions[1], [])
-    [first] = [each.id for each in run_tool(database, search_entities, label) if each.description == descriptions[0]]
+    [first] = [
+        each.id for each in run_tool(database, search_entities, label).result if each.description == descriptions[0]
+    ]
     write_merge(open_store(database), [first, kept])
 
-    result = run_tool(database, get_mentions, [kept])
+    result = run_tool(database, get_mentions, [kept]).result
 
     assert [(each.entity, each.redirected_from, each.quote) for each in result] == [
         (first, kept, directive.removeprefix("text="))
@@ -366,14 +369,13 @@ def test_get_mentions_of_an_unknown_id_raises(tmp_path: Path, unknown: int) -> N
         run_tool(database, get_mentions, [unknown])
 
 
-@pytest.mark.parametrize("empty", ['{"result":[]}'])
 @pytest.mark.parametrize("entity", [("ledger", "table of postings")])
 @pytest.mark.parametrize(
-    ("tool", "arguments"),
+    ("tool", "arguments", "empty"),
     [
-        pytest.param("search_entities", {"search": "zebra"}, id="no-hit"),
-        pytest.param("get_mentions", {"entities": ["Q1"]}, id="no-mention"),
-        pytest.param("inventory_list", {"location": "{folder}"}, id="no-file"),
+        pytest.param("search_entities", {"search": "zebra"}, '{"result":[]}', id="no-hit"),
+        pytest.param("get_mentions", {"entities": ["Q1"]}, '{"result":[]}', id="no-mention"),
+        pytest.param("list_inventory", {"location": "{folder}"}, '{"result":[],"unopened":[]}', id="no-file"),
     ],
 )
 def test_an_empty_answer_is_an_empty_list(
@@ -397,4 +399,4 @@ def test_an_empty_answer_is_an_empty_list(
 
     failed, result, said = call_tool(tool, sent)
 
-    assert (failed, result, said) == (False, {"result": list[JsonValue]()}, empty)
+    assert (failed, result, said) == (False, json.loads(empty), empty)

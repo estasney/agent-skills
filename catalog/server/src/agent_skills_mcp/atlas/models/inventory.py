@@ -1,5 +1,7 @@
 from enum import Enum, StrEnum
 
+from pydantic import Field
+
 from agent_skills_mcp.atlas.models.base import Closed
 
 
@@ -37,8 +39,8 @@ class Survey(Closed):
 
 
 class Tag(Closed):
-    entry: str
-    reason: Reason
+    entry: str = Field(description="an entry that list_inventory listed")
+    reason: Reason = Field(description="what the entry is")
 
 
 class Checked(Closed):

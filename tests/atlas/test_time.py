@@ -7,14 +7,10 @@ import pytest
 from time_machine import Traveller
 
 from agent_skills_mcp.atlas.errors.extraction import LeaseEnded
-from agent_skills_mcp.atlas.mcp import (
-    commit_range,
-    mark_range,
-    merge_entities,
-    resolve_range,
-    tag_inventory,
-)
 from agent_skills_mcp.atlas.models.inventory import Reason, Tag
+from agent_skills_mcp.atlas.tools.entities import merge_entities
+from agent_skills_mcp.atlas.tools.extraction import commit, mark, resolve
+from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import survey_files
 from .ranges import build_create, commit_once, lease_next_range, mark_once
@@ -34,11 +30,11 @@ def tag_every_file(database: Path, location: Path) -> None:
 
 def merge_every_file_name(database: Path, location: Path) -> None:
     leased = lease_next_range(database)
-    items = run_tool(database, mark_range, leased.range, ["text=ledger", "text=orders", "text=items"])
-    run_tool(database, commit_range, leased.range)
+    items = run_tool(database, mark, leased.range, ["text=ledger", "text=orders", "text=items"]).result
+    run_tool(database, commit, leased.range)
     decided = run_tool(
         database,
-        resolve_range,
+        resolve,
         leased.range,
         [build_create(each.id, each.quotes[0], str(location)) for each in items],
     )

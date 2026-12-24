@@ -5,18 +5,16 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue
 
-from agent_skills_mcp.atlas.mcp import (
-    commit_range,
+from agent_skills_mcp.atlas.models.changes import Created, Described, build_worker_agent
+from agent_skills_mcp.atlas.models.ids import Letter
+from agent_skills_mcp.atlas.tools.entities import (
     edit_entity,
     get_entities,
     get_mentions,
-    mark_range,
     merge_entities,
-    resolve_range,
     search_entities,
 )
-from agent_skills_mcp.atlas.models.changes import Created, Described, build_worker_agent
-from agent_skills_mcp.atlas.models.ids import Letter
+from agent_skills_mcp.atlas.tools.extraction import commit, mark, resolve
 from agent_skills_mcp.problems import format_value
 
 from .files import create_location, survey_files
@@ -39,18 +37,18 @@ def list_descriptions(database: Path, entity: int) -> list[str]:
 
 def create_marked_entities(database: Path, names: dict[str, str]) -> list[int]:
     leased = lease_next_range(database)
-    items = run_tool(database, mark_range, leased.range, [f"text={name}" for name in names])
-    run_tool(database, commit_range, leased.range)
+    items = run_tool(database, mark, leased.range, [f"text={name}" for name in names]).result
+    run_tool(database, commit, leased.range)
     decided = run_tool(
         database,
-        resolve_range,
+        resolve,
         leased.range,
         [
             build_create(item.id, name, description)
             for item, (name, description) in zip(items, names.items(), strict=True)
         ],
     )
-    run_tool(database, commit_range, leased.range)
+    run_tool(database, commit, leased.range)
     return [each.entity for each in decided.decided]
 
 
@@ -160,8 +158,8 @@ def test_merge_chain_moves_every_mention_to_the_lowest_id(
 
     assert (result.id, result.label, result.redirected_from) == (lowest, next(iter(names)), None)
     assert {result.label, *result.aliases} == set(names)
-    assert {each.quote for each in run_tool(database, get_mentions, [lowest])} == set(names)
-    assert [(each.id, each.redirected_from) for each in run_tool(database, get_entities, [middle, highest])] == [
+    assert {each.quote for each in run_tool(database, get_mentions, [lowest]).result} == set(names)
+    assert [(each.id, each.redirected_from) for each in run_tool(database, get_entities, [middle, highest]).result] == [
         (lowest, middle),
         (lowest, highest),
     ]
@@ -210,7 +208,7 @@ def test_merge_keeps_the_descriptions_of_each_entity(
     for one, other in merges:
         run_tool(database, merge_entities, [ids[one], ids[other]])
 
-    assert run_tool(database, get_entities, [ids[0]])[0].description == current
+    assert run_tool(database, get_entities, [ids[0]]).result[0].description == current
     held = [description for entity in ids for description in list_descriptions(database, entity)]
     assert held == [*(description for _, description in entities), rewrite]
 
@@ -237,7 +235,7 @@ def test_edit_of_a_merged_id_changes_the_kept_entity(
     result = run_tool(database, edit_entity, gone, description=description)
 
     assert (result.id, result.redirected_from, result.description) == (kept, gone, description)
-    assert run_tool(database, get_entities, [kept])[0].description == description
+    assert run_tool(database, get_entities, [kept]).result[0].description == description
 
 
 @pytest.mark.parametrize(
@@ -257,7 +255,7 @@ def test_edit_keeps_old_values(
 
     run_tool(database, edit_entity, entity, label=new_label, description=new_description)
 
-    assert [(each.id, each.match) for each in run_tool(database, search_entities, label)] == [(entity, label)]
+    assert [(each.id, each.match) for each in run_tool(database, search_entities, label).result] == [(entity, label)]
     assert list_descriptions(database, entity) == [description, new_description]
 
 
@@ -271,7 +269,7 @@ def test_inventory_file_takes_aliases(tmp_path: Path, name: str, text: str, alia
     database, location = survey_files(tmp_path, {name: text})
     file = call_store(open_store(database), find_inventoried, str(location / name))
     assert file is not None
-    [before] = run_tool(database, get_entities, [file])
+    [before] = run_tool(database, get_entities, [file]).result
 
     result = run_tool(database, edit_entity, file, aliases=aliases)
 
@@ -301,7 +299,7 @@ def test_parallel_edits_all_stay(
         ]:
             done.result()
 
-    [result] = run_tool(database, get_entities, [entity])
+    [result] = run_tool(database, get_entities, [entity]).result
     assert (result.label, result.description) == (new_label, new_description)
     assert result.aliases == sorted([*aliases, label])
 
@@ -460,7 +458,7 @@ def test_survey_refused_by_a_duplicate_names_the_path_and_the_way_out(
 ) -> None:
     """
     Arrange: a folder with one file, and an entity that has the file's path and the inventory's description.
-    Act: call inventory_list on the folder, then edit the entity as the error says and call it again.
+    Act: call list_inventory on the folder, then edit the entity as the error says and call it again.
     Assert: the first call names the location, the entity and the path, and stores nothing. The second call succeeds.
     """
     database, location = create_location(tmp_path, {name: text})
@@ -470,10 +468,10 @@ def test_survey_refused_by_a_duplicate_names_the_path_and_the_way_out(
     before = list_changes(database)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, _, message = call_tool("inventory_list", {"location": str(location)})
+    failed, _, message = call_tool("list_inventory", {"location": str(location)})
     unchanged = list_changes(database)
     run_tool(database, edit_entity, entity, description=rewrite)
-    failed_again, _, _ = call_tool("inventory_list", {"location": str(location)})
+    failed_again, _, _ = call_tool("list_inventory", {"location": str(location)})
 
     assert failed
     assert message.splitlines()[1:] == [

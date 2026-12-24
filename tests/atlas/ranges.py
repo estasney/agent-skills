@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from agent_skills_mcp.atlas.mcp import commit_range, lease_range, mark_range, resolve_range
 from agent_skills_mcp.atlas.models.extraction import Created, Leased, Matched, NothingLeft
 from agent_skills_mcp.atlas.models.ids import Letter
+from agent_skills_mcp.atlas.tools.extraction import commit, lease_range, mark, resolve
 
 from .files import survey_files
 from .tools import run_tool
@@ -38,27 +38,27 @@ def build_create(item: int, label: str, description: str) -> Created:
 
 
 def mark_once(database: Path, leased: int, directive: str) -> object:
-    return run_tool(database, mark_range, leased, [directive])
+    return run_tool(database, mark, leased, [directive]).result
 
 
 def commit_once(database: Path, leased: int, _directive: str) -> object:
-    return run_tool(database, commit_range, leased)
+    return run_tool(database, commit, leased)
 
 
 def finish_range(database: Path, leased: Leased, directives: list[str], entity: int) -> int:
-    [item] = run_tool(database, mark_range, leased.range, directives)
-    run_tool(database, commit_range, leased.range)
-    run_tool(database, resolve_range, leased.range, [build_match(item.id, entity)])
-    run_tool(database, commit_range, leased.range)
+    [item] = run_tool(database, mark, leased.range, directives).result
+    run_tool(database, commit, leased.range)
+    run_tool(database, resolve, leased.range, [build_match(item.id, entity)])
+    run_tool(database, commit, leased.range)
     return item.id
 
 
 def resolve_every_range(database: Path, directives: list[str], label: str | None, description: str) -> None:
     for leased in lease_every_range(database):
         found = run_tool(
-            database, mark_range, leased.range, [each for each in directives if each.split("=")[1] in leased.text]
-        )
-        run_tool(database, commit_range, leased.range)
+            database, mark, leased.range, [each for each in directives if each.split("=")[1] in leased.text]
+        ).result
+        run_tool(database, commit, leased.range)
         decisions: list[Matched | Created] = []
         for item in found:
             name = label or item.quotes[0]
@@ -67,8 +67,8 @@ def resolve_every_range(database: Path, directives: list[str], label: str | None
                     decisions.append(build_match(item.id, entity))
                 case _:
                     decisions.append(build_create(item.id, name, description))
-        run_tool(database, resolve_range, leased.range, decisions)
-        run_tool(database, commit_range, leased.range)
+        run_tool(database, resolve, leased.range, decisions)
+        run_tool(database, commit, leased.range)
 
 
 def fill_database(folder: Path) -> tuple[Path, Path]:

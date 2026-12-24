@@ -5,8 +5,9 @@ import pytest
 from pydantic import JsonValue
 
 from agent_skills_mcp.atlas.errors.inventory import ClosedRules, NotSurveyed
-from agent_skills_mcp.atlas.mcp import count_ranges, tag_inventory
 from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Tag
+from agent_skills_mcp.atlas.tools.extraction import count_ranges
+from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import run_git, write_files
 from .ranges import lease_every_range
@@ -310,7 +311,7 @@ def test_a_file_that_is_opened_again_is_asked_for(user_path: Path, close_path: C
     """
     Arrange: a survey that named a closed file, and the file opened after it.
     Act: survey the location again.
-    Assert: nothing is named any more, and inventory_tag names nothing.
+    Assert: nothing is named any more, and tag_inventory names nothing.
     """
     database, location, known = survey_new_files(user_path)
     write_files(location, {known: "other text"})
@@ -326,7 +327,7 @@ def test_a_file_that_is_opened_again_is_asked_for(user_path: Path, close_path: C
 
 
 @pytest.mark.parametrize(("contents", "closed"), [({"a.txt": "a", "x/b.txt": "b"}, "x")])
-def test_inventory_tag_is_done_and_still_names_the_closed_path(
+def test_tag_inventory_is_done_and_still_names_the_closed_path(
     user_path: Path, close_path: Close, contents: dict[str, str], closed: str
 ) -> None:
     """
@@ -425,7 +426,7 @@ def test_the_next_survey_of_the_location_clears_its_paths(
     """
     Arrange: a survey that named a closed folder, and the folder opened after it.
     Act: survey the location again.
-    Assert: inventory_tag names nothing.
+    Assert: tag_inventory names nothing.
     """
     location = write_files(user_path / "repo", contents)
     open_again = close_path(location / closed)
@@ -442,11 +443,11 @@ def test_the_next_survey_of_the_location_clears_its_paths(
     ("closed", "expected"),
     [
         pytest.param(["x"], {"result": [], "unopened": ["x"]}, id="closed"),
-        pytest.param(list[str](), {"result": [{"entry": "x/b.txt"}]}, id="open"),
+        pytest.param(list[str](), {"result": [{"entry": "x/b.txt"}], "unopened": []}, id="open"),
     ],
 )
 @pytest.mark.parametrize("contents", [{"x/b.txt": "b"}])
-def test_the_reply_keeps_result_and_leaves_out_an_empty_unopened(
+def test_the_reply_has_result_and_unopened_when_they_are_empty(
     user_path: Path,
     close_path: Close,
     monkeypatch: pytest.MonkeyPatch,
@@ -456,15 +457,15 @@ def test_the_reply_keeps_result_and_leaves_out_an_empty_unopened(
 ) -> None:
     """
     Arrange: a location whose one folder is closed or open.
-    Act: call inventory_list on the server.
-    Assert: the reply has result, also when it is empty, and unopened only when a path is named.
+    Act: call list_inventory on the server.
+    Assert: the reply has result and unopened, also when one of them is empty.
     """
     location = write_files(user_path / "repo", contents)
     for name in closed:
         close_path(location / name)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(user_path / "atlas.sqlite3"))
 
-    failed, reply, _ = call_tool("inventory_list", {"location": str(location)})
+    failed, reply, _ = call_tool("list_inventory", {"location": str(location)})
 
     assert not failed
     assert reply == expected
@@ -476,14 +477,14 @@ def test_closed_rules_are_refused_in_plain_words(
 ) -> None:
     """
     Arrange: a location whose .gitignore is closed.
-    Act: call inventory_list on the server.
+    Act: call list_inventory on the server.
     Assert: the reply is a refusal of the location that names the .gitignore.
     """
     location = write_files(user_path / "repo", contents)
     close_path(location / ".gitignore")
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(user_path / "atlas.sqlite3"))
 
-    failed, _, said = call_tool("inventory_list", {"location": str(location)})
+    failed, _, said = call_tool("list_inventory", {"location": str(location)})
 
     assert failed
     assert "- location is" in said

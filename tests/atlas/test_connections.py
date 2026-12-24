@@ -12,11 +12,11 @@ from sqlalchemy.dialects import sqlite
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import build_engine, execute_each
 from agent_skills_mcp.atlas.errors.database import NoDatabase
-from agent_skills_mcp.atlas.mcp import count_ranges, lease_range
 from agent_skills_mcp.atlas.models.changes import Agent
 from agent_skills_mcp.atlas.models.inventory import Kind, State
 from agent_skills_mcp.atlas.opening import require_database
 from agent_skills_mcp.atlas.orm.base import JSONSQLAdapter
+from agent_skills_mcp.atlas.tools.extraction import count_ranges, lease_range
 
 from .files import survey_files, write_files
 from .ranges import lease_next_range
@@ -80,7 +80,7 @@ def test_a_foreign_table_with_a_name_of_ours_does_not_make_a_database_ours(
     Table(table, MetaData(), Column(column, Text)).create(build_engine(tmp_path / name, "rwc", 60))
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(tmp_path / name))
 
-    failed, _, message = call_tool("status", {})
+    failed, _, message = call_tool("count_ranges", {})
 
     assert failed
     assert said.format(database=tmp_path / name) in message

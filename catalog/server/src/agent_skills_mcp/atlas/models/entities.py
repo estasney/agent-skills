@@ -1,5 +1,5 @@
 from agent_skills_mcp.atlas.models.base import Closed
-from agent_skills_mcp.atlas.models.ids import EntityId, ItemId
+from agent_skills_mcp.atlas.models.ids import EntityId, ItemId, RedirectedFrom
 
 
 class Candidate(Closed):
@@ -17,7 +17,7 @@ class Hit(Closed):
 
 class Found(Closed):
     id: EntityId
-    redirected_from: EntityId | None = None
+    redirected_from: RedirectedFrom = None
     label: str
     description: str
     aliases: list[str]
@@ -25,7 +25,7 @@ class Found(Closed):
 
 class Mentioned(Closed):
     entity: EntityId
-    redirected_from: EntityId | None = None
+    redirected_from: RedirectedFrom = None
     item: ItemId
     file: str
     line: int

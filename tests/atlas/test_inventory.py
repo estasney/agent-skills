@@ -16,13 +16,20 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.errors.inventory import DatabaseLocation, GitMissing, GitRefused, NoHome, NoLocation
 from agent_skills_mcp.atlas.git import find_listing
 from agent_skills_mcp.atlas.inventory import tags
-from agent_skills_mcp.atlas.mcp import tag_inventory
-from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Row, Tag
-from agent_skills_mcp.atlas.trimming import trim_value
+from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Row, Survey, Tag
+from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import create_location, run_git, write_files
 from .reads import Filed, list_changes, list_entities, read_inventory, read_label
-from .tools import build_environment_server, call_store, open_store, run_tool, survey_location
+from .tools import (
+    build_environment_server,
+    call_store,
+    call_tool,
+    list_served_tools,
+    open_store,
+    run_tool,
+    survey_location,
+)
 
 
 def initialize_repository(repo: Path) -> Path:
@@ -967,7 +974,7 @@ def test_second_survey_lists_files_still_without_a_reason(
     """
     Arrange: a surveyed directory where some files have a reason.
     Act: survey it again.
-    Assert: the listing is the files without a reason, which are those that inventory_tag still asks for.
+    Assert: the listing is the files without a reason, which are those that tag_inventory still asks for.
     """
     database, repo = create_location(tmp_path, files)
     survey_location(database, str(repo))
@@ -1040,66 +1047,37 @@ def test_reason_enum(expected: list[str]) -> None:
     assert [reason.value for reason in Reason] == expected
 
 
-async def read_tool_schemas() -> dict[str, dict[str, JsonValue]]:
-    async with Client(build_environment_server()) as client:
-        return {tool.name: tool.input_schema for tool in await client.list_tools()}
-
-
 @pytest.mark.parametrize(
-    ("tools", "tag_tool", "closed", "enum"),
-    [
-        pytest.param(
-            {
-                "inventory_list",
-                "inventory_tag",
-                "lease_range",
-                "mark",
-                "resolve",
-                "commit",
-                "revise",
-                "status",
-                "get_entities",
-                "search_entities",
-                "get_mentions",
-                "merge_entities",
-                "edit_entity",
-            },
-            "inventory_tag",
-            '"additionalProperties": false',
-            '"enum": ',
-        )
-    ],
+    ("tool", "closed", "enum"), [pytest.param("tag_inventory", '"additionalProperties": false', '"enum": ')]
 )
-def test_tool_schema_static_and_closed(tools: set[str], tag_tool: str, closed: str, enum: str) -> None:
+def test_tag_schema_is_closed(tool: str, closed: str, enum: str) -> None:
     """
     Arrange: the data-atlas MCP server.
-    Act: list its tool schemas.
-    Assert: the server serves only the inventory, range and entity tools, and the tag schema has the fixed reason list
-    and refuses extra fields.
+    Act: read the schema of the tag tool.
+    Assert: it has the fixed reason list and refuses extra fields.
     """
-    schemas = asyncio.run(read_tool_schemas())
-    tagged = json.dumps(schemas[tag_tool])
+    tagged = json.dumps(list_served_tools()[tool].input_schema)
+
     assert f"{enum}{json.dumps([reason.value for reason in Reason])}" in tagged
     assert closed in tagged
-    assert set(schemas) == tools
 
 
 async def run_round_trip(
     repo: Path, bad: list[dict[str, str]], good: list[dict[str, str]]
 ) -> tuple[JsonValue, bool, JsonValue]:
     async with Client(build_environment_server()) as client:
-        form = await client.call_tool("inventory_list", {"location": str(repo)})
-        refused = await client.call_tool("inventory_tag", {"location": str(repo), "tags": bad}, raise_on_error=False)
-        checked = await client.call_tool("inventory_tag", {"location": str(repo), "tags": good})
+        form = await client.call_tool("list_inventory", {"location": str(repo)})
+        refused = await client.call_tool("tag_inventory", {"location": str(repo), "tags": bad}, raise_on_error=False)
+        checked = await client.call_tool("tag_inventory", {"location": str(repo), "tags": good})
         return form.structured_content, refused.is_error, checked.structured_content
 
 
 @pytest.mark.parametrize(
-    ("entry", "bad_reason", "reason", "form_key"),
-    [pytest.param("a.py", "maybe", Reason.SOURCE, "result"), pytest.param("docs/b.md", "SOURCE", Reason.DOC, "result")],
+    ("entry", "bad_reason", "reason"),
+    [pytest.param("a.py", "maybe", Reason.SOURCE), pytest.param("docs/b.md", "SOURCE", Reason.DOC)],
 )
 def test_tools_round_trip(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str, bad_reason: str, reason: Reason, form_key: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str, bad_reason: str, reason: Reason
 ) -> None:
     """
     Arrange: a directory with one file, the database setting and the MCP server.
@@ -1111,10 +1089,27 @@ def test_tools_round_trip(
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     good = Tag(entry=entry, reason=reason).model_dump(mode="json")
     form, refused, checked = asyncio.run(run_round_trip(repo, [dict(good, reason=bad_reason)], [good]))
-    assert form == {form_key: [Row(entry=entry).model_dump()]}
+    assert form == Survey(result=[Row(entry=entry)], unopened=[]).model_dump()
     assert refused
-    assert checked == trim_value(Checked(done=True, missing=[], extra=[], repeated=[], unopened=[]).model_dump())
+    assert checked == Checked(done=True, missing=[], extra=[], repeated=[], unopened=[]).model_dump()
     assert read_inventory(database, repo) == [Filed(entry=entry, reason=reason)]
+
+
+@pytest.mark.parametrize("entry", ["a.py"])
+def test_the_tag_reply_says_that_it_is_not_done(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str) -> None:
+    """
+    Arrange: a surveyed location with one file.
+    Act: send no tags through the server.
+    Assert: the reply has every field, with done as false and the empty lists.
+    """
+    database, location = create_location(tmp_path, build_contents([entry]))
+    survey_location(database, str(location))
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+
+    failed, reply, _ = call_tool("tag_inventory", {"location": str(location), "tags": []})
+
+    assert not failed
+    assert reply == {"done": False, "missing": [entry], "extra": [], "repeated": [], "unopened": []}
 
 
 def tag_one(database: Path, repo: Path, entry: str, reason: Reason) -> Checked:

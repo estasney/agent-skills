@@ -5,7 +5,6 @@ from pydantic import TypeAdapter
 
 from agent_skills_mcp.settings import ToolGroup
 from skillbuild.models import GroupFiles, ServerUse
-from skillbuild.tools import read_tool_names
 
 
 def load_group_files(catalog: Path) -> dict[ToolGroup, GroupFiles]:
@@ -15,11 +14,3 @@ def load_group_files(catalog: Path) -> dict[ToolGroup, GroupFiles]:
 
 def list_unused_folders(catalog: Path, server: ServerUse) -> list[Path]:
     return [files.folder for group, files in load_group_files(catalog).items() if group not in server.tool_groups]
-
-
-def read_group_tools(catalog: Path, server: ServerUse) -> dict[ToolGroup, list[str]]:
-    return {
-        group: read_tool_names(catalog / "server" / files.folder / files.tools)
-        for group, files in load_group_files(catalog).items()
-        if group in server.tool_groups
-    }

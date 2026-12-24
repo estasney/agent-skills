@@ -27,7 +27,6 @@ class Marketplace(Strict):
 
 class GroupFiles(Strict):
     folder: Path = Field(description="Folder that only plugins with the group get, relative to `catalog/server`")
-    tools: Path = Field(description="TOML file with the texts of each tool, relative to `folder`")
 
 
 class ServerUse(Strict):

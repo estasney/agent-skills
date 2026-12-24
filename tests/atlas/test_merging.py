@@ -2,15 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from agent_skills_mcp.atlas.mcp import (
-    commit_range,
-    get_entities,
-    get_mentions,
-    mark_range,
-    merge_entities,
-    resolve_range,
-)
 from agent_skills_mcp.atlas.models.changes import Absorbed
+from agent_skills_mcp.atlas.tools.entities import get_entities, get_mentions, merge_entities
+from agent_skills_mcp.atlas.tools.extraction import commit, mark, resolve
 
 from .files import survey_files
 from .ranges import build_create, lease_next_range
@@ -27,15 +21,15 @@ def dump_tables(database: Path) -> dict[str, list[tuple[object, ...]]]:
 def create_mentioned_entities(folder: Path, names: list[str], description: str) -> tuple[Path, list[int]]:
     database, _ = survey_files(folder, {"names.txt": " ".join(names)})
     leased = lease_next_range(database)
-    items = run_tool(database, mark_range, leased.range, [f"text={name}" for name in names])
-    run_tool(database, commit_range, leased.range)
+    items = run_tool(database, mark, leased.range, [f"text={name}" for name in names]).result
+    run_tool(database, commit, leased.range)
     decided = run_tool(
         database,
-        resolve_range,
+        resolve,
         leased.range,
         [build_create(item.id, name, f"{description} {name}") for item, name in zip(items, names, strict=True)],
     )
-    run_tool(database, commit_range, leased.range)
+    run_tool(database, commit, leased.range)
     return database, [each.entity for each in decided.decided]
 
 
@@ -66,8 +60,8 @@ def test_merge_moves_everything_to_the_lowest_id(
 
     assert (result.id, result.label, result.description) == (ids[0], names[0], f"{description} {names[0]}")
     assert result.aliases == sorted(names[1:])
-    assert sorted(each.quote for each in run_tool(database, get_mentions, [ids[0]])) == sorted(names)
-    assert [(each.id, each.redirected_from) for each in run_tool(database, get_entities, ids[1:])] == [
+    assert sorted(each.quote for each in run_tool(database, get_mentions, [ids[0]]).result) == sorted(names)
+    assert [(each.id, each.redirected_from) for each in run_tool(database, get_entities, ids[1:]).result] == [
         (ids[0], each) for each in ids[1:]
     ]
 
@@ -100,8 +94,8 @@ def test_a_kept_entity_merged_again_leads_every_id_to_the_last_one(
 
     run_tool(database, merge_entities, [merged.id, ids[0]])
 
-    assert {each.id for each in run_tool(database, get_entities, ids)} == {ids[0]}
-    assert sorted(each.quote for each in run_tool(database, get_mentions, [ids[0]])) == sorted(names)
+    assert {each.id for each in run_tool(database, get_entities, ids).result} == {ids[0]}
+    assert sorted(each.quote for each in run_tool(database, get_mentions, [ids[0]]).result) == sorted(names)
 
 
 @pytest.mark.parametrize(("names", "description"), [(["ledger", "journal", "postings"], "book named")])
@@ -114,7 +108,7 @@ def test_merge_records_what_the_kept_entity_takes_from_each_other_one(
     Assert: the kept entity has one new change for each other one, with its id, its names and its items.
     """
     database, ids = create_mentioned_entities(tmp_path, names, description)
-    items = {each.entity: each.item for each in run_tool(database, get_mentions, ids)}
+    items = {each.entity: each.item for each in run_tool(database, get_mentions, ids).result}
     known = len(list_changes(database))
 
     run_tool(database, merge_entities, ids)
