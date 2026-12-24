@@ -1,6 +1,23 @@
 from dataclasses import dataclass
 
-from sqlalchemy import CTE, REAL, Select, bindparam, cast, column, exists, func, literal, or_, select, true, union_all
+from sqlalchemy import (
+    CTE,
+    REAL,
+    ColumnElement,
+    Integer,
+    Select,
+    SQLColumnExpression,
+    bindparam,
+    cast,
+    column,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    true,
+    union_all,
+)
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.orm.base import JSONSQLAdapter
@@ -29,35 +46,75 @@ def select_sought() -> CTE:
     ).cte("sought")
 
 
+def select_step(
+    sought: CTE, step: int, score: SQLColumnExpression[float], name: SQLColumnExpression[int]
+) -> Select[str, int, float, int]:
+    return select(sought.c.name.label("sought"), literal(step).label("step"), score.label("score"), name.label("name"))
+
+
 def select_exact(sought: CTE) -> Select[str, int, float, int]:
-    return select(sought.c.name, literal(0), literal(0.0), orm.Name.id).join_from(
-        sought, orm.Name, orm.Name.key == sought.c.key
-    )
+    return select_step(sought, 0, literal(0.0), orm.Name.id).join_from(sought, orm.Name, orm.Name.key == sought.c.key)
 
 
 def select_same_words(sought: CTE) -> Select[str, int, float, int]:
-    return select(sought.c.name, literal(1), literal(0.0), orm.Name.id).join_from(
+    return select_step(sought, 1, literal(0.0), orm.Name.id).join_from(
         sought, orm.Name, orm.Name.words == sought.c.words
     )
 
 
-def select_stemmed(sought: CTE) -> Select[str, int, float, int]:
-    return (
-        select(sought.c.name, literal(2), orm.NameWords.rank, orm.NameWords.rowid)
-        .join_from(sought, orm.NameWords, column(orm.NameWords.__tablename__).op("MATCH")(sought.c.stems))
-        .where(sought.c.stems.is_not(None))
+def list_findable() -> list[ColumnElement[bool]]:
+    return [
+        orm.Entity.merged_into.is_(None),
+        or_(
+            exists().where(orm.File.entity == orm.Entity.id),
+            exists().where(orm.Item.entity == orm.Entity.id),
+        ),
+    ]
+
+
+def select_best_matches(
+    sought: CTE, step: int, table: type[orm.NameWords | orm.NameGrams], wanted: ColumnElement[str]
+) -> Select[str, int, float, int]:
+    best = (
+        select(orm.Name.id, table.rank)
+        .join_from(table, orm.Name, orm.Name.id == table.rowid)
+        .join(orm.Entity, orm.Entity.id == orm.Name.entity)
+        .where(column(table.__tablename__).op("MATCH")(wanted), *list_findable())
+        .order_by(table.rank)
+        .limit(bindparam("limit"))
+        .correlate(sought)
+        .subquery()
     )
+    packed = select(func.json_group_array(func.json_array(best.c.id, best.c.rank))).correlate(sought).scalar_subquery()
+    each = func.json_each(packed).table_valued("value")
+    return (
+        select_step(
+            sought, step, cast(each.c.value.op("->>")("$[1]"), REAL), cast(each.c.value.op("->>")("$[0]"), Integer)
+        )
+        .join_from(sought, each, true())
+        .where(wanted.is_not(None))
+    )
+
+
+def select_stemmed(sought: CTE) -> Select[str, int, float, int]:
+    return select_best_matches(sought, 2, orm.NameWords, sought.c.stems)
 
 
 def select_containing(sought: CTE) -> Select[str, int, float, int]:
-    return (
-        select(sought.c.name, literal(3), orm.NameGrams.rank, orm.NameGrams.rowid)
-        .join_from(sought, orm.NameGrams, column(orm.NameGrams.__tablename__).op("MATCH")(sought.c.parts))
-        .where(sought.c.parts.is_not(None))
+    return select_best_matches(sought, 3, orm.NameGrams, sought.c.parts)
+
+
+def select_similar(sought: CTE, earlier: CTE) -> Select[str, int, float, int]:
+    filled = (
+        select(earlier.c.sought)
+        .join(orm.Name, orm.Name.id == earlier.c.name)
+        .join(orm.Entity, orm.Entity.id == orm.Name.entity)
+        .where(*list_findable())
+        .group_by(earlier.c.sought)
+        .having(func.count(orm.Entity.id.distinct()) >= bindparam("limit"))
+        .cte("filled")
+        .prefix_with("MATERIALIZED")
     )
-
-
-def select_similar(sought: CTE) -> Select[str, int, float, int]:
     grams = func.json_each(sought.c.grams).table_valued("value")
     threshold = bindparam("threshold", type_=REAL)
     shared = (
@@ -65,6 +122,7 @@ def select_similar(sought: CTE) -> Select[str, int, float, int]:
         .select_from(sought)
         .join(grams, true())
         .join(orm.Trigram, orm.Trigram.gram == grams.c.value)
+        .where(sought.c.name.not_in(select(filled.c.sought)))
         .group_by(sought.c.name, orm.Trigram.name)
         .having(cast(func.count(), REAL) / sought.c.size >= threshold)
         .cte("shared")
@@ -72,37 +130,31 @@ def select_similar(sought: CTE) -> Select[str, int, float, int]:
     )
     similarity = cast(shared.c.count, REAL) / (shared.c.size + orm.Name.size - shared.c.count)
     return (
-        select(shared.c.sought, literal(4), -similarity, orm.Name.id)
+        select(shared.c.sought, literal(4).label("step"), (-similarity).label("score"), orm.Name.id.label("name"))
         .join_from(shared, orm.Name, orm.Name.id == shared.c.name)
         .where(similarity >= threshold)
     )
 
 
-def select_first_names(*steps: Select[str, int, float, int]) -> Select[str, int, str, str, str]:
-    found = union_all(*steps).cte("found")
-    sought, step, score, name = found.c
-    order = (step, score, orm.Name.entity, orm.Name.id)
+def select_first_names(sought: CTE, *steps: Select[str, int, float, int]) -> Select[str, int, str, str, str]:
+    earlier = union_all(*steps).cte("earlier").prefix_with("MATERIALIZED")
+    found = union_all(select(earlier), select_similar(sought, earlier)).cte("found")
+    order = (found.c.step, found.c.score, orm.Name.entity, orm.Name.id)
     ranked = (
         select(
-            sought.label("sought"),
-            step.label("step"),
+            found.c.sought,
+            found.c.step,
             orm.Entity.id.label("entity"),
             orm.Entity.label,
             orm.Entity.description,
             orm.Name.name,
-            func.min(step).over(partition_by=sought).label("best"),
-            func.row_number().over(partition_by=sought, order_by=order).label("position"),
-            func.row_number().over(partition_by=(sought, orm.Name.entity), order_by=order).label("repeat"),
+            func.min(found.c.step).over(partition_by=found.c.sought).label("best"),
+            func.row_number().over(partition_by=found.c.sought, order_by=order).label("position"),
+            func.row_number().over(partition_by=(found.c.sought, orm.Name.entity), order_by=order).label("repeat"),
         )
-        .join_from(found, orm.Name, orm.Name.id == name)
+        .join_from(found, orm.Name, orm.Name.id == found.c.name)
         .join(orm.Entity, orm.Entity.id == orm.Name.entity)
-        .where(
-            orm.Entity.merged_into.is_(None),
-            or_(
-                exists().where(orm.File.entity == orm.Entity.id),
-                exists().where(orm.Item.entity == orm.Entity.id),
-            ),
-        )
+        .where(*list_findable())
         .cte("ranked")
     )
     first = (
@@ -123,16 +175,10 @@ def select_first_names(*steps: Select[str, int, float, int]) -> Select[str, int,
 def select_hits() -> Select[str, int, str, str, str]:
     sought = select_sought()
     return select_first_names(
-        select_exact(sought),
-        select_same_words(sought),
-        select_stemmed(sought),
-        select_containing(sought),
-        select_similar(sought),
+        sought, select_exact(sought), select_same_words(sought), select_stemmed(sought), select_containing(sought)
     )
 
 
 def select_candidates() -> Select[str, int, str, str, str]:
     sought = select_sought()
-    return select_first_names(
-        select_same_words(sought), select_stemmed(sought), select_containing(sought), select_similar(sought)
-    )
+    return select_first_names(sought, select_same_words(sought), select_stemmed(sought), select_containing(sought))

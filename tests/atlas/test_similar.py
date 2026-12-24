@@ -317,7 +317,7 @@ def create_large_store(tmp_path_factory: pytest.TempPathFactory) -> Engine:
     return store
 
 
-@pytest.mark.parametrize("seconds", [2.0])
+@pytest.mark.parametrize("seconds", [1.0])
 @pytest.mark.parametrize(
     ("sent", "count"),
     [
