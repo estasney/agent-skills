@@ -8,6 +8,7 @@ from sqlalchemy import Connection, insert, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import execute_each, require_value
+from agent_skills_mcp.atlas.disk import list_shadowed
 from agent_skills_mcp.atlas.queries.files import build_current_files_select
 from agent_skills_mcp.atlas.records import Closed, EntityId
 
@@ -99,6 +100,11 @@ def list_current_files(connection: Connection) -> list[StoredFile]:
         )
         for entity, version, label, text, _ in connection.execute(build_current_files_select()).all()
     ]
+
+
+def drop_shadowed(files: list[StoredFile]) -> list[StoredFile]:
+    shadowed = list_shadowed([each.path for each in files])
+    return [each for each in files if each.path not in shadowed] if shadowed else files
 
 
 def read_stored_file(connection: Connection, file: EntityId, version: str) -> StoredFile:

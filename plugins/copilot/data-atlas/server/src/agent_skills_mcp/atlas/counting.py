@@ -4,7 +4,7 @@ from datetime import datetime
 from sqlalchemy import Connection
 
 from agent_skills_mcp.atlas.chunks import count_chunks, split_text
-from agent_skills_mcp.atlas.reading import State, StoredFile, list_current_files, read_current_file
+from agent_skills_mcp.atlas.reading import State, StoredFile, drop_shadowed, list_current_files, read_current_file
 from agent_skills_mcp.atlas.records import Closed
 from agent_skills_mcp.atlas.settings import RangeSettings
 
@@ -21,8 +21,10 @@ class Counts(Closed):
 
 def count_all_ranges(connection: Connection, settings: RangeSettings, now: datetime) -> Counts:
     counted = count_chunks(connection, now)
-    total = Counter[str]()
-    for file in list_current_files(connection):
+    files = list_current_files(connection)
+    kept = drop_shadowed(files)
+    total = Counter(files_missing=sum(each.listed_as_text for each in set(files).difference(kept)))
+    for file in kept:
         total += count_file_ranges(file, counted.get((file.entity, file.version)), settings.range_max)
     return Counts(**{name: total[name] for name in Counts.model_fields})
 

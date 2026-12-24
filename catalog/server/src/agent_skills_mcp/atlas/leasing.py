@@ -16,7 +16,7 @@ from agent_skills_mcp.atlas.chunks import (
 from agent_skills_mcp.atlas.finding import CurrentFile, find_passage, find_uncut_file
 from agent_skills_mcp.atlas.marking import Item, build_items
 from agent_skills_mcp.atlas.marks import read_chunk_items
-from agent_skills_mcp.atlas.reading import list_current_files
+from agent_skills_mcp.atlas.reading import drop_shadowed, list_current_files
 from agent_skills_mcp.atlas.records import Closed
 from agent_skills_mcp.atlas.settings import RangeSearchSettings
 
@@ -48,7 +48,7 @@ def lease_next_range(connection: Connection, settings: RangeSearchSettings, now:
 
 
 def prepare_passage(connection: Connection, size: int, now: datetime) -> Passage | None:
-    files = list_current_files(connection)
+    files = drop_shadowed(list_current_files(connection))
     for stage in (Stage.RESOLVE, Stage.MARK):
         if found := find_passage(list_chunks(connection, stage, now), files):
             return found

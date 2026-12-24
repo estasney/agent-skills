@@ -8,6 +8,7 @@ from sqlalchemy import Connection, delete, insert, select
 
 from agent_skills_mcp.atlas import git, orm
 from agent_skills_mcp.atlas.db import execute_each
+from agent_skills_mcp.atlas.disk import find_disk_paths, list_shadowed
 from agent_skills_mcp.atlas.records import Closed
 from agent_skills_mcp.models.base import expand_home
 
@@ -41,7 +42,8 @@ class Entries(Closed):
 
 
 def resolve_location(location: Path) -> Path:
-    return expand_home(location).resolve()
+    path = expand_home(location).resolve()
+    return find_disk_paths([path])[path]
 
 
 def list_database_files(database: Path) -> frozenset[Path]:
@@ -144,12 +146,14 @@ def list_folder_entries(root: Path, own: frozenset[Path]) -> Entries:
     hidden = {*list_closed_repositories(walked.folders), *list_closed_rules(walked.folders)}
     closed = {*walked.closed, *(each if each in walked.folders else each.parent for each in hidden)}
     outer = {folder for folder in closed if closed.isdisjoint(folder.parents)}
+    present = {
+        entry: path
+        for entry in sorted(listing.files)
+        if closed.isdisjoint((path := root / entry).parents) and path not in own and is_present(path)
+    }
+    shadowed = list_shadowed(list(present.values()))
     return Entries(
-        entries=sorted(
-            entry
-            for entry in listing.files
-            if closed.isdisjoint((root / entry).parents) and root / entry not in own and is_present(root / entry)
-        ),
+        entries=[entry for entry, path in present.items() if path not in shadowed],
         unopened=sorted(
             each.relative_to(root).as_posix() for each in outer | {each for each in hidden if each.parent in outer}
         ),
@@ -157,7 +161,7 @@ def list_folder_entries(root: Path, own: frozenset[Path]) -> Entries:
 
 
 def list_entries(root: Path, database: Path) -> Entries:
-    own = list_database_files(database)
+    own = list_database_files(find_disk_paths([database])[database])
     match root.is_dir():
         case True:
             return list_folder_entries(root, own)

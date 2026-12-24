@@ -85,7 +85,8 @@ def merge_targets(connection: Connection, agent: Agent, entities: frozenset[Enti
     label = next((each.label for each in holdings.values() if each.label is not None), None)
     description = next((each.description for each in holdings.values() if each.description is not None), None)
     if label is not None and description is not None and (label, description) != (kept.label, kept.description):
-        check_unique(find_name_owners(connection, [label], [description]), label, description, entities)
+        owners = find_name_owners(connection, [label], [description])
+        check_unique(owners, label, description, path=None, besides=entities)
     counters = read_counters(connection)
     change = choose_claims([claim for each in gone for claim in each.list_claims()], [], kept.statements)
     statements = build_statements(counters, kept.entity, change.add)

@@ -5,6 +5,7 @@ from collections.abc import Callable
 from itertools import takewhile
 from pathlib import Path
 
+from agent_skills_mcp.atlas.disk import find_disk_paths
 from agent_skills_mcp.atlas.records import Closed
 
 
@@ -86,7 +87,8 @@ def read_names(location: Path, *args: str) -> list[str]:
 
 
 def find_top(location: Path) -> Path:
-    return Path(read_git_output(location, "rev-parse", "--show-toplevel").decode().removesuffix("\n"))
+    top = Path(read_git_output(location, "rev-parse", "--show-toplevel").decode().removesuffix("\n"))
+    return find_disk_paths([top])[top]
 
 
 def read_listing(location: Path, top: Path, searched: list[Path], *options: str) -> Listing:
