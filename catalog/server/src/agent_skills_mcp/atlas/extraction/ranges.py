@@ -17,7 +17,6 @@ from agent_skills_mcp.atlas.errors import (
 from agent_skills_mcp.atlas.inventory.disk import read_version
 from agent_skills_mcp.atlas.models.extraction import Committed, Stage
 from agent_skills_mcp.atlas.models.inventory import State
-from agent_skills_mcp.atlas.queries.sets import build_set
 from agent_skills_mcp.atlas.settings import RangeSettings
 
 
@@ -67,8 +66,7 @@ def read_held_range(connection: Connection, leased: int, now: datetime) -> HeldR
         .join(orm.Chunk, orm.Chunk.id == orm.Lease.chunk)
         .join(orm.Version, orm.Version.id == orm.Chunk.version)
         .join(orm.File, orm.File.entity == orm.Version.file)
-        .where(orm.Lease.id.in_(build_set("leases", list[int]))),
-        {"leases": [leased]},
+        .where(orm.Lease.id == leased)
     ).one_or_none()
     if row is None:
         raise UnknownRange(leased)

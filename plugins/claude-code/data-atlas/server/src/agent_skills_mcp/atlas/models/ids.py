@@ -14,7 +14,10 @@ class Letter(Enum):
         return f"{self.value}{number}"
 
     def parse_id(self, sent: str) -> int:
-        return int(sent.removeprefix(self.value))
+        number = int(sent.removeprefix(self.value))
+        if number.bit_length() > 63:
+            raise ValueError(f"{sent} is larger than any id can be")
+        return number
 
     def __get_pydantic_core_schema__(self, source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
         return core_schema.no_info_after_validator_function(

@@ -255,10 +255,10 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
             id="mark-stage-not-committed",
         ),
         pytest.param(
-            [{"match": {"item": "M99999999999999999999", "entity": "Q4"}}],
+            [{"match": {"item": "M999", "entity": "Q4"}}],
             [
-                '- decisions[0] is {"match": {"item": "M99999999999999999999", "entity": "Q4"}}. '
-                "M99999999999999999999 is not an item in the database. Use an M id of an item of a "
+                '- decisions[0] is {"match": {"item": "M999", "entity": "Q4"}}. '
+                "M999 is not an item in the database. Use an M id of an item of a "
                 "finished range."
             ],
             id="unknown-item",
