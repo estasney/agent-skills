@@ -4,10 +4,13 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
+from agent_skills_mcp.atlas.errors.base import ListRefused, Refusal
+from agent_skills_mcp.atlas.errors.database import ForeignDatabase, NoDatabase, NoFolder, UnknownRevision
+from agent_skills_mcp.atlas.errors.entities import NothingToEdit, TermsTaken
+from agent_skills_mcp.atlas.errors.extraction import NoTextPrefix, Unmatched
+from agent_skills_mcp.atlas.errors.inventory import ClosedRules, GitMissing, GitRefused
 from agent_skills_mcp.atlas.models.ids import Letter
-from agent_skills_mcp.atlas.ownership import DatabaseSigns, ForeignDatabase
-from agent_skills_mcp.atlas.tools import read_first_sentence, read_tool_texts
-from agent_skills_mcp.atlas.wording import describe_error
+from agent_skills_mcp.atlas.tools import read_tool_texts
 from agent_skills_mcp.models.settings import describe_atlas_database
 from agent_skills_mcp.problems import Problem
 
@@ -42,7 +45,7 @@ def call_refused_tool(tool: str, arguments: JsonValue) -> tuple[bool, str]:
 
 
 def read_parameter_text(tool: str, parameter: str) -> str:
-    return read_first_sentence(read_tool_texts().find_tool(tool).parameters[parameter])
+    return read_tool_texts().find_tool(tool).parameters[parameter].partition("\n")[0].removesuffix(".")
 
 
 def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str) -> dict[str, JsonValue]:
@@ -231,8 +234,8 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
         pytest.param(
             "inventory_tag",
             {"location": "~nobodyhere/x", "tags": [{"entry": "f.txt", "reason": "doc"}]},
-            '- location is "~nobodyhere/x". The home folder in ~nobodyhere/x is not known. Use a location that '
-            "inventory_list has surveyed.",
+            '- location is "~nobodyhere/x". The home folder in ~nobodyhere/x is not known. Use the path of an '
+            "existing folder or file.",
             id="tag in an unknown home folder",
         ),
     ],
@@ -432,26 +435,92 @@ def test_a_database_of_another_program_is_one_plain_line(
     )
 
 
+@pytest.mark.parametrize("arguments", [{"location": "/x"}])
 @pytest.mark.parametrize(
-    ("error", "expected"),
+    ("error", "line"),
     [
         pytest.param(
-            ForeignDatabase(Path("/x.db"), DatabaseSigns(stamp=7, names=frozenset())),
-            "/x.db does not have the application id of Data Atlas, which is 1145132108. Its application id is 7. "
-            "It has no tables or indexes",
-            id="stamped-empty-database",
+            NoDatabase(Path("/d/x.db")),
+            '- atlas_database is "/d/x.db". There is no database at /d/x.db. Use <accepted>.',
+            id="no database",
+        ),
+        pytest.param(
+            NoFolder(Path("/d/x.db")),
+            '- atlas_database is "/d/x.db". There is no folder at /d, so no database can be made in it. '
+            "Use <accepted>.",
+            id="no folder",
+        ),
+        pytest.param(
+            ForeignDatabase(Path("/d/x.db"), 5, 7, []),
+            '- atlas_database is "/d/x.db". /d/x.db does not have the application id of Data Atlas, which is 5. '
+            "Its application id is 7. It has no tables or indexes. Use <accepted>.",
+            id="stamp of another program",
+        ),
+        pytest.param(
+            UnknownRevision(Path("/d/x.db"), "9999"),
+            '- atlas_database is "/d/x.db". Another version of Data Atlas wrote /d/x.db. This version does not know '
+            "its revision 9999. Use a database that this version made, or this one with the version of Data Atlas "
+            "that wrote it.",
+            id="unknown revision",
+        ),
+        pytest.param(
+            UnknownRevision(Path("/d/x.db"), None),
+            '- atlas_database is "/d/x.db". Another version of Data Atlas wrote /d/x.db. It has no revision. Use a '
+            "database that this version made, or this one with the version of Data Atlas that wrote it.",
+            id="no revision",
+        ),
+        pytest.param(
+            ClosedRules([Path("/x/.git"), Path("/x/.gitignore")]),
+            '- location is "/x". This server cannot open /x/.git and /x/.gitignore, so it cannot tell what git '
+            "ignores. Use it again after this server can open them.",
+            id="closed rules",
+        ),
+        pytest.param(
+            GitMissing(Path("/x")),
+            '- location is "/x". git is not installed, so /x cannot be listed. Use a folder that git can read.',
+            id="git not installed",
+        ),
+        pytest.param(
+            GitRefused(Path("/x"), 128, "fatal: no"),
+            '- location is "/x". git ended with exit code 128 for /x and wrote fatal: no. Use a folder that git can '
+            "read.",
+            id="git refused",
         ),
     ],
 )
-def test_an_error_reads_as_a_sentence(error: Exception, expected: str) -> None:
+def test_a_refusal_says_what_is_wrong_and_what_is_accepted(
+    arguments: dict[str, object], error: Refusal, line: str
+) -> None:
     """
-    Arrange: an error, which carries only ids and values.
-    Act: describe it.
-    Assert: the text is a sentence with those values.
+    Arrange: a refusal of the database or of the location.
+    Act: list its problems for a call.
+    Assert: it has one line that names what was sent or set, what is wrong and what is accepted.
     """
-    result = describe_error(error)
+    [problem] = error.list_problems(arguments)
 
-    assert result == expected
+    assert problem.format_line() == fill_line(line, {"<accepted>": describe_atlas_database()})
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (NothingToEdit(), "An edit needs a label, a description or aliases"),
+        (TermsTaken(4), "Q4 already has this label and description"),
+        (
+            ListRefused({2: Unmatched(), 0: NoTextPrefix()}),
+            "It does not start with 'text='. It matches no text.",
+        ),
+    ],
+)
+def test_a_refusal_reads_as_what_is_wrong(error: Refusal, said: str) -> None:
+    """
+    Arrange: a refusal of a whole call or of several items.
+    Act: read it as text.
+    Assert: it says what is wrong.
+    """
+    result = str(error)
+
+    assert result == said
 
 
 @pytest.mark.parametrize(

@@ -4,8 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue
 
-from agent_skills_mcp.atlas.errors import NotSurveyed
-from agent_skills_mcp.atlas.inventory.listing import ClosedRules
+from agent_skills_mcp.atlas.errors.inventory import ClosedRules, NotSurveyed
 from agent_skills_mcp.atlas.mcp import count_ranges, tag_inventory
 from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Tag
 
@@ -236,7 +235,7 @@ def test_closed_rules_at_the_location_or_above_it_refuse_the_survey(
     with pytest.raises(ClosedRules) as refused:
         survey_location(database, str(location / inner))
 
-    assert refused.value.paths == [location / ".gitignore"]
+    assert refused.value.wrong == ClosedRules([location / ".gitignore"]).wrong
     assert not call_store(open_store(database), select_changes)
 
 
@@ -531,7 +530,7 @@ def test_a_closed_repository_at_the_location_or_above_it_refuses_the_survey(
     with pytest.raises(ClosedRules) as refused:
         survey_location(database, str(location / inner))
 
-    assert refused.value.paths == [location / ".git"]
+    assert refused.value.wrong == ClosedRules([location / ".git"]).wrong
     assert not call_store(open_store(database), select_changes)
 
 
@@ -555,7 +554,7 @@ def test_a_worktree_of_a_closed_repository_refuses_the_survey(
     with pytest.raises(ClosedRules) as refused:
         survey_location(user_path / "atlas.sqlite3", str(worktree / "x"))
 
-    assert refused.value.paths == [worktree / ".git"]
+    assert refused.value.wrong == ClosedRules([worktree / ".git"]).wrong
 
 
 @pytest.mark.parametrize("make", [make_folder, make_repository])
@@ -644,7 +643,7 @@ def test_a_closed_repository_inside_an_open_one_refuses_its_own_survey(
     with pytest.raises(ClosedRules) as refused:
         survey_location(user_path / "atlas.sqlite3", str(outer / "sub"))
 
-    assert refused.value.paths == [outer / "sub" / ".git"]
+    assert refused.value.wrong == ClosedRules([outer / "sub" / ".git"]).wrong
 
 
 def write_looped_marker(marker: Path) -> None:
@@ -732,7 +731,7 @@ def test_a_link_to_a_closed_repository_refuses_the_survey(
     with pytest.raises(ClosedRules) as refused:
         survey_location(user_path / "atlas.sqlite3", str(location / "x"))
 
-    assert refused.value.paths == [location / ".git"]
+    assert refused.value.wrong == ClosedRules([location / ".git"]).wrong
 
 
 @pytest.mark.parametrize("link", [link_to_repository, link_to_marker])

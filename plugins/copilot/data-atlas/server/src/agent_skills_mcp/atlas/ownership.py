@@ -3,6 +3,7 @@ from pathlib import Path
 
 from sqlalchemy import Connection, Text, column, select, table
 
+from agent_skills_mcp.atlas.errors.database import ForeignDatabase
 from agent_skills_mcp.atlas.models.base import Closed
 
 
@@ -34,13 +35,6 @@ class DatabaseSigns(Closed):
                 return Owner.OTHER
 
 
-class ForeignDatabase(LookupError):
-    def __init__(self, path: Path, found: DatabaseSigns) -> None:
-        super().__init__(path, found)
-        self.path = path
-        self.found = found
-
-
 def inspect_database(connection: Connection) -> DatabaseSigns:
     return DatabaseSigns(
         stamp=connection.exec_driver_sql("PRAGMA application_id").scalar_one(),
@@ -52,7 +46,7 @@ def require_owner(path: Path, connection: Connection) -> Owner:
     signs = inspect_database(connection)
     match signs.identify_owner():
         case Owner.OTHER:
-            raise ForeignDatabase(path, signs)
+            raise ForeignDatabase(path, get_application_id(), signs.stamp, signs.names)
         case owner:
             return owner
 

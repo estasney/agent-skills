@@ -11,7 +11,7 @@ from agent_skills_mcp.atlas.entities.names import (
     split_trigrams,
     split_words,
 )
-from agent_skills_mcp.atlas.errors import UnknownEntity
+from agent_skills_mcp.atlas.errors.entities import UnknownEntity
 from agent_skills_mcp.atlas.models.entities import Candidate, Found, Hit, Mentioned
 from agent_skills_mcp.atlas.queries.entities import select_findable_names
 from agent_skills_mcp.atlas.queries.places import join_places

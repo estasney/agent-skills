@@ -3,7 +3,9 @@ from pathlib import Path
 import pytest
 from rdflib import RDFS
 
-from agent_skills_mcp.atlas.errors import EntityExists, ListRefused, PathTaken
+from agent_skills_mcp.atlas.errors.base import ListRefused
+from agent_skills_mcp.atlas.errors.extraction import EntityExists
+from agent_skills_mcp.atlas.errors.inventory import PathTaken
 from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.mcp import (
     commit_range,

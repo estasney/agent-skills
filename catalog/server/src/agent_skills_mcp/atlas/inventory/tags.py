@@ -8,7 +8,7 @@ from sqlalchemy import Connection, bindparam, select, update
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import execute_each
 from agent_skills_mcp.atlas.entities.history import append_changes
-from agent_skills_mcp.atlas.errors import NotSurveyed
+from agent_skills_mcp.atlas.errors.inventory import NotSurveyed
 from agent_skills_mcp.atlas.models.changes import Agent, Tagged
 from agent_skills_mcp.atlas.models.inventory import Checked, Kind, State, Tag
 from agent_skills_mcp.atlas.queries.locations import build_location_condition

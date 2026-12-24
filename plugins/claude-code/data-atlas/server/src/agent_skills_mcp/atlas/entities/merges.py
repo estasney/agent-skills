@@ -6,7 +6,8 @@ from sqlalchemy import Connection, NotNullable, or_, select, update
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.entities.names import find_targets
-from agent_skills_mcp.atlas.errors import ArgumentRefused, FileMerged, ListRefused, SameEntity, UnknownTarget
+from agent_skills_mcp.atlas.errors.base import ArgumentRefused, ListRefused
+from agent_skills_mcp.atlas.errors.entities import FileMerged, SameEntity, UnknownTarget
 from agent_skills_mcp.atlas.models.changes import Absorbed, Agent
 from agent_skills_mcp.atlas.queries.sets import build_set
 

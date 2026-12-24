@@ -6,7 +6,7 @@ from sqlalchemy import Connection, exists, select, update
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.entities.names import add_names, find_same_terms, find_targets, normalize, store_names
-from agent_skills_mcp.atlas.errors import NothingToEdit, PathNamed, TermsTaken, UnknownTarget
+from agent_skills_mcp.atlas.errors.entities import NothingToEdit, PathNamed, TermsTaken, UnknownTarget
 from agent_skills_mcp.atlas.models.changes import Agent, Created, Described, Relabeled
 
 

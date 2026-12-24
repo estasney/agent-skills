@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.errors import FileChanged
+from agent_skills_mcp.atlas.errors.extraction import FileChanged
 from agent_skills_mcp.atlas.mcp import (
     commit_range,
     count_ranges,

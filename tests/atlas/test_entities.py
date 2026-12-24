@@ -11,7 +11,8 @@ from rdflib import Literal, URIRef
 from rdflib.namespace import OWL, RDFS, SKOS
 
 from agent_skills_mcp.atlas.entities.names import normalize, split_words
-from agent_skills_mcp.atlas.errors import FileMerged, ListRefused, SameEntity, TermsTaken, UnknownEntity
+from agent_skills_mcp.atlas.errors.base import ListRefused
+from agent_skills_mcp.atlas.errors.entities import FileMerged, SameEntity, TermsTaken, UnknownEntity
 from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.mcp import edit_entity, get_entities, merge_entities
 from agent_skills_mcp.atlas.models.changes import Described, build_server_agent

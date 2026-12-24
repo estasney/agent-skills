@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from time_machine import Traveller
 
-from agent_skills_mcp.atlas.errors import LeaseEnded
+from agent_skills_mcp.atlas.errors.extraction import LeaseEnded
 from agent_skills_mcp.atlas.mcp import (
     commit_range,
     mark_range,

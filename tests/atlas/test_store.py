@@ -12,15 +12,13 @@ from hypothesis import strategies as st
 from sqlalchemy import Connection, Nullable, select
 
 from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.errors.settings import BadRuntimeSettings
 from agent_skills_mcp.atlas.mcp import count_ranges, list_inventory
 from agent_skills_mcp.atlas.models.changes import build_worker_agent
 from agent_skills_mcp.atlas.models.extraction import Counts
 from agent_skills_mcp.atlas.models.inventory import Kind, Row
-from agent_skills_mcp.atlas.refusals import explain_settings
 from agent_skills_mcp.atlas.settings import (
-    BadRuntimeSettings,
     DatabaseSettings,
-    get_variable_name,
     load_settings,
 )
 
@@ -91,7 +89,7 @@ def test_an_empty_database_setting_is_refused(monkeypatch: pytest.MonkeyPatch, v
     with pytest.raises(BadRuntimeSettings) as refused:
         load_settings(DatabaseSettings)
 
-    assert [each.name for each in explain_settings(refused.value, get_variable_name)] == [variable]
+    assert [each.name for each in refused.value.problems] == [variable]
 
 
 def write_until_killed(database: Path, batch: int, writing: Event) -> None:

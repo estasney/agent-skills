@@ -10,9 +10,9 @@ from fastmcp import Client
 from sqlalchemy import Connection, event
 
 from agent_skills_mcp.atlas import opening
-from agent_skills_mcp.atlas.db import DatabaseFailure, adapt_uri, build_engine, enable_write_ahead, upgrade_tables
-from agent_skills_mcp.atlas.opening import NoDatabase, UnknownRevision, create_database
-from agent_skills_mcp.atlas.ownership import ForeignDatabase
+from agent_skills_mcp.atlas.db import adapt_uri, build_engine, enable_write_ahead, upgrade_tables
+from agent_skills_mcp.atlas.errors.database import DatabaseFailure, ForeignDatabase, NoDatabase, UnknownRevision
+from agent_skills_mcp.atlas.opening import create_database
 from agent_skills_mcp.atlas.settings import DatabaseSettings
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.server import build_server
@@ -327,7 +327,7 @@ def test_only_a_lock_is_tried_again(
 
     def fail(*sent: object) -> None:
         tries.append(sent)
-        raise DatabaseFailure(name, reason)
+        raise DatabaseFailure(tmp_path / name, reason)
 
     event.listen(engine, "before_cursor_execute", fail)
 

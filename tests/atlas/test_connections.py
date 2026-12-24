@@ -11,10 +11,11 @@ from sqlalchemy.dialects import sqlite
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import build_engine, execute_each
+from agent_skills_mcp.atlas.errors.database import NoDatabase
 from agent_skills_mcp.atlas.mcp import count_ranges, lease_range
 from agent_skills_mcp.atlas.models.changes import Agent
 from agent_skills_mcp.atlas.models.inventory import Kind, State
-from agent_skills_mcp.atlas.opening import NoDatabase, require_database
+from agent_skills_mcp.atlas.opening import require_database
 from agent_skills_mcp.atlas.orm.base import JSONSQLAdapter
 
 from .files import survey_files, write_files
@@ -197,3 +198,16 @@ def test_a_column_refuses_a_value_of_another_type(wrong: object) -> None:
     """
     with pytest.raises(PydanticSerializationError):
         JSONSQLAdapter[object](Agent).process_bind_param(wrong, sqlite.dialect())
+
+
+@pytest.mark.parametrize(("name", "wrong"), [("atlas.sqlite3", "a name")])
+def test_a_value_of_another_type_fails_without_sql(tmp_path: Path, name: str, wrong: str) -> None:
+    """
+    Arrange: a new database.
+    Act: insert a change whose agent is no agent.
+    Assert: the error is the one of the column and not the one that SQLAlchemy puts around it.
+    """
+    store = open_store(tmp_path / name)
+
+    with pytest.raises(PydanticSerializationError), store.begin() as connection:
+        connection.execute(insert(orm.Change).values(agent=wrong))

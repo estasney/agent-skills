@@ -8,10 +8,10 @@ from sqlalchemy import Connection, Engine, select
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.entities.names import normalize_words, split_trigrams
 from agent_skills_mcp.atlas.entities.search import search_names
+from agent_skills_mcp.atlas.errors.settings import BadRuntimeSettings
 from agent_skills_mcp.atlas.mcp import edit_entity, search_entities
 from agent_skills_mcp.atlas.queries.trigrams import build_similar_select
-from agent_skills_mcp.atlas.refusals import explain_settings
-from agent_skills_mcp.atlas.settings import BadRuntimeSettings, SearchSettings, get_variable_name, load_settings
+from agent_skills_mcp.atlas.settings import SearchSettings, load_settings
 
 from .reads import search_candidates
 from .tools import call_store, find_database, limit_candidates, run_tool
@@ -272,7 +272,7 @@ def test_a_bad_threshold_is_refused(
     with pytest.raises(BadRuntimeSettings) as error:
         run_tool(find_database(store), search_entities, sent)
 
-    [problem] = explain_settings(error.value, get_variable_name)
+    [problem] = error.value.problems
     assert (problem.name, problem.accepted) == (name, accepted)
     assert value in problem.sent
 

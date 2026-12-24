@@ -14,26 +14,14 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import URL, Connection, Delete, Engine, Insert, NullPool, Row, Update, create_engine, event
 from sqlalchemy.engine.interfaces import DBAPIConnection, ExceptionContext
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, StatementError
 from sqlalchemy.pool import ConnectionPoolEntry
 from sqlalchemy.sql.dml import ReturningInsert
 
+from agent_skills_mcp.atlas.errors.database import BrokenKey, DatabaseFailure
 from agent_skills_mcp.atlas.orm import Base
 
 migration_lock = threading.Lock()
-
-
-class BrokenKey(RuntimeError):
-    def __init__(self, table: str, row: int | None) -> None:
-        super().__init__(f"Row {row} of the table {table} points at a row that is not there")
-        self.table = table
-        self.row = row
-
-
-class DatabaseFailure(Exception):
-    def __init__(self, database: str, reason: BaseException) -> None:
-        super().__init__(f"{database} cannot be used. {reason}")
-        self.reason = reason
 
 
 def set_pragmas(dbapi_connection: DBAPIConnection, record: ConnectionPoolEntry) -> None:
@@ -43,10 +31,12 @@ def set_pragmas(dbapi_connection: DBAPIConnection, record: ConnectionPoolEntry) 
     cursor.close()
 
 
-def name_database(database: str, context: ExceptionContext) -> None:
+def unwrap_failure(database: Path, context: ExceptionContext) -> None:
     match context.sqlalchemy_exception:
         case DBAPIError(orig=BaseException() as reason):
             raise DatabaseFailure(database, reason)
+        case StatementError(orig=Exception() as reason):
+            raise reason
         case _:
             pass
 
@@ -77,7 +67,7 @@ def build_engine(path: Path, mode: Literal["rw", "rwc"], busy_timeout_seconds: f
     )
     event.listen(engine, "connect", set_pragmas)
     event.listen(engine, "begin", begin_transaction)
-    event.listen(engine, "handle_error", partial(name_database, str(path)))
+    event.listen(engine, "handle_error", partial(unwrap_failure, path))
     return engine
 
 
@@ -138,9 +128,9 @@ def read_revision(connection: Connection) -> str | None:
     return MigrationContext.configure(connection).get_current_revision()
 
 
-def check_foreign_keys(connection: Connection) -> None:
+def check_foreign_keys(connection: Connection, path: Path) -> None:
     for table, row, *_ in connection.exec_driver_sql("PRAGMA foreign_key_check"):
-        raise BrokenKey(table, row)
+        raise BrokenKey(path, table, row)
 
 
 @contextmanager
