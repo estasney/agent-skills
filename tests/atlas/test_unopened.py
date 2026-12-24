@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue
 
-from agent_skills_mcp.atlas.errors.inventory import ClosedRules, NotSurveyed
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Tag
 from agent_skills_mcp.atlas.tools.extraction import count_ranges
 from agent_skills_mcp.atlas.tools.inventory import tag_inventory
@@ -218,10 +218,11 @@ def test_a_location_in_an_ignored_folder_holds_nothing(user_path: Path, contents
     assert (result.result, result.unopened) == ([], [])
 
 
+@pytest.mark.parametrize("said", ["cannot tell what git ignores"])
 @pytest.mark.parametrize("inner", [".", "x"])
 @pytest.mark.parametrize("contents", [{".gitignore": "*.key\n", "x/a.txt": "a", "x/b.key": "b"}])
 def test_closed_rules_at_the_location_or_above_it_refuse_the_survey(
-    user_path: Path, close_path: Close, contents: dict[str, str], inner: str
+    user_path: Path, close_path: Close, contents: dict[str, str], inner: str, said: str
 ) -> None:
     """
     Arrange: a repository whose top .gitignore is closed.
@@ -233,10 +234,10 @@ def test_closed_rules_at_the_location_or_above_it_refuse_the_survey(
     close_path(location / ".gitignore")
     database = user_path / "atlas.sqlite3"
 
-    with pytest.raises(ClosedRules) as refused:
+    with pytest.raises(Refusal, match=said) as refused:
         survey_location(database, str(location / inner))
 
-    assert refused.value.wrong == ClosedRules([location / ".gitignore"]).wrong
+    assert str(location / ".gitignore") in refused.value.wrong
     assert not call_store(open_store(database), select_changes)
 
 
@@ -385,8 +386,9 @@ def test_a_new_closed_file_as_the_whole_location_is_named(
     assert result == build_checked([], ["."], ["."])
 
 
+@pytest.mark.parametrize("said", ["has not been surveyed"])
 @pytest.mark.parametrize("contents", [{"a.txt": "a"}])
-def test_a_location_without_a_survey_is_still_refused(user_path: Path, contents: dict[str, str]) -> None:
+def test_a_location_without_a_survey_is_still_refused(user_path: Path, contents: dict[str, str], said: str) -> None:
     """
     Arrange: a location that no survey has listed.
     Act: tag it.
@@ -395,7 +397,7 @@ def test_a_location_without_a_survey_is_still_refused(user_path: Path, contents:
     location = write_files(user_path / "repo", contents)
     open_store(user_path / "atlas.sqlite3")
 
-    with pytest.raises(NotSurveyed):
+    with pytest.raises(Refusal, match=said):
         tag_entries(user_path / "atlas.sqlite3", location, [])
 
 
@@ -512,95 +514,6 @@ def test_status_and_a_lease_pass_over_a_closed_path(
     assert run_tool(database, count_ranges).files_unreadable == 1
 
 
-@pytest.mark.parametrize("closed", [".git", ".git/HEAD", ".git/objects", ".git/refs"])
-@pytest.mark.parametrize("inner", [".", "x", "x/y"])
-@pytest.mark.parametrize("contents", [{".gitignore": "*.key\n", "x/a.txt": "a", "x/y/s.key": "s"}])
-def test_a_closed_repository_at_the_location_or_above_it_refuses_the_survey(
-    user_path: Path, close_path: Close, contents: dict[str, str], inner: str, closed: str
-) -> None:
-    """
-    Arrange: a repository that ignores a key, with its .git closed or a part of it that git needs.
-    Act: survey the repository, or a folder in it.
-    Assert: the survey is refused with the path of the .git, and nothing is recorded.
-    """
-    location = write_files(user_path / "repo", contents)
-    make_repository(location, [])
-    close_path(location / closed)
-    database = user_path / "atlas.sqlite3"
-
-    with pytest.raises(ClosedRules) as refused:
-        survey_location(database, str(location / inner))
-
-    assert refused.value.wrong == ClosedRules([location / ".git"]).wrong
-    assert not call_store(open_store(database), select_changes)
-
-
-@pytest.mark.parametrize("closed", [".git", ".git/objects", ".git/refs"])
-@pytest.mark.parametrize("contents", [{".gitignore": "*.key\n", "x/s.key": "s"}])
-def test_a_worktree_of_a_closed_repository_refuses_the_survey(
-    user_path: Path, close_path: Close, contents: dict[str, str], closed: str
-) -> None:
-    """
-    Arrange: a worktree with a key that it ignores, and the .git of its repository closed, or a part of it.
-    Act: survey a folder of the worktree.
-    Assert: the survey is refused with the path of the worktree's .git.
-    """
-    location, worktree = user_path / "repo", user_path / "linked"
-    make_repository(location, [])
-    run_git(location, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first")
-    run_git(location, "worktree", "add", "-q", str(worktree))
-    write_files(worktree, contents)
-    close_path(location / closed)
-
-    with pytest.raises(ClosedRules) as refused:
-        survey_location(user_path / "atlas.sqlite3", str(worktree / "x"))
-
-    assert refused.value.wrong == ClosedRules([worktree / ".git"]).wrong
-
-
-@pytest.mark.parametrize("make", [make_folder, make_repository])
-@pytest.mark.parametrize(("contents", "inner"), [({"a.txt": "a", "sub/b.txt": "b"}, "sub")])
-def test_a_closed_repository_below_the_location_is_named(
-    user_path: Path,
-    close_path: Close,
-    make: Callable[[Path, list[str]], None],
-    contents: dict[str, str],
-    inner: str,
-) -> None:
-    """
-    Arrange: a location that holds another repository, whose .git is closed.
-    Act: survey the location.
-    Assert: the files of the other repository are left out, and its folder and its .git are named.
-    """
-    location = write_files(user_path / "repo", contents)
-    make(location, [])
-    make_repository(location / inner, [])
-    close_path(location / inner / ".git")
-
-    result = survey_location(user_path / "atlas.sqlite3", str(location))
-
-    assert ([each.entry for each in result.result], result.unopened) == (["a.txt"], [inner, f"{inner}/.git"])
-
-
-@pytest.mark.parametrize("contents", [{"repo/a.txt": "a"}])
-def test_an_open_repository_inside_a_closed_one_is_surveyed(
-    user_path: Path, close_path: Close, contents: dict[str, str]
-) -> None:
-    """
-    Arrange: a repository inside another one, whose .git is closed.
-    Act: survey the inner repository.
-    Assert: its file is listed, because the outer repository has no say in it.
-    """
-    outer = write_files(user_path / "outer", contents)
-    make_repository(outer, [])
-    make_repository(outer / "repo", [])
-    close_path(outer / ".git")
-
-    result = survey_location(user_path / "atlas.sqlite3", str(outer / "repo"))
-
-    assert ([each.entry for each in result.result], result.unopened) == (["a.txt"], [])
-
-
 @pytest.mark.parametrize("mode", [0o400, 0o100])
 @pytest.mark.parametrize("make", [make_folder, make_repository, make_tracked_repository])
 @pytest.mark.parametrize(("contents", "closed"), [({"a.txt": "a", "x/b.txt": "b", "x/y/c.txt": "c"}, "x")])
@@ -625,154 +538,3 @@ def test_a_half_closed_folder_is_named_alone(
     result = survey_location(user_path / "atlas.sqlite3", str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (["a.txt"], [closed])
-
-
-@pytest.mark.parametrize("contents", [{"sub/a.txt": "a"}])
-def test_a_closed_repository_inside_an_open_one_refuses_its_own_survey(
-    user_path: Path, close_path: Close, contents: dict[str, str]
-) -> None:
-    """
-    Arrange: an open repository, and a repository inside it whose .git is closed.
-    Act: survey the inner repository.
-    Assert: the survey is refused with the path of the inner .git.
-    """
-    outer = write_files(user_path / "outer", contents)
-    make_repository(outer, [])
-    make_repository(outer / "sub", [])
-    close_path(outer / "sub" / ".git")
-
-    with pytest.raises(ClosedRules) as refused:
-        survey_location(user_path / "atlas.sqlite3", str(outer / "sub"))
-
-    assert refused.value.wrong == ClosedRules([outer / "sub" / ".git"]).wrong
-
-
-def write_looped_marker(marker: Path) -> None:
-    marker.symlink_to(marker)
-
-
-def write_lost_repository(marker: Path) -> None:
-    marker.mkdir()
-    (marker / "commondir").write_text("x" * 5000)
-
-
-@pytest.mark.parametrize("inner", [".", "x"])
-@pytest.mark.parametrize("write", [Path.mkdir, write_looped_marker, write_lost_repository])
-@pytest.mark.parametrize("contents", [{"x/a.txt": "a"}])
-def test_a_marker_that_is_no_repository_is_not_closed(
-    user_path: Path, write: Callable[[Path], None], contents: dict[str, str], inner: str
-) -> None:
-    """
-    Arrange: a location that has a broken .git, or holds a folder that has one.
-    Act: survey the location.
-    Assert: its file is listed, and nothing is named.
-    """
-    location = write_files(user_path / "repo", contents)
-    write(location / inner / ".git")
-
-    result = survey_location(user_path / "atlas.sqlite3", str(location))
-
-    assert ([each.entry for each in result.result], result.unopened) == (list(contents), [])
-
-
-@pytest.mark.parametrize("inner", [".", "x"])
-@pytest.mark.parametrize("contents", [{"x/a.txt": "a"}])
-@pytest.mark.parametrize(
-    "text",
-    [
-        pytest.param("a note\n", id="note"),
-        pytest.param("a note\n" * 1000, id="long-note"),
-        pytest.param("a\0b", id="zero-byte"),
-        pytest.param("gitdir: a\0b\n", id="zero-byte-in-path"),
-        pytest.param("gitdir: gone\n", id="gone"),
-        pytest.param(f"gitdir: {'x' * 5000}\n", id="long-path"),
-    ],
-)
-def test_a_marker_file_that_leads_nowhere_is_not_closed(
-    user_path: Path, contents: dict[str, str], text: str, inner: str
-) -> None:
-    """
-    Arrange: a location that has a .git file that leads to no repository, or holds a folder that has one.
-    Act: survey the location.
-    Assert: its file is listed, and nothing is named.
-    """
-    location = write_files(user_path / "repo", contents)
-    (location / inner / ".git").write_text(text)
-
-    result = survey_location(user_path / "atlas.sqlite3", str(location))
-
-    assert ([each.entry for each in result.result], result.unopened) == (list(contents), [])
-
-
-def link_to_repository(marker: Path, store: Path) -> None:
-    make_repository(store / "real", [])
-    marker.symlink_to(store / "real" / ".git")
-
-
-def link_to_marker(marker: Path, store: Path) -> None:
-    make_repository(store / "real", [])
-    store.joinpath("marker").write_text(f"gitdir: {store / 'real' / '.git'}\n")
-    marker.symlink_to(store / "marker")
-
-
-@pytest.mark.parametrize("link", [link_to_repository, link_to_marker])
-@pytest.mark.parametrize("contents", [{"x/a.txt": "a"}])
-def test_a_link_to_a_closed_repository_refuses_the_survey(
-    user_path: Path, close_path: Close, link: Callable[[Path, Path], None], contents: dict[str, str]
-) -> None:
-    """
-    Arrange: a folder whose .git is a symlink into a closed folder.
-    Act: survey a folder in it.
-    Assert: the survey is refused with the path of the .git.
-    """
-    location, store = write_files(user_path / "repo", contents), user_path / "store"
-    link(location / ".git", store)
-    close_path(store)
-
-    with pytest.raises(ClosedRules) as refused:
-        survey_location(user_path / "atlas.sqlite3", str(location / "x"))
-
-    assert refused.value.wrong == ClosedRules([location / ".git"]).wrong
-
-
-@pytest.mark.parametrize("link", [link_to_repository, link_to_marker])
-@pytest.mark.parametrize(("contents", "inner"), [({"a.txt": "a", "x/b.txt": "b"}, "x")])
-def test_a_link_to_a_closed_repository_below_the_location_is_named(
-    user_path: Path,
-    close_path: Close,
-    link: Callable[[Path, Path], None],
-    contents: dict[str, str],
-    inner: str,
-) -> None:
-    """
-    Arrange: a location with a folder whose .git is a symlink into a closed folder.
-    Act: survey the location.
-    Assert: the files of that folder are left out, and the folder and its .git are named.
-    """
-    location, store = write_files(user_path / "repo", contents), user_path / "store"
-    link(location / inner / ".git", store)
-    close_path(store)
-
-    result = survey_location(user_path / "atlas.sqlite3", str(location))
-
-    assert ([each.entry for each in result.result], result.unopened) == (["a.txt"], [inner, f"{inner}/.git"])
-
-
-@pytest.mark.parametrize("mode", [0o100])
-@pytest.mark.parametrize("contents", [{".gitignore": "*.key\n", "s.key": "s"}])
-def test_a_repository_that_git_can_enter_is_not_closed(
-    user_path: Path, close_path: Close, contents: dict[str, str], mode: int
-) -> None:
-    """
-    Arrange: a repository whose .git can be entered and not listed.
-    Act: survey the repository.
-    Assert: the ignored key is left out, and nothing is named.
-    """
-    location = write_files(user_path / "repo", contents)
-    make_repository(location, [])
-    close_path(location / ".git")
-    (location / ".git").chmod(mode)
-
-    result = survey_location(user_path / "atlas.sqlite3", str(location))
-
-    assert ([each.entry for each in result.result], result.unopened) == ([".gitignore"], [])

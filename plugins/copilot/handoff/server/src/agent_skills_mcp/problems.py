@@ -14,12 +14,11 @@ class Problem(BaseModel):
     sent: str
     wrong: str | None = None
     accepted: str
-    verb: str = "is"
 
     def format_line(self) -> str:
         return " ".join(
             [
-                f"- {self.name} {self.verb} {self.sent}.",
+                f"- {self.name} is {self.sent}.",
                 *([end_sentence(self.wrong)] if self.wrong else []),
                 end_sentence(f"Use {self.accepted}"),
             ]

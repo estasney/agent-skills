@@ -8,10 +8,11 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.database.rows import execute_each, return_each
 from agent_skills_mcp.atlas.entities.names import normalize
 from agent_skills_mcp.atlas.entities.search import find_candidates
-from agent_skills_mcp.atlas.errors.extraction import MarkClosed
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.extraction.directives import Position, find_positions
 from agent_skills_mcp.atlas.extraction.ranges import HeldRange, read_held_range, renew_lease
 from agent_skills_mcp.atlas.models.extraction import Item, Stage
+from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.queries.places import join_places
 from agent_skills_mcp.atlas.queries.sets import build_set
 from agent_skills_mcp.atlas.settings import Settings
@@ -22,7 +23,11 @@ def mark_directives(
 ) -> list[Item]:
     held = read_held_range(connection, leased, now)
     if held.stage != Stage.MARK:
-        raise MarkClosed(leased)
+        raise Refusal(
+            "range",
+            f"The mark stage of {Letter.RANGE.format_id(leased)} is committed. It takes no more marks",
+            "a range whose mark stage is not committed",
+        )
     items = store_marks(connection, held, find_positions(held.text, directives))
     renew_lease(connection, settings, held, now)
     return build_items(connection, settings, items)

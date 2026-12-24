@@ -6,8 +6,9 @@ from sqlalchemy import Connection, exists, select, update
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.entities.names import add_names, find_same_terms, find_targets, normalize, store_names
-from agent_skills_mcp.atlas.errors.entities import NothingToEdit, PathNamed, TermsTaken, UnknownTarget
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.changes import Agent, Created, Described, Relabeled
+from agent_skills_mcp.atlas.models.ids import Letter
 
 
 def edit_terms(
@@ -20,10 +21,18 @@ def edit_terms(
     now: datetime,
 ) -> None:
     if label is None and description is None and not aliases:
-        raise NothingToEdit
+        raise Refusal(
+            "label",
+            "An edit needs a label, a description or aliases",
+            "at least one of label, description and aliases",
+        )
     target = find_targets(connection, [entity]).get(entity)
     if target is None:
-        raise UnknownTarget("entity", entity)
+        raise Refusal(
+            "entity",
+            f"{Letter.ENTITY.format_id(entity)} is not an entity in the database",
+            "the id of an entity such as a result of search_entities",
+        )
     held = connection.execute(
         select(
             orm.Entity.label,
@@ -32,27 +41,31 @@ def edit_terms(
         ).where(orm.Entity.id == target)
     ).one()
     if held.is_file and not (label is None and description is None):
-        raise PathNamed(target)
+        raise Refusal(
+            "entity",
+            f"{Letter.ENTITY.format_id(target)} is a file or directory in the inventory. Its label is its path. "
+            "Its label and description cannot be edited",
+            "only new aliases for this entity or the id of another entity",
+        )
     before = Created(label=held.label, description=held.description)
     after = Created(
         label=held.label if label is None else label,
         description=held.description if description is None else description,
     )
-    if after != before:
-        refuse_taken_terms(connection, target, after)
+    if after != before and (others := set(find_same_terms(connection, [after]).get(after, [])) - {target}):
+        holder = Letter.ENTITY.format_id(min(others))
+        raise Refusal(
+            "description" if label is None else "label",
+            f"{holder} already has this label and description",
+            f"a label or description that tells the entity apart from {holder}. "
+            f"Or use merge_entities when it is the same thing as {holder}",
+        )
     if after.label != before.label:
         change_label(connection, agent, target, before.label, after.label, now)
     if after.description != before.description:
         change_description(connection, agent, target, before.description, after.description, now)
     if aliases:
         add_names(connection, agent, {target: aliases}, now)
-
-
-def refuse_taken_terms(connection: Connection, entity: int, terms: Created) -> None:
-    for holders in find_same_terms(connection, [terms]).values():
-        for holder in holders:
-            if holder != entity:
-                raise TermsTaken(holder)
 
 
 def change_label(connection: Connection, agent: Agent, entity: int, before: str, after: str, now: datetime) -> None:

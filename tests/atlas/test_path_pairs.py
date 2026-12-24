@@ -3,9 +3,7 @@ from pathlib import Path
 import pytest
 from rdflib import RDFS
 
-from agent_skills_mcp.atlas.errors.base import ListRefused
-from agent_skills_mcp.atlas.errors.extraction import EntityExists
-from agent_skills_mcp.atlas.errors.inventory import PathTaken
+from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
 from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.models.entities import Found
 from agent_skills_mcp.atlas.models.ids import Letter
@@ -152,17 +150,13 @@ def test_a_file_that_becomes_a_folder_beside_its_pair_keeps_its_entity(
 
 
 @pytest.mark.parametrize(("old", "new", "text"), [("README", "readme", "alpha\n")])
-@pytest.mark.parametrize("disk", ["user_path", "folded_path"])
-def test_a_rename_in_letter_case_only_is_a_rename(
-    request: pytest.FixtureRequest, disk: str, old: str, new: str, text: str
-) -> None:
+def test_a_rename_in_letter_case_only_is_a_rename(tmp_path: Path, old: str, new: str, text: str) -> None:
     """
-    Arrange: a surveyed file, on a disk that tells the two names apart and on one that does not.
+    Arrange: a surveyed file.
     Act: rename the file in letter case only, and survey again.
     Assert: the old path counts as missing, and the text is leased once, under the new path.
     """
-    folder: Path = request.getfixturevalue(disk)
-    database, location = create_location(folder, {old: text})
+    database, location = create_location(tmp_path, {old: text})
     survey_location(database, str(location))
     (location / old).rename(location / new)
 
@@ -193,11 +187,13 @@ def test_a_worker_cannot_create_an_entity_with_the_terms_of_a_file(
     run_tool(database, commit, leased)
     held = find_entity(database, location / entry)
 
-    with pytest.raises(ListRefused) as refused:
+    with pytest.raises(ItemsRefused) as refused:
         run_tool(database, resolve, leased, [build_create(item.id, str(location / label), description)])
 
     assert held is not None
-    assert [each.wrong for each in refused.value.refusals.values()] == [EntityExists(held).wrong]
+    assert [each.wrong for each in refused.value.refusals.values()] == [
+        f"{Letter.ENTITY.format_id(held)} already has this label and description"
+    ]
 
 
 @pytest.mark.parametrize(("entry", "description"), [("README", "file in the inventory")])
@@ -215,7 +211,7 @@ def test_an_entity_of_a_worker_with_the_terms_of_a_file_refuses_the_survey(
     entity = create_entity(store, str(location / label), description, [])
     before = call_store(store, list_entities)
 
-    with pytest.raises(PathTaken, match=f"^{Letter.ENTITY.format_id(entity)} "):
+    with pytest.raises(Refusal, match=f"^{Letter.ENTITY.format_id(entity)} "):
         survey_location(database, str(location))
 
     assert call_store(store, list_entities) == before

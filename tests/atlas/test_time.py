@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from time_machine import Traveller
 
-from agent_skills_mcp.atlas.errors.extraction import LeaseEnded
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.inventory import Reason, Tag
 from agent_skills_mcp.atlas.tools.entities import merge_entities
 from agent_skills_mcp.atlas.tools.extraction import commit, mark, resolve
@@ -78,6 +78,7 @@ def test_every_change_of_a_call_has_one_time(
     assert len({each.at for each in made}) == calls
 
 
+@pytest.mark.parametrize("said", ["seconds ago"])
 @pytest.mark.parametrize("contents", [{"a.txt": "alpha beta\n"}])
 @pytest.mark.parametrize("directive", ["text=alpha"])
 @pytest.mark.parametrize(("blocked", "limit", "later"), [(0.3, 60, 10_000.0)])
@@ -97,6 +98,7 @@ def test_a_lease_that_ends_while_the_call_waits_for_the_lock_is_refused(
     limit: float,
     later: float,
     call: Callable[[Path, int, str], object],
+    said: str,
 ) -> None:
     """
     Arrange: a leased range, and another worker that holds the write lock until the lease has ended.
@@ -114,7 +116,7 @@ def test_a_lease_that_ends_while_the_call_waits_for_the_lock_is_refused(
         waiting = wait([running], timeout=blocked).not_done
         clock.shift(timedelta(seconds=later))
         held.commit()
-        with pytest.raises(LeaseEnded):
+        with pytest.raises(Refusal, match=said):
             running.result()
 
     assert started

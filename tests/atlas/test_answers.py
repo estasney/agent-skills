@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas.errors.entities import UnknownEntity
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.tools.entities import get_mentions, search_entities
 
@@ -356,8 +356,9 @@ def test_get_mentions_unknown_id_refused(
     assert unknown in message
 
 
+@pytest.mark.parametrize("said", ["is not an entity in the database"])
 @pytest.mark.parametrize("unknown", [999])
-def test_get_mentions_of_an_unknown_id_raises(tmp_path: Path, unknown: int) -> None:
+def test_get_mentions_of_an_unknown_id_raises(tmp_path: Path, unknown: int, said: str) -> None:
     """
     Arrange: a new database.
     Act: get the mentions of an id the database does not hold.
@@ -365,7 +366,7 @@ def test_get_mentions_of_an_unknown_id_raises(tmp_path: Path, unknown: int) -> N
     """
     database = find_database(create_store(tmp_path))
 
-    with pytest.raises(UnknownEntity):
+    with pytest.raises(Refusal, match=said):
         run_tool(database, get_mentions, [unknown])
 
 

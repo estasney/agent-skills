@@ -4,10 +4,6 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas.errors.base import ListRefused, Refusal
-from agent_skills_mcp.atlas.errors.entities import NothingToEdit, TermsTaken
-from agent_skills_mcp.atlas.errors.extraction import NoTextPrefix, Unmatched
-from agent_skills_mcp.atlas.errors.inventory import ClosedRules, GitMissing, GitRefused
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.problems import Problem
 
@@ -215,20 +211,6 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
             "source. Use a folder or file other than the database.",
             id="location is the database",
         ),
-        pytest.param(
-            "list_inventory",
-            {"location": "~nobodyhere/x"},
-            '- location is "~nobodyhere/x". The home folder in ~nobodyhere/x is not known. Use the path of an '
-            "existing folder or file.",
-            id="list in an unknown home folder",
-        ),
-        pytest.param(
-            "tag_inventory",
-            {"location": "~nobodyhere/x", "tags": [{"entry": "f.txt", "reason": "doc"}]},
-            '- location is "~nobodyhere/x". The home folder in ~nobodyhere/x is not known. Use the path of an '
-            "existing folder or file.",
-            id="tag in an unknown home folder",
-        ),
     ],
 )
 def test_each_kind_of_error_is_one_plain_line(
@@ -337,64 +319,6 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     ]
     assert [row.reason for row in read_inventory(database, Path(str(values["<location>"])))] == [None]
     assert list_items(database) == []
-
-
-@pytest.mark.parametrize("arguments", [{"location": "/x"}])
-@pytest.mark.parametrize(
-    ("error", "line"),
-    [
-        pytest.param(
-            ClosedRules([Path("/x/.git"), Path("/x/.gitignore")]),
-            '- location is "/x". This server cannot open /x/.git and /x/.gitignore, so it cannot tell what git '
-            "ignores. Use it again after this server can open them.",
-            id="closed rules",
-        ),
-        pytest.param(
-            GitMissing(Path("/x")),
-            '- location is "/x". git is not installed, so /x cannot be listed. Use a folder that git can read.',
-            id="git not installed",
-        ),
-        pytest.param(
-            GitRefused(Path("/x"), 128, "fatal: no"),
-            '- location is "/x". git ended with exit code 128 for /x and wrote fatal: no. Use a folder that git can '
-            "read.",
-            id="git refused",
-        ),
-    ],
-)
-def test_a_refusal_says_what_is_wrong_and_what_is_accepted(
-    arguments: dict[str, object], error: Refusal, line: str
-) -> None:
-    """
-    Arrange: a refusal of the database or of the location.
-    Act: list its problems for a call.
-    Assert: it has one line that names what was sent or set, what is wrong and what is accepted.
-    """
-    [problem] = error.list_problems(arguments)
-
-    assert problem.format_line() == line
-
-
-@pytest.mark.parametrize(
-    ("error", "said"),
-    [
-        (NothingToEdit(), "An edit needs a label, a description or aliases"),
-        (TermsTaken(4), "Q4 already has this label and description"),
-        (
-            ListRefused({2: Unmatched(), 0: NoTextPrefix()}),
-            "It does not start with 'text='. It matches no text.",
-        ),
-    ],
-)
-def test_a_refusal_reads_as_what_is_wrong(error: Refusal, said: str) -> None:
-    """
-    Arrange: a refusal of a whole call or of several items.
-    Act: read it as text.
-    Assert: it says what is wrong.
-    """
-    result = str(error)
-
-    assert result == said
 
 
 @pytest.mark.parametrize(

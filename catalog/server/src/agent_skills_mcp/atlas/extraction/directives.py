@@ -3,21 +3,7 @@ from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from urllib.parse import unquote_to_bytes
 
-from agent_skills_mcp.atlas.errors.base import ListRefused
-from agent_skills_mcp.atlas.errors.extraction import (
-    DirectiveRefused,
-    EdgeSpace,
-    EmptyTerm,
-    MatchedTwice,
-    NoStartTerm,
-    NoTextPrefix,
-    TooManyMiddleTerms,
-    TooManyTerms,
-    UndecodableTerm,
-    UnencodedCharacters,
-    UnencodedHyphen,
-    Unmatched,
-)
+from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
 
 
 @dataclass(frozen=True)
@@ -34,6 +20,15 @@ class Position:
     stop: int
 
 
+def refuse_directive(wrong: str) -> Refusal:
+    return Refusal(
+        "directives",
+        wrong,
+        "text directives in the form `text=[prefix-,]start[,end][,-suffix]` "
+        "that each match exactly one place in the range",
+    )
+
+
 def is_noncharacter(each: str) -> bool:
     return "\ufdd0" <= each <= "\ufdef" or ord(each) & 0xFFFE == 0xFFFE
 
@@ -44,30 +39,30 @@ def needs_encoding(each: str) -> bool:
 
 def decode_term(raw: str) -> str:
     if not raw:
-        raise EmptyTerm
+        raise refuse_directive("A term is empty")
     if "-" in raw:
-        raise UnencodedHyphen(raw)
+        raise refuse_directive(f"The term {raw!r} has an unencoded '-'")
     try:
         return unquote_to_bytes(raw).decode("utf-8")
     except UnicodeDecodeError as wrong:
-        raise UndecodableTerm(raw) from wrong
+        raise refuse_directive(f"The term {raw!r} does not percent-decode to UTF-8") from wrong
 
 
 def parse_directive(sent: str) -> Directive:
     if not sent.startswith("text="):
-        raise NoTextPrefix
+        raise refuse_directive("It does not start with 'text='")
     value = sent.removeprefix("text=")
     unencoded = sorted({each for each in value if needs_encoding(each)})
     if unencoded:
-        raise UnencodedCharacters(unencoded)
+        raise refuse_directive(f"Percent-encode the characters {unencoded}")
     tokens = value.split(",")
     if len(tokens) > 4:
-        raise TooManyTerms
+        raise refuse_directive("It has more than four terms")
     prefix = suffix = None
     if tokens[0].endswith("-"):
         prefix = decode_term(tokens.pop(0)[:-1])
     if not tokens:
-        raise NoStartTerm
+        raise refuse_directive("It has no start term")
     if tokens[-1].startswith("-"):
         suffix = decode_term(tokens.pop()[1:])
     match tokens:
@@ -76,9 +71,9 @@ def parse_directive(sent: str) -> Directive:
         case [start, end]:
             return Directive(prefix=prefix, start=decode_term(start), end=decode_term(end), suffix=suffix)
         case []:
-            raise NoStartTerm
+            raise refuse_directive("It has no start term")
         case _:
-            raise TooManyMiddleTerms
+            raise refuse_directive("It has more than two terms between prefix and suffix")
 
 
 def find_occurrences(text: str, found: str) -> list[int]:
@@ -125,24 +120,26 @@ def has_edge_space(wanted: Directive) -> bool:
 def find_position(text: str, sent: str) -> Position:
     wanted = parse_directive(sent)
     if has_edge_space(wanted):
-        raise EdgeSpace
+        raise refuse_directive(
+            "Its text begins or ends with white space. Mark the name without it. Put the space in the prefix or suffix"
+        )
     match find_matches(text, wanted):
         case [one]:
             return one
         case []:
-            raise Unmatched
+            raise refuse_directive("It matches no text")
         case many:
-            raise MatchedTwice(len(many))
+            raise refuse_directive(f"It matches {len(many)} places")
 
 
 def find_positions(text: str, sent: Sequence[str]) -> list[Position]:
-    refusals: dict[int, DirectiveRefused] = {}
+    refusals: dict[int, Refusal] = {}
     found: dict[Position, None] = {}
     for index, each in enumerate(sent):
         try:
             found[find_position(text, each)] = None
-        except DirectiveRefused as why:
+        except Refusal as why:
             refusals[index] = why
     if refusals:
-        raise ListRefused(refusals)
+        raise ItemsRefused(refusals)
     return list(found)

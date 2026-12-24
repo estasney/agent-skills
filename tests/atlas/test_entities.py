@@ -11,8 +11,7 @@ from rdflib import Literal, URIRef
 from rdflib.namespace import OWL, RDFS, SKOS
 
 from agent_skills_mcp.atlas.entities.names import normalize, split_words
-from agent_skills_mcp.atlas.errors.base import ListRefused
-from agent_skills_mcp.atlas.errors.entities import FileMerged, SameEntity, TermsTaken, UnknownEntity
+from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
 from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.models.changes import Described, build_server_agent
 from agent_skills_mcp.atlas.models.entities import Candidate
@@ -114,6 +113,7 @@ def test_words_same_in_every_identifier_style(parts: list[str], style: Callable[
     assert split_words(style(parts)) == parts
 
 
+@pytest.mark.parametrize("said", ["already has this label and description"])
 @pytest.mark.parametrize(
     ("first", "second", "rewrite"),
     [
@@ -122,7 +122,7 @@ def test_words_same_in_every_identifier_style(parts: list[str], style: Callable[
     ],
 )
 def test_rewrite_into_existing_terms_refused(
-    tmp_path: Path, first: tuple[str, str], second: tuple[str, str], rewrite: str
+    tmp_path: Path, first: tuple[str, str], second: tuple[str, str], rewrite: str, said: str
 ) -> None:
     """
     Arrange: two entities whose labels normalize to the same text, with different descriptions.
@@ -133,10 +133,10 @@ def test_rewrite_into_existing_terms_refused(
     kept, other = create_entities(store, [first, second])
     before = call_store(store, list_rows)
 
-    with pytest.raises(TermsTaken) as refused:
+    with pytest.raises(Refusal, match=said) as refused:
         run_tool(find_database(store), edit_entity, other, description=rewrite)
 
-    assert refused.value.entity == Letter.ENTITY.format_id(kept)
+    assert refused.value.wrong.startswith(Letter.ENTITY.format_id(kept))
     assert call_store(store, list_rows) == before
 
 
@@ -412,7 +412,7 @@ def test_a_merge_of_a_merged_id_with_its_live_entity_is_refused(
     """
     database, ids = create_merged_chain(tmp_path, label, description, count)
 
-    with pytest.raises(SameEntity, match=Letter.ENTITY.format_id(ids[0])):
+    with pytest.raises(Refusal, match=f"leads to {Letter.ENTITY.format_id(ids[0])}$"):
         run_tool(database, merge_entities, [ids[0], ids[-1]])
 
 
@@ -444,7 +444,7 @@ def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: s
     store = create_store(tmp_path)
     entity = create_entity(store, label, description, [])
 
-    with pytest.raises(UnknownEntity, match=Letter.ENTITY.format_id(unknown)):
+    with pytest.raises(Refusal, match=f"^{Letter.ENTITY.format_id(unknown)} is not an entity"):
         run_tool(find_database(store), get_entities, [entity, unknown])
 
 
@@ -673,11 +673,13 @@ def test_merge_with_inventory_entity_refused(
     entities = [*inventoried, *([create_entity(store, label, description, [])] if second is None else [])]
     before = call_store(store, list_rows)
 
-    with pytest.raises(ListRefused) as refused:
+    with pytest.raises(ItemsRefused) as refused:
         run_tool(database, merge_entities, entities)
 
     assert len(inventoried) == len(paths)
-    assert [each.wrong for each in refused.value.refusals.values()] == [FileMerged(each).wrong for each in inventoried]
+    assert len(refused.value.refusals) == len(inventoried)
+    for entity, why in zip(inventoried, refused.value.refusals.values(), strict=True):
+        assert why.wrong.startswith(f"{Letter.ENTITY.format_id(entity)} is a file or directory in the inventory")
     assert call_store(store, list_rows) == before
 
 

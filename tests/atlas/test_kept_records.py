@@ -7,8 +7,7 @@ import pytest
 from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.errors.extraction import FileMissing
-from agent_skills_mcp.atlas.errors.inventory import PathTaken
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.inventory.survey import create_entries
 from agent_skills_mcp.atlas.models.changes import build_server_agent
 from agent_skills_mcp.atlas.models.inventory import Checked, Kind, Reason, State, Tag
@@ -219,10 +218,11 @@ def test_a_reason_for_a_file_that_a_lease_found_missing_is_stored(
     assert Filed(entry=gone, reason=reason) in read_inventory(database, location)
 
 
+@pytest.mark.parametrize("said", ["which the inventory gives to that path"])
 @pytest.mark.parametrize("description", ["directory in the inventory"])
 @pytest.mark.parametrize(("name", "text", "below"), [("x", "a file", "x/y.txt")])
 def test_a_file_that_becomes_a_folder_does_not_take_the_terms_of_an_entity(
-    tmp_path: Path, name: str, text: str, below: str, description: str
+    tmp_path: Path, name: str, text: str, below: str, description: str, said: str
 ) -> None:
     """
     Arrange: a surveyed file, an entity with its path as label and the description of a folder, and then a folder in
@@ -237,14 +237,17 @@ def test_a_file_that_becomes_a_folder_does_not_take_the_terms_of_an_entity(
     write_files(location, {below: text})
     before = call_store(store, list_rows)
 
-    with pytest.raises(PathTaken):
+    with pytest.raises(Refusal, match=said):
         survey_location(database, str(location))
 
     assert call_store(store, list_rows) == before
 
 
+@pytest.mark.parametrize("said", ["is gone since"])
 @pytest.mark.parametrize(("name", "text", "directive"), [("x.txt", "see ledger\n", "text=ledger")])
-def test_a_pipe_in_the_place_of_a_file_is_a_missing_file(tmp_path: Path, name: str, text: str, directive: str) -> None:
+def test_a_pipe_in_the_place_of_a_file_is_a_missing_file(
+    tmp_path: Path, name: str, text: str, directive: str, said: str
+) -> None:
     """
     Arrange: a leased file, and then a named pipe in its place that nobody writes to.
     Act: mark a name in the range and survey again.
@@ -255,7 +258,7 @@ def test_a_pipe_in_the_place_of_a_file_is_a_missing_file(tmp_path: Path, name: s
     (location / name).unlink()
     os.mkfifo(location / name)
 
-    with pytest.raises(FileMissing):
+    with pytest.raises(Refusal, match=said):
         run_tool(database, mark, leased.range, [directive])
     survey_location(database, str(location))
 

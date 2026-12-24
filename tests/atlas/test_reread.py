@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.errors.extraction import FileChanged
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.changes import Rehashed
 from agent_skills_mcp.atlas.models.entities import Mentioned
 from agent_skills_mcp.atlas.models.extraction import Decided, Stage
@@ -280,9 +280,16 @@ def edit_marked_file(folder: Path, name: str, first: str, second: str, directive
 
 
 @parametrize_edited_texts()
+@pytest.mark.parametrize("said", ["changed since"])
 @pytest.mark.parametrize("call", [mark_once, commit_once])
 def test_a_lease_on_the_old_version_is_refused_after_the_edit(
-    tmp_path: Path, name: str, first: str, second: str, directive: str, call: Callable[[Path, int, str], object]
+    tmp_path: Path,
+    name: str,
+    first: str,
+    second: str,
+    directive: str,
+    call: Callable[[Path, int, str], object],
+    said: str,
 ) -> None:
     """
     Arrange: a leased and marked range of a file that is then edited and surveyed again.
@@ -291,7 +298,7 @@ def test_a_lease_on_the_old_version_is_refused_after_the_edit(
     """
     database, held = edit_marked_file(tmp_path, name, first, second, directive)
 
-    with pytest.raises(FileChanged):
+    with pytest.raises(Refusal, match=said):
         call(database, held, directive)
 
 

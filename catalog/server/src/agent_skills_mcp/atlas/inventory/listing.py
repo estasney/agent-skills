@@ -4,12 +4,11 @@ import stat
 from collections.abc import Sequence
 from pathlib import Path
 
-from agent_skills_mcp.atlas.errors.inventory import ClosedRules, DatabaseLocation, NoHome, NoLocation
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.inventory import git
-from agent_skills_mcp.atlas.inventory.disk import find_disk_paths, find_state, list_shadowed
+from agent_skills_mcp.atlas.inventory.disk import find_state
 from agent_skills_mcp.atlas.models.base import Closed
 from agent_skills_mcp.atlas.models.inventory import State
-from agent_skills_mcp.models.base import UnknownHome, expand_home
 
 
 class Walked(Closed):
@@ -21,14 +20,6 @@ class Entries(Closed):
     files: list[Path]
     unopened: list[Path]
     repositories: frozenset[Path]
-
-
-def resolve_location(location: Path) -> Path:
-    try:
-        path = expand_home(location).resolve()
-    except UnknownHome as error:
-        raise NoHome(location) from error
-    return find_disk_paths([path])[path]
 
 
 def list_database_files(database: Path) -> frozenset[Path]:
@@ -77,71 +68,44 @@ def list_closed_rules(folders: Sequence[Path]) -> list[Path]:
     return [closed for folder in folders if (closed := find_closed(folder / ".gitignore"))]
 
 
-def list_repository_parts(marker: Path) -> list[Path]:
-    folder = marker
-    if stat.S_ISREG(marker.stat().st_mode):
-        content = os.fsdecode(marker.read_bytes())
-        if not content.startswith("gitdir: "):
-            return []
-        folder = marker.parent / content.removeprefix("gitdir: ").rstrip("\r\n")
-    try:
-        shared = folder / os.fsdecode((folder / "commondir").read_bytes()).rstrip("\r\n")
-    except FileNotFoundError:
-        shared = folder
-    return [
-        folder / "HEAD",
-        shared / "objects" / "HEAD",
-        shared / "refs" / "HEAD",
-    ]
-
-
-def is_repository_closed(marker: Path) -> bool:
-    try:
-        return any(find_closed(part) for part in list_repository_parts(marker))
-    except PermissionError:
-        return True
-    except (OSError, ValueError):
-        return False
-
-
-def list_closed_repositories(folders: Sequence[Path]) -> list[Path]:
-    return [
-        closed
-        for marker in (folder / ".git" for folder in folders)
-        if (closed := find_closed(marker) or (marker if is_repository_closed(marker) else None))
-    ]
-
-
 def list_folder_entries(root: Path, own: frozenset[Path]) -> Entries:
     listing = git.find_listing(root)
     ruling = [folder for folder in listing.searched if folder.is_relative_to(listing.top)]
-    if above := [*list_closed_repositories(listing.searched), *list_closed_rules(ruling)]:
-        raise ClosedRules(above)
+    if above := list_closed_rules(ruling):
+        raise Refusal(
+            "location",
+            f"This server cannot open {' and '.join(map(str, above))}, so it cannot tell what git ignores",
+            "it again after this server can open them",
+        )
     walked = walk_folders(root, listing.repositories | listing.ignored)
-    hidden = {*list_closed_repositories(walked.folders), *list_closed_rules(walked.folders)}
+    hidden = set(list_closed_rules(walked.folders))
     closed = {*walked.closed, *(each if each in walked.folders else each.parent for each in hidden)}
     outer = {folder for folder in closed if closed.isdisjoint(folder.parents)}
-    present = [
-        path
-        for entry in sorted(listing.files)
-        if closed.isdisjoint((path := root / entry).parents) and path not in own and find_state(path) != State.MISSING
-    ]
-    shadowed = list_shadowed(present)
     return Entries(
-        files=[path for path in present if path not in shadowed],
+        files=[
+            path
+            for entry in sorted(listing.files)
+            if closed.isdisjoint((path := root / entry).parents)
+            and path not in own
+            and find_state(path) != State.MISSING
+        ],
         unopened=[*outer, *(each for each in hidden if each.parent in outer)],
         repositories=listing.repositories,
     )
 
 
 def list_entries(root: Path, database: Path) -> Entries:
-    own = list_database_files(find_disk_paths([database])[database])
+    own = list_database_files(database)
     match root.is_dir():
         case True:
             return list_folder_entries(root, own)
         case False if root in own:
-            raise DatabaseLocation(root)
+            raise Refusal(
+                "location",
+                f"{root} is the database. The database is never part of a source",
+                "a folder or file other than the database",
+            )
         case False if root.is_file():
             return Entries(files=[root], unopened=[], repositories=frozenset())
         case _:
-            raise NoLocation(root)
+            raise Refusal("location", f"There is no file or folder at {root}", "the path of an existing folder or file")

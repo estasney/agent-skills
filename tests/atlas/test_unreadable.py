@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_skills_mcp.atlas.errors.extraction import FileUnreadable
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.extraction import Counts, NothingLeft
 from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_range, mark
 
@@ -118,17 +118,17 @@ def test_a_mark_in_an_unreadable_file_is_refused_with_its_name(
 
     with monkeypatch.context() as patched:
         block(location / name, patched)
-        with pytest.raises(FileUnreadable) as refused:
+        with pytest.raises(Refusal, match=said) as refused:
             run_tool(database, mark, leased, [directive])
 
-    [problem] = refused.value.list_problems({"range": leased})
-    assert problem.wrong == f"{location / name} {said}"
+    assert refused.value.wrong == f"{location / name} {said}"
 
 
+@pytest.mark.parametrize("said", ["cannot read it"])
 @pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
 @parametrize_blocked_files()
 def test_a_refused_mark_works_after_the_file_can_be_read_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: Block, name: str, text: str, directive: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: Block, name: str, text: str, directive: str, said: str
 ) -> None:
     """
     Arrange: a leased range, a mark in it that was refused because the file could not be read, and the file readable
@@ -140,7 +140,7 @@ def test_a_refused_mark_works_after_the_file_can_be_read_again(
     leased = lease_next_range(database).range
     with monkeypatch.context() as patched:
         block(location / name, patched)
-        with pytest.raises(FileUnreadable):
+        with pytest.raises(Refusal, match=said):
             run_tool(database, mark, leased, [directive])
     if (location / name).parent.is_symlink():
         (location / name).parent.unlink()

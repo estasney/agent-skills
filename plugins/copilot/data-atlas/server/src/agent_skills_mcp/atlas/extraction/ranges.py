@@ -5,17 +5,10 @@ from pathlib import Path
 from sqlalchemy import Connection, select, update
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.errors.extraction import (
-    FileChanged,
-    FileMissing,
-    FileUnreadable,
-    LeaseEnded,
-    RangeDone,
-    Undecided,
-    UnknownRange,
-)
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.inventory.disk import read_version
 from agent_skills_mcp.atlas.models.extraction import Committed, Stage
+from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.models.inventory import State
 from agent_skills_mcp.atlas.settings import Settings
 
@@ -34,7 +27,11 @@ def commit_stage(connection: Connection, settings: Settings, leased: int, now: d
     held = read_held_range(connection, leased, now)
     match held.stage:
         case Stage.DONE:
-            raise RangeDone(leased)
+            raise Refusal(
+                "range",
+                f"{Letter.RANGE.format_id(leased)} is done. Its {Stage.MARK} and {Stage.RESOLVE} stages are committed",
+                "a range that is not done. Call lease_range for new work",
+            )
         case Stage.MARK:
             connection.execute(
                 update(orm.Item)
@@ -44,7 +41,12 @@ def commit_stage(connection: Connection, settings: Settings, leased: int, now: d
             reached = Stage.RESOLVE
         case Stage.RESOLVE:
             if undecided := list_undecided(connection, held):
-                raise Undecided(leased, undecided)
+                raise Refusal(
+                    "range",
+                    f"This lease has no decision for {', '.join(map(Letter.ITEM.format_id, undecided))} "
+                    f"of {Letter.RANGE.format_id(leased)}",
+                    "commit again after every item of the range has a decision",
+                )
             reached = Stage.DONE
     connection.execute(update(orm.Chunk).where(orm.Chunk.id == held.chunk).values(stage=reached))
     renew_lease(connection, settings, held, now)
@@ -69,17 +71,37 @@ def read_held_range(connection: Connection, leased: int, now: datetime) -> HeldR
         .where(orm.Lease.id == leased)
     ).one_or_none()
     if row is None:
-        raise UnknownRange(leased)
+        raise Refusal(
+            "range",
+            f"{Letter.RANGE.format_id(leased)} is not a range that lease_range returned",
+            "an R id that lease_range returned",
+        )
     if row.held_until <= now.timestamp():
-        raise LeaseEnded(leased, now.timestamp() - row.held_until)
+        raise Refusal(
+            "range",
+            f"The lease on {Letter.RANGE.format_id(leased)} ended {now.timestamp() - row.held_until:.0f} seconds ago",
+            "the R id of a lease that has not ended. Call lease_range for new work",
+        )
     path = Path(row.path)
     match read_version(path, row.hash):
         case State.MISSING:
-            raise FileMissing(path, leased)
+            raise Refusal(
+                "range",
+                f"{path} is gone since {Letter.RANGE.format_id(leased)} was leased",
+                "a range whose file on disk has the bytes that were read",
+            )
         case State.UNREADABLE:
-            raise FileUnreadable(path)
+            raise Refusal(
+                "range",
+                f"{path} is there, but this server cannot read it",
+                "it again after this server can read the file",
+            )
         case State.CHANGED:
-            raise FileChanged(path, leased)
+            raise Refusal(
+                "range",
+                f"The bytes of {path} changed since {Letter.RANGE.format_id(leased)} was leased",
+                "a range whose file on disk has the bytes that were read",
+            )
         case whole:
             return HeldRange(
                 lease=row.id,

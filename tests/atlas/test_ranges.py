@@ -12,8 +12,7 @@ from hypothesis import strategies as st
 from pydantic import JsonValue
 from time_machine import Traveller
 
-from agent_skills_mcp.atlas.errors.base import ListRefused
-from agent_skills_mcp.atlas.errors.extraction import FileChanged, FileMissing, LeaseEnded, MarkClosed, UnknownRange
+from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
 from agent_skills_mcp.atlas.models.extraction import Counts, Leased, NothingLeft, Stage
 from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_range, mark
 
@@ -153,6 +152,7 @@ def test_a_range_whose_lease_ended_is_leased_again_with_a_new_id(
     assert result.range != first.range
 
 
+@pytest.mark.parametrize("said", ["seconds ago"])
 @pytest.mark.parametrize("text", ["alpha beta\n"])
 @pytest.mark.parametrize(("lease", "later"), [("60", 60.0), ("60", 600.0)])
 @pytest.mark.parametrize("call", ["mark", "commit"])
@@ -168,6 +168,7 @@ def test_a_call_with_an_ended_lease_is_refused(
     call: str,
     directive: str,
     file: str,
+    said: str,
 ) -> None:
     """
     Arrange: a leased range and the clock moved to or past the end of its lease.
@@ -179,7 +180,7 @@ def test_a_call_with_an_ended_lease_is_refused(
     leased = lease_next_range(database)
     clock.shift(timedelta(seconds=later))
 
-    with pytest.raises(LeaseEnded):
+    with pytest.raises(Refusal, match=said):
         match call:
             case "mark":
                 run_tool(database, mark, leased.range, [directive])
@@ -219,6 +220,7 @@ def test_each_successful_call_renews_the_lease(
     assert result.stage == Stage.RESOLVE
 
 
+@pytest.mark.parametrize("said", ["seconds ago"])
 @pytest.mark.parametrize("text", ["alpha beta\n"])
 @pytest.mark.parametrize(("lease", "step"), [("60", 40.0)])
 @pytest.mark.parametrize("directive", ["text=gamma"])
@@ -232,6 +234,7 @@ def test_a_refused_call_does_not_renew_the_lease(
     step: float,
     directive: str,
     file: str,
+    said: str,
 ) -> None:
     """
     Arrange: a leased range, a refused mark after part of its lease, and the clock moved past the lease's end.
@@ -242,21 +245,22 @@ def test_a_refused_call_does_not_renew_the_lease(
     database, _ = survey_files(tmp_path, {file: text.encode()})
     leased = lease_next_range(database)
     clock.shift(timedelta(seconds=step))
-    with pytest.raises(ListRefused):
+    with pytest.raises(ItemsRefused):
         run_tool(database, mark, leased.range, [directive])
     clock.shift(timedelta(seconds=step))
 
-    with pytest.raises(LeaseEnded):
+    with pytest.raises(Refusal, match=said):
         run_tool(database, commit, leased.range)
 
 
+@pytest.mark.parametrize("said", ["changed since"])
 @pytest.mark.parametrize("text", ["alpha beta\n"])
 @pytest.mark.parametrize("after", [b"alpha BETA\n", b"alpha beta gamma\n"])
 @pytest.mark.parametrize("call", ["mark", "commit"])
 @pytest.mark.parametrize("directive", ["text=alpha"])
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_a_call_after_the_file_changed_is_refused(
-    tmp_path: Path, text: str, after: bytes, call: str, directive: str, file: str
+    tmp_path: Path, text: str, after: bytes, call: str, directive: str, file: str, said: str
 ) -> None:
     """
     Arrange: a leased range whose file is then rewritten with other bytes.
@@ -267,7 +271,7 @@ def test_a_call_after_the_file_changed_is_refused(
     leased = lease_next_range(database)
     (location / file).write_bytes(after)
 
-    with pytest.raises(FileChanged):
+    with pytest.raises(Refusal, match=said):
         match call:
             case "mark":
                 run_tool(database, mark, leased.range, [directive])
@@ -275,10 +279,13 @@ def test_a_call_after_the_file_changed_is_refused(
                 run_tool(database, commit, leased.range)
 
 
+@pytest.mark.parametrize("said", ["is gone since"])
 @pytest.mark.parametrize("text", ["alpha beta\n"])
 @pytest.mark.parametrize("directive", ["text=alpha"])
 @pytest.mark.parametrize("file", ["f.txt"])
-def test_a_call_after_the_file_was_removed_is_refused(tmp_path: Path, text: str, directive: str, file: str) -> None:
+def test_a_call_after_the_file_was_removed_is_refused(
+    tmp_path: Path, text: str, directive: str, file: str, said: str
+) -> None:
     """
     Arrange: a leased range whose file is then removed.
     Act: mark the range.
@@ -288,14 +295,15 @@ def test_a_call_after_the_file_was_removed_is_refused(tmp_path: Path, text: str,
     leased = lease_next_range(database)
     (location / file).unlink()
 
-    with pytest.raises(FileMissing):
+    with pytest.raises(Refusal, match=said):
         run_tool(database, mark, leased.range, [directive])
 
 
+@pytest.mark.parametrize("said", ["is not a range that lease_range returned"])
 @pytest.mark.parametrize("unknown", [1, 42])
 @pytest.mark.parametrize("file", ["f.txt"])
 @pytest.mark.parametrize("data", [b"alpha\n"])
-def test_a_range_never_leased_is_refused(tmp_path: Path, unknown: int, file: str, data: bytes) -> None:
+def test_a_range_never_leased_is_refused(tmp_path: Path, unknown: int, file: str, data: bytes, said: str) -> None:
     """
     Arrange: a surveyed folder with no lease.
     Act: commit an R id.
@@ -303,7 +311,7 @@ def test_a_range_never_leased_is_refused(tmp_path: Path, unknown: int, file: str
     """
     database, _ = survey_files(tmp_path, {file: data})
 
-    with pytest.raises(UnknownRange):
+    with pytest.raises(Refusal, match=said):
         run_tool(database, commit, unknown)
 
 
@@ -427,10 +435,11 @@ def test_a_range_redone_after_its_lease_ended_keeps_only_the_committed_marks(
     assert [(kept.lease, kept.name) for kept in list_items(database)] == [(second.range, redone.removeprefix("text="))]
 
 
+@pytest.mark.parametrize("said", ["It takes no more marks"])
 @pytest.mark.parametrize("text", ["alpha beta\n"])
 @pytest.mark.parametrize("directive", ["text=alpha"])
 @pytest.mark.parametrize("file", ["f.txt"])
-def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, directive: str, file: str) -> None:
+def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, directive: str, file: str, said: str) -> None:
     """
     Arrange: a leased range whose mark stage is committed.
     Act: mark the range again.
@@ -440,7 +449,7 @@ def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, directive: s
     leased = lease_next_range(database)
     run_tool(database, commit, leased.range)
 
-    with pytest.raises(MarkClosed):
+    with pytest.raises(Refusal, match=said):
         run_tool(database, mark, leased.range, [directive])
 
 
@@ -750,7 +759,7 @@ def test_one_occurrence_is_one_mention(tmp_path: Path, text: str, names: list[st
     leased = lease_next_range(database)
     run_tool(database, mark, leased.range, names)
 
-    with pytest.raises(ListRefused):
+    with pytest.raises(ItemsRefused):
         run_tool(database, mark, leased.range, [edged])
 
     assert count_mentions(database) == len(names)

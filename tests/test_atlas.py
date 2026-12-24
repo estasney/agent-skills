@@ -10,7 +10,7 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas.errors.extraction import DirectiveRefused
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.extraction.directives import Directive, parse_directive
 from agent_skills_mcp.atlas.settings import read_settings
 from agent_skills_mcp.server import build_server
@@ -182,7 +182,7 @@ def test_git_cannot_read_the_input_of_the_server(
 def is_kept_raw(text: str) -> bool:
     try:
         return parse_directive(f"text={text}") == Directive(prefix=None, start=text, end=None, suffix=None)
-    except DirectiveRefused:
+    except Refusal:
         return False
 
 

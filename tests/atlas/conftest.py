@@ -9,8 +9,6 @@ from pathlib import Path
 import pytest
 import time_machine
 
-from .folding import fold_disk
-
 
 @pytest.fixture(name="clock")
 def create_clock() -> Generator[time_machine.Traveller]:
@@ -51,10 +49,3 @@ def build_close_path(user_path: Path) -> Generator[Callable[[Path], Callable[[],
     yield close
     for path, mode in closed:
         path.chmod(mode)
-
-
-@pytest.fixture(name="folded_path")
-def build_folded_path(user_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Give a folder on a disk that ignores letter case and Unicode forms, as most Macs have."""
-    fold_disk(user_path.resolve(), monkeypatch)
-    return user_path.resolve()

@@ -8,7 +8,7 @@ from sqlalchemy import Connection, bindparam, select, update
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.database.rows import execute_each
 from agent_skills_mcp.atlas.entities.history import append_changes
-from agent_skills_mcp.atlas.errors.inventory import NotSurveyed
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.changes import Agent, Tagged
 from agent_skills_mcp.atlas.models.inventory import Checked, Kind, State, Tag
 from agent_skills_mcp.atlas.queries.locations import build_location_condition
@@ -16,7 +16,7 @@ from agent_skills_mcp.atlas.queries.locations import build_location_condition
 
 def tag_files(connection: Connection, agent: Agent, location: Path, tags: list[Tag], now: datetime) -> Checked:
     if connection.scalar(select(orm.Survey.location).where(orm.Survey.location == str(location))) is None:
-        raise NotSurveyed(location)
+        raise Refusal("location", f"{location} has not been surveyed", "a location that list_inventory has surveyed")
     blank = find_blank(connection, location, State)
     sent = Counter(each.entry for each in tags)
     chosen = [each for each in tags if each.entry in blank and sent[each.entry] == 1]
