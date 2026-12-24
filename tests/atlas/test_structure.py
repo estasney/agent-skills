@@ -1,7 +1,8 @@
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -10,8 +11,10 @@ from sqlalchemy import Select
 from sqlalchemy.dialects import sqlite
 
 from agent_skills_mcp.atlas.db import build_engine, build_migration_config, open_migration, upgrade_tables
+from agent_skills_mcp.atlas.entities import build_name_owners_select
 from agent_skills_mcp.atlas.ids import list_entities
 from agent_skills_mcp.atlas.ownership import ForeignDatabase, get_application_id
+from agent_skills_mcp.atlas.places import build_inventoried_select
 from agent_skills_mcp.atlas.queries.files import build_current_files_select
 from agent_skills_mcp.atlas.queries.folders import build_files_select
 from agent_skills_mcp.atlas.queries.trigrams import build_similar_select
@@ -463,6 +466,18 @@ def test_a_tool_refuses_a_database_of_another_version(
     assert database.read_bytes() == before
 
 
+def recreate_indexes(database: Path, names: Sequence[str]) -> None:
+    with closing(sqlite3.connect(database)) as connection:
+        written = {
+            name: connection.execute("SELECT sql FROM sqlite_master WHERE name = ?", (name,)).fetchone()[0]
+            for name in names
+        }
+        for name in names:
+            connection.execute(f"DROP INDEX {name}")
+        for name in names:
+            connection.execute(written[name])
+
+
 @pytest.mark.parametrize(
     ("select", "expected"),
     [
@@ -497,21 +512,43 @@ def test_a_tool_refuses_a_database_of_another_version(
             ],
             id="similar-names",
         ),
+        pytest.param(
+            build_name_owners_select().params(labels="[]", descriptions="[]"),
+            [
+                "SEARCH term_name USING COVERING INDEX sqlite_autoindex_term_name_1 (key=?)",
+                "SEARCH label USING INDEX sqlite_autoindex_label_1 (entity=?)",
+                "SEARCH description USING INDEX sqlite_autoindex_description_1 (entity=?)",
+                "SEARCH current USING INDEX current_subject (subject=? AND property=?)",
+            ],
+            id="owners-of-names",
+        ),
+        pytest.param(
+            build_inventoried_select().params(paths="[]"),
+            ["SCAN label", "SEARCH current USING INDEX current_subject (subject=? AND property=?)"],
+            id="known-paths",
+        ),
     ],
 )
+@pytest.mark.parametrize("indexes", list(permutations(["current_subject", "current_value"])), ids="-first-".join)
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
 def test_the_long_selects_use_the_indexes(
-    tmp_path: Path, name: str, select: Select[str, str], expected: list[str]
+    tmp_path: Path, name: str, indexes: tuple[str, str], select: Select[str, str], expected: list[str]
 ) -> None:
     """
-    Arrange: a new database.
-    Act: ask SQLite how it runs the walk through folders, the list of files and the search for similar names, with bound values.
+    Arrange: a new database whose two indexes on the statements were made in one order or the other.
+    Act: ask SQLite how it runs the walk through folders, the list of files, the search for similar names,
+    the owners of names and the known paths, with bound values.
     Assert: each step that reads a stored table uses its index, in the order that was measured to be fast.
     """
     open_store(tmp_path / name)
-    compiled = select.compile(dialect=sqlite.dialect())
-    values = tuple(compiled.params[each] for each in compiled.positiontup or [])
+    recreate_indexes(tmp_path / name, indexes)
+    sent = select.compile(dialect=sqlite.dialect()).construct_expanded_state()
 
-    plan = [str(detail) for *_, detail in read_rows(tmp_path / name, f"EXPLAIN QUERY PLAN {compiled}", *values)]
+    plan = [
+        str(detail).replace("EXISTS USING", "USING")
+        for *_, detail in read_rows(
+            tmp_path / name, f"EXPLAIN QUERY PLAN {sent.statement}", *(sent.positional_parameters or ())
+        )
+    ]
 
     assert [step for step in plan if step in expected] == expected

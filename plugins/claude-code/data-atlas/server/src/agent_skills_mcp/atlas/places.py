@@ -1,17 +1,19 @@
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from functools import cache
 from pathlib import Path
 from typing import TypedDict
 
-from sqlalchemy import ColumnElement, Connection, Select, and_, exists, select
+from sqlalchemy import ColumnElement, Connection, Select, exists, select
+from sqlalchemy.orm import InstrumentedAttribute
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import require_value
 from agent_skills_mcp.atlas.names import normalize
 from agent_skills_mcp.atlas.queries.folders import build_files_select
+from agent_skills_mcp.atlas.queries.joins import prevent_index_use
 from agent_skills_mcp.atlas.queries.ordering import build_number_order
 from agent_skills_mcp.atlas.queries.sets import build_set
-from agent_skills_mcp.atlas.records import EntityId, EntityValue, Statement, StringValue
+from agent_skills_mcp.atlas.records import Claim, EntityId, EntityValue, Statement, StringValue
 from agent_skills_mcp.atlas.statements import find_subjects
 from agent_skills_mcp.atlas.vocabulary import Start
 
@@ -43,19 +45,24 @@ def read_kind(statements: list[Statement]) -> Start:
     )
 
 
-def is_inventoried(statements: list[Statement]) -> bool:
+def is_inventoried(claims: Sequence[Claim | Statement]) -> bool:
     return any(
         each.property == Start.INSTANCE_OF
         and each.value in (EntityValue(id=Start.FILE), EntityValue(id=Start.DIRECTORY))
-        for each in statements
+        for each in claims
     )
 
 
-def build_inventoried_condition() -> ColumnElement[bool]:
-    return and_(
+def get_inventory_path(label: str | None, claims: Sequence[Claim | Statement]) -> str | None:
+    return label if is_inventoried(claims) else None
+
+
+def build_inventoried_condition(entity: InstrumentedAttribute[str]) -> ColumnElement[bool]:
+    return exists().where(
+        orm.Current.subject == entity,
         orm.Current.property == Start.INSTANCE_OF.value,
-        orm.Current.value_type == "entity",
-        orm.Current.value.in_((Start.FILE.value, Start.DIRECTORY.value)),
+        prevent_index_use(orm.Current.value_type) == "entity",
+        prevent_index_use(orm.Current.value).in_((Start.FILE.value, Start.DIRECTORY.value)),
     )
 
 
@@ -65,7 +72,7 @@ def build_inventoried_select() -> Select[str, str]:
         select(orm.Label.label, orm.Label.entity)
         .where(
             orm.Label.label.in_(build_set("paths", str)),
-            exists().where(orm.Current.subject == orm.Label.entity, build_inventoried_condition()),
+            build_inventoried_condition(orm.Label.entity),
         )
         .order_by(build_number_order(orm.Label.entity).desc())
     )

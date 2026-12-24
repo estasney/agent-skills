@@ -13,6 +13,7 @@ from agent_skills_mcp.atlas import db
 from agent_skills_mcp.atlas.settings import RangeSettings, SearchSettings, get_variable_name
 from agent_skills_mcp.models.settings import UserSettings
 
+from .folding import fold_disk
 from .later import read_revisions_in, write_later_revision
 
 
@@ -65,6 +66,13 @@ def build_close_path(user_path: Path) -> Generator[Callable[[Path], Callable[[],
     yield close
     for path, mode in closed:
         path.chmod(mode)
+
+
+@pytest.fixture(name="folded_path")
+def build_folded_path(user_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Give a folder on a disk that ignores letter case and Unicode forms, as most Macs have."""
+    fold_disk(user_path.resolve(), monkeypatch)
+    return user_path.resolve()
 
 
 @pytest.fixture(name="release_revision")

@@ -23,6 +23,15 @@ def write_files(root: Path, contents: Mapping[str, str | bytes]) -> Path:
     return root
 
 
+def write_pair(root: Path, contents: Mapping[str, str | bytes]) -> Path:
+    """Write files whose names some disks treat as one. On such a disk the test skips."""
+    write_files(root, contents)
+    kept = [path for path in root.rglob("*") if path.is_file()]
+    if len(kept) < len(contents):
+        pytest.skip(f"This disk keeps {len(kept)} files for the names {sorted(contents)}")
+    return root
+
+
 def create_location(folder: Path, contents: Mapping[str, str | bytes]) -> tuple[Path, Path]:
     return folder / "atlas.sqlite3", write_files(folder / "repo", contents)
 

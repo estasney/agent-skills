@@ -34,6 +34,7 @@ from agent_skills_mcp.atlas.ids import (
     take_id,
 )
 from agent_skills_mcp.atlas.log import record_changes
+from agent_skills_mcp.atlas.places import get_inventory_path
 from agent_skills_mcp.atlas.records import Agent, Body, Claim, EntityId
 from agent_skills_mcp.atlas.terms import follow_redirects
 
@@ -119,7 +120,8 @@ def check_edit(draft: Draft, edit: Edits) -> None:
         case Create():
             if edit.label is None and edit.description is None and not edit.aliases and not edit.claims:
                 raise EmptyEntity
-            check_unique(draft.owners, edit.label, edit.description, set())
+            path = get_inventory_path(edit.label, edit.claims)
+            check_unique(draft.owners, edit.label, edit.description, path=path, besides=set())
         case Update():
             check_live(draft, edit.entity)
             held = {each.id for each in draft.holdings[edit.entity].statements}
@@ -130,7 +132,8 @@ def check_edit(draft: Draft, edit: Edits) -> None:
             holding = draft.holdings[edit.entity]
             chosen = choose_terms(edit, holding)
             if (chosen.label, chosen.description) != (holding.label, holding.description):
-                check_unique(draft.owners, chosen.label, chosen.description, {edit.entity})
+                path = get_inventory_path(chosen.label, holding.statements)
+                check_unique(draft.owners, chosen.label, chosen.description, path=path, besides={edit.entity})
         case Mentions():
             check_live(draft, edit.entity)
 

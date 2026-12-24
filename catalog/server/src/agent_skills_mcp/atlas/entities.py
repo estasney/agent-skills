@@ -1,12 +1,13 @@
 from collections.abc import Collection
 from functools import cache
 
-from sqlalchemy import Connection, Select, and_, select
+from sqlalchemy import Connection, Select, and_, case, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.holding import Holding, read_holdings
 from agent_skills_mcp.atlas.ids import check_entity
 from agent_skills_mcp.atlas.names import normalize
+from agent_skills_mcp.atlas.places import build_inventoried_condition, get_inventory_path
 from agent_skills_mcp.atlas.queries.joins import prevent_index_use
 from agent_skills_mcp.atlas.queries.sets import build_set
 from agent_skills_mcp.atlas.records import EntityId
@@ -41,13 +42,18 @@ class Duplicate(ValueError):
         self.description = description
 
 
-type NameOwners = dict[tuple[str, str], set[EntityId]]
+type NameOwners = dict[tuple[str, str], dict[EntityId, str | None]]
 
 
 @cache
-def build_name_owners_select() -> Select[str, str, str]:
+def build_name_owners_select() -> Select[str, str, str, str | None]:
     return (
-        select(orm.TermName.entity, orm.TermName.key, orm.Description.key)
+        select(
+            orm.TermName.entity,
+            orm.TermName.key,
+            orm.Description.key,
+            case((build_inventoried_condition(orm.TermName.entity), orm.TermName.name)),
+        )
         .join(orm.Label, and_(orm.Label.entity == orm.TermName.entity, orm.Label.label == orm.TermName.name))
         .join(orm.Description, orm.Description.entity == orm.TermName.entity)
         .where(
@@ -59,11 +65,11 @@ def build_name_owners_select() -> Select[str, str, str]:
 
 def find_name_owners(connection: Connection, labels: Collection[str], descriptions: Collection[str]) -> NameOwners:
     owners: NameOwners = {}
-    for entity, label, description in connection.execute(
+    for entity, label, description, path in connection.execute(
         build_name_owners_select(),
         {"labels": [normalize(each) for each in labels], "descriptions": [normalize(each) for each in descriptions]},
     ):
-        owners.setdefault((label, description), set()).add(entity)
+        owners.setdefault((label, description), {})[entity] = path
     return owners
 
 
@@ -75,16 +81,26 @@ def build_name_key(holding: Holding) -> tuple[str, str] | None:
 
 def move_name(owners: NameOwners, before: Holding, after: Holding) -> None:
     if (left := build_name_key(before)) is not None:
-        owners.setdefault(left, set()).discard(before.entity)
+        owners.setdefault(left, {}).pop(before.entity, None)
     if (taken := build_name_key(after)) is not None:
-        owners.setdefault(taken, set()).add(after.entity)
+        owners.setdefault(taken, {})[after.entity] = get_inventory_path(after.label, after.statements)
 
 
-def check_unique(owners: NameOwners, label: str | None, description: str | None, besides: Collection[EntityId]) -> None:
+def check_unique(
+    owners: NameOwners,
+    label: str | None,
+    description: str | None,
+    path: str | None,
+    besides: Collection[EntityId],
+) -> None:
     if label is None or description is None:
         return
-    same = owners.get((normalize(label), normalize(description)), set())
-    if others := [each for each in same if each not in besides and not is_built_in(each)]:
+    same = owners.get((normalize(label), normalize(description)), {})
+    if others := [
+        entity
+        for entity, held in same.items()
+        if entity not in besides and not is_built_in(entity) and (path is None or held is None or path == held)
+    ]:
         raise Duplicate(min(others, key=lambda each: int(each[1:])), label, description)
 
 
