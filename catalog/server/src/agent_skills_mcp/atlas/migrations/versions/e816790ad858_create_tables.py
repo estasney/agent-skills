@@ -155,7 +155,7 @@ def create_tables() -> None:
         "lease",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("chunk", sa.Integer(), nullable=False),
-        sa.Column("held_until", sa.REAL(), nullable=False),
+        sa.Column("held_until", sa.REAL[float](), nullable=False),
         sa.ForeignKeyConstraint(
             ["chunk"],
             ["chunk.id"],

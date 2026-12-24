@@ -6,19 +6,19 @@ from itertools import permutations
 from pathlib import Path
 
 import pytest
+from agent_skills_mcp.atlas.ids import list_entities
+from agent_skills_mcp.atlas.places import build_inventoried_select
+from agent_skills_mcp.atlas.queries.files import build_current_files_select
+from agent_skills_mcp.atlas.queries.folders import build_files_select
+from agent_skills_mcp.atlas.vocabulary import Start
 from alembic import command
 from sqlalchemy import Select
 from sqlalchemy.dialects import sqlite
 
 from agent_skills_mcp.atlas.db import build_engine, build_migration_config, open_migration, upgrade_tables
 from agent_skills_mcp.atlas.entities import build_name_owners_select
-from agent_skills_mcp.atlas.ids import list_entities
 from agent_skills_mcp.atlas.ownership import ForeignDatabase, get_application_id
-from agent_skills_mcp.atlas.places import build_inventoried_select
-from agent_skills_mcp.atlas.queries.files import build_current_files_select
-from agent_skills_mcp.atlas.queries.folders import build_files_select
 from agent_skills_mcp.atlas.queries.trigrams import build_similar_select
-from agent_skills_mcp.atlas.vocabulary import Start
 
 from .ranges import fill_database
 from .reads import select_changes
@@ -348,7 +348,7 @@ def test_the_classes_and_the_revisions_agree(tmp_path: Path, name: str) -> None:
 @pytest.mark.parametrize(
     "statement",
     [
-        pytest.param("UPDATE label SET entity = 'Q999' WHERE entity = 'Q3'", id="entity"),
+        pytest.param("UPDATE label SET entity = 'Q999' WHERE entity = 'Q1'", id="entity"),
         pytest.param("UPDATE current_reference SET reference = 'R999'", id="reference"),
         pytest.param("UPDATE chunk SET version = 'other'", id="file-version"),
         pytest.param("UPDATE item SET range = 999", id="range"),
@@ -482,7 +482,7 @@ def recreate_indexes(database: Path, names: Sequence[str]) -> None:
     ("select", "expected"),
     [
         pytest.param(
-            build_files_select("Q3"),
+            build_files_select(1),
             [
                 "SCAN parent",
                 "SEARCH current USING INDEX current_value (property=? AND value_type=? AND value=?)",

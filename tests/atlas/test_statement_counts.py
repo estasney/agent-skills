@@ -2,34 +2,31 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
+from agent_skills_mcp.atlas.editing import Mentions
+from agent_skills_mcp.atlas.reading import StoredFile, list_current_files
+from agent_skills_mcp.atlas.records import EntityId
 from sqlalchemy import Connection, event, insert
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.chunks import Stage
 from agent_skills_mcp.atlas.db import execute_each
-from agent_skills_mcp.atlas.editing import Mentions
-from agent_skills_mcp.atlas.export import build_graph
-from agent_skills_mcp.atlas.inventory import Reason
-from agent_skills_mcp.atlas.leasing import Leased
+from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.mcp import (
     count_ranges,
     get_entities,
     get_mentions,
-    lease_range,
     list_inventory,
     merge_entities,
     revise_decisions,
     search_entities,
     tag_inventory,
 )
-from agent_skills_mcp.atlas.reading import StoredFile, list_current_files
-from agent_skills_mcp.atlas.records import EntityId, build_worker_agent
+from agent_skills_mcp.atlas.models.changes import build_worker_agent
+from agent_skills_mcp.atlas.models.extraction import Leased, Stage
+from agent_skills_mcp.atlas.models.inventory import Reason, Survey, Tag
 from agent_skills_mcp.atlas.settings import DatabaseSettings
-from agent_skills_mcp.atlas.surveying import Survey
-from agent_skills_mcp.atlas.tagging import Tag
 
 from .files import create_location, survey_files, write_files, write_pair
-from .ranges import build_match
+from .ranges import build_match, lease_next_range
 from .tools import call_store, open_store, run_tool
 from .writes import apply_edits, create_entities
 
@@ -110,7 +107,7 @@ def store_items(connection: Connection, files: Sequence[StoredFile], marks: int)
 def create_mentioned(folder: Path, files: int, marks: int) -> tuple[Path, EntityId, EntityId]:
     database, _ = survey_files(folder, build_contents(files))
     store = open_store(database)
-    entity, other = create_entities(store, build_worker_agent(), [("ledger", "a table"), ("orders", "a file")])
+    entity, other = create_entities(store, [("ledger", "a table"), ("orders", "a file")])
     with store.begin() as connection:
         annotations = store_items(connection, list_current_files(connection), marks)
         apply_edits(connection, build_worker_agent(), [Mentions(entity=entity, add=annotations)])
@@ -207,7 +204,7 @@ def test_status_sends_the_same_number_of_statements(tmp_path: Path, small: int, 
 
     def ask_status(size: int) -> int:
         database, _ = survey_files(tmp_path / str(size), build_contents(size))
-        run_tool(database, lease_range)
+        lease_next_range(database)
         return count_statements(database, lambda: run_tool(database, count_ranges))
 
     assert ask_status(small) == ask_status(large)
@@ -228,7 +225,7 @@ def test_lease_that_skips_files_sends_the_same_number_of_statements(tmp_path: Pa
         for entry in gone:
             (location / entry).unlink()
         leased: list[Leased] = []
-        sent = count_statements(database, lambda: leased.append(run_tool(database, lease_range)))
+        sent = count_statements(database, lambda: leased.append(lease_next_range(database)))
         assert [each.path for each in leased] == [str(location / last)]
         return sent
 
@@ -249,7 +246,7 @@ def test_lease_of_a_long_file_sends_the_same_number_of_statements(
 
     def lease_first(size: int) -> int:
         database, _ = survey_files(tmp_path / str(size), {name: "ledger 01\n" * size})
-        sent = count_statements(database, lambda: run_tool(database, lease_range))
+        sent = count_statements(database, lambda: lease_next_range(database))
         status = run_tool(database, count_ranges)
         assert (status.held, status.not_leased) == (1, size - 1)
         return sent
@@ -300,7 +297,7 @@ def test_lookup_of_entities_sends_the_same_number_of_statements(tmp_path: Path, 
 
     def ask_entities(size: int) -> int:
         database = tmp_path / str(size) / "atlas.sqlite3"
-        made = create_entities(open_store(database), build_worker_agent(), [(f"name {n}", "a") for n in range(size)])
+        made = create_entities(open_store(database), [(f"name {n}", "a") for n in range(size)])
         assert [each.id for each in run_tool(database, get_entities, made)] == made
         return count_statements(database, lambda: run_tool(database, get_entities, made))
 
@@ -308,7 +305,7 @@ def test_lookup_of_entities_sends_the_same_number_of_statements(tmp_path: Path, 
 
 
 @parametrize_sizes
-@pytest.mark.parametrize("item", ["M1"])
+@pytest.mark.parametrize("item", [1])
 def test_a_match_of_many_marks_sends_the_same_number_of_statements(
     tmp_path: Path, small: int, large: int, item: str
 ) -> None:

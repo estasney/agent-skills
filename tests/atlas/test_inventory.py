@@ -8,26 +8,25 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from agent_skills_mcp.atlas.ids import list_entities
+from agent_skills_mcp.atlas.places import find_source
+from agent_skills_mcp.atlas.records import StringValue
+from agent_skills_mcp.atlas.vocabulary import Start
 from fastmcp import Client
 from pydantic import JsonValue, ValidationError
 from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import log, orm, terms
 from agent_skills_mcp.atlas.git import GitMissing, GitRefused, find_listing
-from agent_skills_mcp.atlas.ids import list_entities
-from agent_skills_mcp.atlas.inventory import Reason, Row
-from agent_skills_mcp.atlas.listing import DatabaseLocation
+from agent_skills_mcp.atlas.inventory.listing import DatabaseLocation
 from agent_skills_mcp.atlas.mcp import tag_inventory
-from agent_skills_mcp.atlas.places import find_source
-from agent_skills_mcp.atlas.records import StringValue
-from agent_skills_mcp.atlas.tagging import Checked, Tag
+from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Row, Tag
 from agent_skills_mcp.atlas.trimming import trim_value
-from agent_skills_mcp.atlas.vocabulary import Start
 from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.models.base import UnknownHome
 
 from .files import create_location, run_git, write_files
-from .reads import list_statements, read_inventory, read_label, select_changes
+from .reads import Filed, list_statements, read_inventory, read_label, select_changes
 from .tools import build_environment_server, call_store, open_store, run_tool, survey_location
 
 
@@ -95,7 +94,7 @@ def build_tags(reasons: dict[str, Reason]) -> list[Tag]:
 
 
 def build_rows(reasons: dict[str, Reason | None]) -> list[Row]:
-    return [Row(entry=entry, reason=reason) for entry, reason in reasons.items()]
+    return [Filed(entry=entry, reason=reason) for entry, reason in reasons.items()]
 
 
 @pytest.mark.parametrize(
@@ -114,7 +113,7 @@ def test_lists_every_file_sorted(tmp_path: Path, files: dict[str, str], expected
     reason yet.
     """
     database, repo = create_location(tmp_path, files)
-    assert survey_location(database, str(repo)).result == [Row(entry=entry) for entry in expected]
+    assert survey_location(database, str(repo)).result == [Filed(entry=entry) for entry in expected]
 
 
 @pytest.mark.parametrize(
@@ -690,7 +689,7 @@ def test_location_may_be_a_file(tmp_path: Path, files: dict[str, str], location:
 
     [row] = survey_location(database, str(repo / location)).result
 
-    assert row == Row(entry=Path(location).relative_to(location).as_posix())
+    assert row == Filed(entry=Path(location).relative_to(location).as_posix())
 
 
 @pytest.mark.parametrize(
@@ -714,7 +713,7 @@ def test_a_file_as_the_location_can_be_tagged(
     checked = run_tool(database, tag_inventory, str(repo / location), [Tag(entry=row.entry, reason=reason)])
 
     assert checked.done
-    assert read_inventory(database, repo / location) == [Row(entry=row.entry, reason=reason)]
+    assert read_inventory(database, repo / location) == [Filed(entry=row.entry, reason=reason)]
 
 
 @pytest.mark.parametrize(("files", "missing"), [pytest.param({"a.py": "a"}, "gone"), pytest.param({}, "a/b")])
@@ -1126,10 +1125,10 @@ def test_tools_round_trip(
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     good = Tag(entry=entry, reason=reason).model_dump(mode="json")
     form, refused, checked = asyncio.run(run_round_trip(repo, [dict(good, reason=bad_reason)], [good]))
-    assert form == {form_key: [trim_value(Row(entry=entry).model_dump(mode="json"))]}
+    assert form == {form_key: [trim_value(Filed(entry=entry).model_dump(mode="json"))]}
     assert refused
     assert checked == trim_value(Checked(done=True, missing=[], extra=[], repeated=[], unopened=[]).model_dump())
-    assert read_inventory(database, repo) == [Row(entry=entry, reason=reason)]
+    assert read_inventory(database, repo) == [Filed(entry=entry, reason=reason)]
 
 
 def tag_one(database: Path, repo: Path, entry: str, reason: Reason) -> Checked:

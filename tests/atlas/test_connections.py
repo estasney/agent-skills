@@ -10,13 +10,15 @@ from sqlalchemy import Column, Delete, Insert, MetaData, Table, Text, Update, de
 from sqlalchemy.dialects import sqlite
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.columns import JSONSQLAdapter
 from agent_skills_mcp.atlas.db import build_engine, execute_each
 from agent_skills_mcp.atlas.mcp import count_ranges, lease_range
+from agent_skills_mcp.atlas.models.changes import Agent
+from agent_skills_mcp.atlas.models.inventory import Kind, State
 from agent_skills_mcp.atlas.opening import NoDatabase, require_database
-from agent_skills_mcp.atlas.records import Agent
+from agent_skills_mcp.atlas.orm.base import JSONSQLAdapter
 
 from .files import survey_files, write_files
+from .ranges import lease_next_range
 from .reads import list_rows
 from .tools import call_store, call_tool, open_store, run_tool, survey_location
 
@@ -34,7 +36,7 @@ from .tools import call_store, call_tool, open_store, run_tool, survey_location
         ),
         pytest.param(
             "merge_entities",
-            {"entities": ["Q3", "Q4"]},
+            {"entities": ["Q1", "Q2"]},
             "Error calling tool 'merge_entities': {database} cannot be used. database is locked",
             id="merge",
         ),
@@ -86,7 +88,7 @@ def test_a_foreign_table_with_a_name_of_ours_does_not_make_a_database_ours(
 @pytest.mark.parametrize("contents", [{"f.txt": "see ledger\n"}])
 def test_a_reading_tool_answers_while_another_call_writes(tmp_path: Path, contents: dict[str, str]) -> None:
     """
-    Arrange: a surveyed folder, and another call that has removed what is known of its files and not committed.
+    Arrange: a surveyed folder, and another call that has set its files to not listed and not committed.
     Act: count the ranges, and count them again after the other call has committed.
     Assert: the first answer is the one from before the write. The second has no range to lease.
     """
@@ -94,8 +96,7 @@ def test_a_reading_tool_answers_while_another_call_writes(tmp_path: Path, conten
     before = run_tool(database, count_ranges)
 
     with open_store(database).connect() as other, other.begin() as held:
-        other.execute(delete(orm.CurrentReference))
-        other.execute(delete(orm.Current))
+        other.execute(update(orm.File).where(orm.File.kind == Kind.FILE).values(state=State.UNLISTED))
         during = run_tool(database, count_ranges)
         held.commit()
 
@@ -120,7 +121,7 @@ def test_a_folder_name_with_special_characters_holds_a_database(
     survey_location(database, str(location))
 
     assert database.is_file()
-    assert run_tool(database, lease_range).text == text
+    assert lease_next_range(database).text == text
 
 
 @pytest.mark.parametrize("tool", [count_ranges, lease_range])
@@ -172,7 +173,7 @@ def test_calls_at_the_same_time_on_one_engine_all_answer(
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
-@pytest.mark.parametrize("statement", [insert(orm.Alias), update(orm.Label).values(label="x"), delete(orm.Term)])
+@pytest.mark.parametrize("statement", [insert(orm.Name), update(orm.Setting).values(value="x"), delete(orm.Setting)])
 def test_no_rows_change_nothing(tmp_path: Path, name: str, statement: Insert | Update | Delete) -> None:
     """
     Arrange: a new database.

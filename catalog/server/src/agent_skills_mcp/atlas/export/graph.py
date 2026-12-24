@@ -19,7 +19,7 @@ from agent_skills_mcp.atlas.queries.places import join_places
 @dataclass(frozen=True)
 class Author:
     agent: Agent
-    at: datetime
+    at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -122,34 +122,34 @@ def build_text(value: str | None) -> Literal | None:
 
 def read_authors(connection: Connection) -> Authors:
     return {
-        (entity, used): Author(agent=agent, at=at)
+        (entity, used): Author(agent=agent, at=set_at)
         for entity, agent, at, body in connection.execute(
             select(orm.Change.entity, orm.Change.agent, orm.Change.at, orm.Change.body)
             .join(orm.File, orm.File.entity == orm.Change.entity)
             .order_by(orm.Change.number)
         )
-        for used in list_set_facts(body)
+        for used, set_at in list_set_times(body, at).items()
     }
 
 
-def list_set_facts(body: Body) -> list[Property]:
+def list_set_times(body: Body, at: datetime) -> dict[Property, datetime | None]:
     match body:
         case Created():
-            return [
-                Property.INSTANCE_OF,
-                Property.PART_OF,
-                Property.PATH,
-                Property.CONTENT_HASH,
-                Property.LOCATION,
-            ]
+            return {
+                Property.INSTANCE_OF: at,
+                Property.PART_OF: None,
+                Property.PATH: at,
+                Property.CONTENT_HASH: at,
+                Property.LOCATION: None,
+            }
         case KindChanged():
-            return [Property.INSTANCE_OF, Property.CONTENT_HASH]
+            return {Property.INSTANCE_OF: at, Property.CONTENT_HASH: at}
         case Rehashed():
-            return [Property.CONTENT_HASH]
+            return {Property.CONTENT_HASH: at}
         case Tagged():
-            return [Property.INVENTORY_REASON]
+            return {Property.INVENTORY_REASON: at}
         case _:
-            return []
+            return {}
 
 
 def add_fact(
@@ -172,7 +172,6 @@ def add_fact(
         (subject, spaces.claim[prop], statement),
         (statement, RDF.type, spaces.wikibase.Statement),
         (statement, spaces.simple[prop], value),
-        (statement, PROV.generatedAtTime, Literal(author.at.isoformat(), datatype=XSD.dateTime, normalize=False)),
         (statement, PROV.wasDerivedFrom, reference),
         (reference, RDF.type, spaces.wikibase.Reference),
         (reference, PROV.wasAttributedTo, agent),
@@ -181,6 +180,10 @@ def add_fact(
         (agent, RDFS.label, Literal(author.agent.name)),
     ):
         graph.add(triple)
+    if author.at is not None:
+        graph.add(
+            (statement, PROV.generatedAtTime, Literal(author.at.isoformat(), datatype=XSD.dateTime, normalize=False))
+        )
 
 
 def add_mentions(graph: Graph, spaces: Spaces, connection: Connection) -> None:

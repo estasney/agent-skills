@@ -4,13 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas.chunks import RangeDone, Stage
-from agent_skills_mcp.atlas.committing import Undecided
-from agent_skills_mcp.atlas.editing import EmptyEntity, UnknownStatement
-from agent_skills_mcp.atlas.entities import Redirected
-from agent_skills_mcp.atlas.ids import UnknownEntity
-from agent_skills_mcp.atlas.leasing import Leased
-from agent_skills_mcp.atlas.mcp import lease_range
+from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.ownership import DatabaseSigns, ForeignDatabase
 from agent_skills_mcp.atlas.tools import read_first_sentence, read_tool_texts
 from agent_skills_mcp.atlas.wording import describe_error
@@ -18,8 +12,9 @@ from agent_skills_mcp.models.settings import describe_atlas_database
 from agent_skills_mcp.problems import Problem
 
 from .files import survey_files
+from .ranges import lease_next_range
 from .reads import list_items, read_inventory
-from .tools import call_tool, run_tool
+from .tools import call_tool
 from .writes import create_foreign_table
 
 
@@ -54,14 +49,13 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
     database, location = survey_files(tmp_path, {name: text})
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
-    got: Leased = run_tool(database, lease_range)
     return {
         "<location>": str(location),
         "<database>": str(database),
         "<elsewhere>": str(tmp_path / "elsewhere"),
         "<absent>": str(tmp_path / "absent"),
         "<text file>": str(location / name),
-        "<range>": got.range,
+        "<range>": Letter.RANGE.format_id(lease_next_range(database).range),
         "<directives>": read_parameter_text("mark", "directives"),
         "<accepted>": describe_atlas_database(),
     }
@@ -143,8 +137,8 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
         pytest.param(
             "resolve",
             {"range": "<range>", "decisions": [{"match": {"item": "M1", "entity": "ledger"}}]},
-            "- decisions[0].match.entity is \"ledger\". String should match pattern '^[PQ][1-9][0-9]*$'. "
-            "Use a string matching ^[PQ][1-9][0-9]*$.",
+            "- decisions[0].match.entity is \"ledger\". String should match pattern '^Q[1-9][0-9]*$'. "
+            "Use a string matching ^Q[1-9][0-9]*$.",
             id="match with a bad entity",
         ),
         pytest.param(
@@ -155,7 +149,7 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
         ),
         pytest.param(
             "resolve",
-            {"range": "<range>", "decisions": [{"match": {"item": "M1", "entity": "Q3"}, "why": "x"}]},
+            {"range": "<range>", "decisions": [{"match": {"item": "M1", "entity": "Q1"}, "why": "x"}]},
             '- decisions[0].why is "x". This field is not accepted here. Use only match.',
             id="match with an extra key",
         ),
@@ -191,22 +185,15 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
             for tool, rest in [
                 ("commit", {}),
                 ("mark", {"directives": ["text=a"]}),
-                ("resolve", {"decisions": [{"match": {"item": "M1", "entity": "Q3"}}]}),
+                ("resolve", {"decisions": [{"match": {"item": "M1", "entity": "Q1"}}]}),
             ]
         ),
         pytest.param(
             "revise",
-            {"decisions": [{"match": {"item": "M9999999999999999999999999", "entity": "Q3"}}]},
-            '- decisions[0] is {"match": {"item": "M9999999999999999999999999", "entity": "Q3"}}. '
+            {"decisions": [{"match": {"item": "M9999999999999999999999999", "entity": "Q1"}}]},
+            '- decisions[0] is {"match": {"item": "M9999999999999999999999999", "entity": "Q1"}}. '
             "M9999999999999999999999999 is not an item in the database. Use an M id of an item of a finished range.",
             id="revise with an item id that no database holds",
-        ),
-        pytest.param(
-            "lease_range",
-            {},
-            "- lease_range is refused. No range is left to lease. Every range of a text file is held or "
-            "done. Use it again when status counts a range that is not leased.",
-            id="nothing left",
         ),
         pytest.param(
             "resolve",
@@ -309,8 +296,8 @@ def test_each_kind_of_error_is_one_plain_line(
             {
                 "range": "<range>",
                 "decisions": [
-                    {"match": {"item": "M1", "entity": "Q3"}},
-                    {"match": {"item": "beta", "entity": "Q3"}},
+                    {"match": {"item": "M1", "entity": "Q1"}},
+                    {"match": {"item": "beta", "entity": "Q1"}},
                     {"create": {"item": "M1", "label": " ", "description": "a letter"}},
                 ],
             },
@@ -443,25 +430,11 @@ def test_a_database_of_another_program_is_one_plain_line(
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        pytest.param(Redirected("Q5", "Q4"), "Q5 was merged into Q4", id="redirected"),
-        pytest.param(
-            EmptyEntity(), "A new entity needs a label, a description, an alias or a statement", id="empty-entity"
-        ),
-        pytest.param(UnknownStatement("Q5", ["S9"]), "Q5 has no statements ['S9']", id="unknown-statement"),
-        pytest.param(UnknownEntity("Q999"), "Q999 is not an entity in the database", id="unknown-entity"),
         pytest.param(
             ForeignDatabase(Path("/x.db"), DatabaseSigns(stamp=7, names=frozenset())),
             "/x.db does not have the application id of Data Atlas, which is 1145132108. Its application id is 7. "
             "It has no tables or indexes",
             id="stamped-empty-database",
-        ),
-        pytest.param(
-            RangeDone("R1", (Stage.MARK, Stage.RESOLVE)),
-            "R1 is done. Its mark and resolve stages are committed",
-            id="range-done",
-        ),
-        pytest.param(
-            Undecided("R1", ["M1", "M2"]), "This lease has no decision for M1, M2 of R1", id="undecided-items"
         ),
     ],
 )

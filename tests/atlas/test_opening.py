@@ -139,7 +139,7 @@ async def call_atlas(settings: ServerSettings, tool: str, arguments: dict[str, s
 def build_settings(folder: Path, database: Path) -> ServerSettings:
     return ServerSettings(
         data_dir=folder / "data",
-        tool_groups=frozenset({ToolGroup.atlas}),
+        tool_groups=[ToolGroup.atlas],
         user_settings=UserSettings(atlas_database=str(database)),
     )
 

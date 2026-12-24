@@ -1,35 +1,51 @@
 from pathlib import Path
 
-from agent_skills_mcp.atlas.decisions import Created, Match, Matched, New
-from agent_skills_mcp.atlas.leasing import Leased, NothingLeft
+import pytest
+
 from agent_skills_mcp.atlas.mcp import commit_range, lease_range, mark_range, resolve_range
+from agent_skills_mcp.atlas.models.extraction import Created, Leased, Matched, NothingLeft
+from agent_skills_mcp.atlas.models.ids import Letter
 
 from .files import survey_files
 from .tools import run_tool
 
 
+def lease_next_range(database: Path) -> Leased:
+    match run_tool(database, lease_range):
+        case Leased() as leased:
+            return leased
+        case NothingLeft():
+            pytest.fail("No range is left to lease")
+
+
 def lease_every_range(database: Path) -> list[Leased]:
     found: list[Leased] = []
-    while True:
-        try:
-            found.append(run_tool(database, lease_range))
-        except NothingLeft:
-            return found
+    while isinstance(leased := run_tool(database, lease_range), Leased):
+        found.append(leased)
+    return found
 
 
-def build_match(item: str, entity: str) -> Matched:
-    return Matched(match=Match(item=item, entity=entity))
+def build_match(item: int, entity: int) -> Matched:
+    return Matched.model_validate(
+        {"match": {"item": Letter.ITEM.format_id(item), "entity": Letter.ENTITY.format_id(entity)}}
+    )
 
 
-def mark_once(database: Path, leased: str, directive: str) -> object:
+def build_create(item: int, label: str, description: str) -> Created:
+    return Created.model_validate(
+        {"create": {"item": Letter.ITEM.format_id(item), "label": label, "description": description}}
+    )
+
+
+def mark_once(database: Path, leased: int, directive: str) -> object:
     return run_tool(database, mark_range, leased, [directive])
 
 
-def commit_once(database: Path, leased: str, _directive: str) -> object:
+def commit_once(database: Path, leased: int, _directive: str) -> object:
     return run_tool(database, commit_range, leased)
 
 
-def finish_range(database: Path, leased: Leased, directives: list[str], entity: str) -> str:
+def finish_range(database: Path, leased: Leased, directives: list[str], entity: int) -> int:
     [item] = run_tool(database, mark_range, leased.range, directives)
     run_tool(database, commit_range, leased.range)
     run_tool(database, resolve_range, leased.range, [build_match(item.id, entity)])
@@ -50,7 +66,7 @@ def resolve_every_range(database: Path, directives: list[str], label: str | None
                 case [entity]:
                     decisions.append(build_match(item.id, entity))
                 case _:
-                    decisions.append(Created(create=New(item=item.id, label=name, description=description)))
+                    decisions.append(build_create(item.id, name, description))
         run_tool(database, resolve_range, leased.range, decisions)
         run_tool(database, commit_range, leased.range)
 

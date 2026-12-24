@@ -7,10 +7,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from agent_skills_mcp.atlas.directives import BadDirective, Directive, parse_directive
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas.directives import BadDirective, Directive, parse_directive
 from agent_skills_mcp.atlas.mount import read_atlas_settings
 from agent_skills_mcp.atlas.settings import get_variable_name
 from agent_skills_mcp.atlas.tools import read_tool_texts

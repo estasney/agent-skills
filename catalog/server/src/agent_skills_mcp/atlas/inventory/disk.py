@@ -48,14 +48,14 @@ def read_version(path: Path, content_hash: str) -> str | Literal[State.CHANGED, 
             return state
 
 
-def is_present(path: Path) -> bool:
+def find_state(path: Path) -> Literal[State.UNLISTED, State.MISSING, State.UNREADABLE]:
     try:
         mode = path.lstat().st_mode
     except (FileNotFoundError, NotADirectoryError):
-        return False
+        return State.MISSING
     except OSError:
-        return True
-    return stat.S_ISREG(mode) or stat.S_ISLNK(mode)
+        return State.UNREADABLE
+    return State.UNLISTED if stat.S_ISREG(mode) or stat.S_ISLNK(mode) else State.MISSING
 
 
 def list_disk_names(folder: Path) -> dict[str, list[str]] | None:

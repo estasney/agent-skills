@@ -10,7 +10,7 @@ from agent_skills_mcp.atlas.db import execute_each, return_each
 from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.entities.names import add_names, create_entities, find_same_terms, normalize
 from agent_skills_mcp.atlas.errors import PathTaken
-from agent_skills_mcp.atlas.inventory.disk import Content, find_disk_paths, is_present, read_file
+from agent_skills_mcp.atlas.inventory.disk import Content, find_disk_paths, find_state, read_file
 from agent_skills_mcp.atlas.inventory.listing import Entries, list_entries
 from agent_skills_mcp.atlas.inventory.tags import list_untagged
 from agent_skills_mcp.atlas.models import inventory
@@ -272,9 +272,9 @@ def set_states(connection: Connection, unread: Sequence[Known], entries: Entries
 def choose_state(path: Path, spelled: Path, unopened: set[Path]) -> State:
     if not unopened.isdisjoint((path, *path.parents)):
         return State.UNREADABLE
-    if path == spelled and is_present(path):
-        return State.UNLISTED
-    return State.MISSING
+    if path != spelled:
+        return State.MISSING
+    return find_state(path)
 
 
 def record_survey(connection: Connection, location: Path, unopened: Sequence[Path]) -> None:

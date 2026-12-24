@@ -7,11 +7,11 @@ from functools import partial
 from pathlib import Path
 
 import pytest
+from agent_skills_mcp.atlas.listing import record_listing
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas import opening
 from agent_skills_mcp.atlas.db import BrokenKey, build_engine, read_revision
-from agent_skills_mcp.atlas.listing import record_listing
 from agent_skills_mcp.atlas.mcp import count_ranges, get_mentions, search_entities
 from agent_skills_mcp.atlas.settings import DatabaseSettings
 

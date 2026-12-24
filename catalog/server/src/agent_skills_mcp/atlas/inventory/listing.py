@@ -5,8 +5,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from agent_skills_mcp.atlas import git
-from agent_skills_mcp.atlas.inventory.disk import find_disk_paths, is_present, list_shadowed
+from agent_skills_mcp.atlas.inventory.disk import find_disk_paths, find_state, list_shadowed
 from agent_skills_mcp.atlas.models.base import Closed
+from agent_skills_mcp.atlas.models.inventory import State
 from agent_skills_mcp.models.base import expand_home
 
 
@@ -137,7 +138,7 @@ def list_folder_entries(root: Path, own: frozenset[Path]) -> Entries:
     present = [
         path
         for entry in sorted(listing.files)
-        if closed.isdisjoint((path := root / entry).parents) and path not in own and is_present(path)
+        if closed.isdisjoint((path := root / entry).parents) and path not in own and find_state(path) != State.MISSING
     ]
     shadowed = list_shadowed(present)
     return Entries(

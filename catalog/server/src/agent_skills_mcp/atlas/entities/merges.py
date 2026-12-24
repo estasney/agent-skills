@@ -41,13 +41,12 @@ def require_targets(connection: Connection, entities: Sequence[int]) -> set[int]
 
 
 def absorb_entities(connection: Connection, agent: Agent, kept: int, gone: Collection[int], now: datetime) -> None:
-    sent = {"gone": list(gone)}
     names: dict[int, list[str]] = {entity: [] for entity in gone}
     for entity, name in connection.execute(
         select(orm.Name.entity, orm.Name.name)
         .where(orm.Name.entity.in_(build_set("gone", list[int])))
         .order_by(orm.Name.entity, orm.Name.name),
-        sent,
+        {"gone": list(gone)},
     ):
         names[entity].append(name)
     items: dict[int, list[int]] = {entity: [] for entity in gone}
@@ -55,7 +54,7 @@ def absorb_entities(connection: Connection, agent: Agent, kept: int, gone: Colle
         select(orm.Item.id, NotNullable(orm.Item.entity))
         .where(orm.Item.entity.in_(build_set("gone", list[int])))
         .order_by(orm.Item.id),
-        sent,
+        {"gone": list(gone)},
     ):
         items[entity].append(item)
     connection.execute(
@@ -63,10 +62,11 @@ def absorb_entities(connection: Connection, agent: Agent, kept: int, gone: Colle
         .prefix_with("OR IGNORE")
         .where(orm.Name.entity.in_(build_set("gone", list[int])))
         .values(entity=kept),
-        sent,
+        {"gone": list(gone)},
     )
     connection.execute(
-        update(orm.Item).where(orm.Item.entity.in_(build_set("gone", list[int]))).values(entity=kept), sent
+        update(orm.Item).where(orm.Item.entity.in_(build_set("gone", list[int]))).values(entity=kept),
+        {"gone": list(gone)},
     )
     connection.execute(
         update(orm.Entity)
@@ -77,7 +77,7 @@ def absorb_entities(connection: Connection, agent: Agent, kept: int, gone: Colle
             )
         )
         .values(merged_into=kept),
-        sent,
+        {"gone": list(gone)},
     )
     append_changes(
         connection,

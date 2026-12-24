@@ -3,6 +3,12 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 import pytest
+from agent_skills_mcp.atlas.editing import Create, Terms
+from agent_skills_mcp.atlas.merging import Inventoried, MergeRefused
+from agent_skills_mcp.atlas.records import Claim, StringValue
+from agent_skills_mcp.atlas.setting_store import require_setting
+from agent_skills_mcp.atlas.statements import find_subjects
+from agent_skills_mcp.atlas.vocabulary import Start
 from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
@@ -10,18 +16,14 @@ from rdflib import Literal, URIRef
 from rdflib.namespace import OWL, RDFS, SKOS
 from sqlalchemy import Engine
 
-from agent_skills_mcp.atlas.editing import Create, Terms
 from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, Redirected
-from agent_skills_mcp.atlas.export import build_graph, build_schema_org_namespace
-from agent_skills_mcp.atlas.ids import UnknownEntity
+from agent_skills_mcp.atlas.entities.names import normalize, split_words
+from agent_skills_mcp.atlas.errors import SameEntity, UnknownEntity
+from agent_skills_mcp.atlas.export import build_schema_org_namespace
+from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.mcp import get_entities, merge_entities
-from agent_skills_mcp.atlas.merging import Inventoried, MergeRefused, SameEntity
-from agent_skills_mcp.atlas.names import normalize, split_words
-from agent_skills_mcp.atlas.records import Claim, StringValue, build_server_agent
-from agent_skills_mcp.atlas.search import Candidate
-from agent_skills_mcp.atlas.setting_store import require_setting
-from agent_skills_mcp.atlas.statements import find_subjects
-from agent_skills_mcp.atlas.vocabulary import Start
+from agent_skills_mcp.atlas.models.changes import build_server_agent
+from agent_skills_mcp.atlas.models.entities import Candidate
 
 from .files import create_location
 from .reads import (
@@ -144,7 +146,7 @@ def test_create_with_same_label_and_description_refused(
     Assert: the create is refused with the existing entity's id, and nothing is written.
     """
     store = create_store(tmp_path)
-    first = create_entity(store, build_person(), label, description, [])
+    first = create_entity(store, label, description, [])
     before = call_store(store, select_changes)
     with pytest.raises(Duplicate) as refused:
         write_edits(store, build_person(), [Create(label=again_label, description=again_description)])
@@ -166,8 +168,8 @@ def test_create_with_same_label_and_other_description_accepted(
     Assert: both entities exist, and a lookup by the label finds both, the older first.
     """
     store = create_store(tmp_path)
-    first = create_entity(store, build_person(), label, description, [])
-    second = create_entity(store, build_person(), label, other_description, [])
+    first = create_entity(store, label, description, [])
+    second = create_entity(store, label, other_description, [])
     assert [each.id for each in call_store(store, search_candidates, label, limit_candidates(limit))] == [first, second]
 
 
@@ -179,7 +181,7 @@ def test_create_with_same_label_and_other_description_accepted(
         pytest.param({"add_aliases": ["a", " "]}, id="alias-blank"),
     ],
 )
-@pytest.mark.parametrize("entity", ["Q3"])
+@pytest.mark.parametrize("entity", [1])
 def test_blank_terms_refused(edit: dict[str, str | list[str]], entity: str) -> None:
     """
     Arrange: a label, a description or an alias with only white space.
@@ -201,7 +203,7 @@ def test_description_rewrites_kept_as_revisions(tmp_path: Path, label: str, desc
     Assert: the entity has the last description, and its history holds every description in order.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, build_person(), label, descriptions[0], [])
+    entity = create_entity(store, label, descriptions[0], [])
     for description in descriptions[1:]:
         write_edits(store, build_person(), [Terms(entity=entity, description=description)])
     assert call_store(store, read_description, entity) == descriptions[-1]
@@ -221,8 +223,8 @@ def test_rewrite_into_existing_terms_refused(
     Assert: the edit is refused with the first entity's id, and the second description is unchanged.
     """
     store = create_store(tmp_path)
-    kept = create_entity(store, build_person(), *first, [])
-    other = create_entity(store, build_person(), *second, [])
+    kept = create_entity(store, *first, [])
+    other = create_entity(store, *second, [])
     with pytest.raises(Duplicate) as refused:
         write_edits(store, build_person(), [Terms(entity=other, description=rewrite)])
     assert refused.value.entity == kept
@@ -313,7 +315,7 @@ def test_candidates_in_tier_order(
     once, with its id, label and description.
     """
     store = create_store(tmp_path)
-    ids = [create_entity(store, build_person(), *each) for each in entities]
+    ids = [create_entity(store, *each) for each in entities]
     assert call_store(store, search_candidates, name, limit_candidates(limit)) == [
         Candidate(id=ids[index], label=entities[index][0], description=entities[index][1]) for index in expected
     ]
@@ -327,7 +329,7 @@ def test_candidates_limited(tmp_path: Path, label: str, count: int, limit: int) 
     Assert: at most the limit is returned, oldest first.
     """
     store = create_store(tmp_path)
-    ids = [create_entity(store, build_person(), label, f"{label} {index}", []) for index in range(count)]
+    ids = [create_entity(store, label, f"{label} {index}", []) for index in range(count)]
     assert [each.id for each in call_store(store, search_candidates, label, limit_candidates(limit))] == ids[:limit]
 
 
@@ -342,9 +344,7 @@ def create_drawn_entities(folder: Path, entities: list[tuple[str, str, list[str]
     for label, description, aliases in entities:
         with store.begin() as connection:
             reference = ensure_reference(connection, build_person(), f"file:///{len(ids)}")
-            claim = Claim(
-                property=Start.PATH, value=StringValue(value=f"path {len(ids)}"), references=frozenset({reference})
-            )
+            claim = Claim(property=Start.PATH, value=StringValue(value=f"path {len(ids)}"), references=[reference])
             create = Create(label=label, description=description, aliases=aliases, claims=[claim])
             try:
                 ids += apply_edits(connection, build_person(), [create])
@@ -385,7 +385,7 @@ def test_merge_keeps_lower_id_and_moves_terms(
         for each in [*call_store(store, list_statements, kept), *call_store(store, list_statements, gone)]
     }
 
-    merged = write_merge(store, build_person(), frozenset({one, other}))
+    merged = write_merge(store, [one, other])
 
     assert merged == kept
     assert (call_store(store, read_label, kept), call_store(store, read_description, kept)) == (label, description)
@@ -423,7 +423,7 @@ def test_a_rebuild_after_a_merge_gives_the_same_state(
     Assert: the terms, statements, history and redirect of every entity are as before.
     """
     store, ids = create_drawn_entities(tmp_path_factory.mktemp("merge"), entities)
-    write_merge(store, build_person(), frozenset(draw_pair(data, ids)))
+    write_merge(store, draw_pair(data, ids))
 
     def read_state() -> list[tuple[object, ...]]:
         return [
@@ -444,11 +444,9 @@ def parametrize_chains() -> pytest.MarkDecorator:
 
 def create_redirect_chain(folder: Path, label: str, description: str, count: int) -> tuple[Engine, list[str]]:
     store = create_store(folder)
-    ids = [
-        create_entity(store, build_person(), f"{label} {index}", f"{description} {index}", []) for index in range(count)
-    ]
+    ids = [create_entity(store, f"{label} {index}", f"{description} {index}", []) for index in range(count)]
     for index in reversed(range(1, count)):
-        write_merge(store, build_person(), frozenset({ids[index - 1], ids[index]}))
+        write_merge(store, [ids[index - 1], ids[index]])
     return store, ids
 
 
@@ -521,7 +519,7 @@ def test_merge_of_one_id_or_a_property_refused(
     assert "- entities" in message
 
 
-@pytest.mark.parametrize(("label", "description", "unknown"), [("ledger", "table of postings", "Q999")])
+@pytest.mark.parametrize(("label", "description", "unknown"), [("ledger", "table of postings", 999)])
 def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: str, unknown: str) -> None:
     """
     Arrange: a store with entities.
@@ -529,7 +527,7 @@ def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: s
     Assert: the whole lookup is refused and names the unknown id.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, build_person(), label, description, [])
+    entity = create_entity(store, label, description, [])
     with pytest.raises(UnknownEntity, match=unknown):
         run_tool(find_database(store), get_entities, [entity, unknown])
 
@@ -540,7 +538,7 @@ def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: s
         (
             ("ledger", "database table of postings", ["ledger_tbl"]),
             {
-                "id": "Q3",
+                "id": "Q1",
                 "label": "ledger",
                 "description": "database table of postings",
                 "aliases": ["ledger_tbl"],
@@ -560,7 +558,7 @@ def test_get_entities_tool_shape(
     Assert: the reply is a list of one entity with its id, label, description and aliases.
     """
     store = create_store(tmp_path)
-    kept = create_entity(store, build_person(), *entity)
+    kept = create_entity(store, *entity)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
     failed, reply, _ = call_tool("get_entities", {"entities": [kept]})
@@ -575,8 +573,8 @@ def test_get_entities_tool_shape(
         (
             [("ledger", "database table of postings", ["ledger_tbl"]), ("Ledger", "postings table", list[str]())],
             {
-                "id": "Q3",
-                "redirected_from": "Q4",
+                "id": "Q1",
+                "redirected_from": "Q2",
                 "label": "ledger",
                 "description": "database table of postings",
                 "aliases": ["Ledger", "ledger_tbl"],
@@ -596,8 +594,8 @@ def test_get_entities_tool_shape_of_a_merged_id(
     Assert: the reply is a list of the kept entity, with the merged id in redirected_from.
     """
     store = create_store(tmp_path)
-    first, second = [create_entity(store, build_person(), *each) for each in entities]
-    write_merge(store, build_person(), frozenset({first, second}))
+    first, second = [create_entity(store, *each) for each in entities]
+    write_merge(store, [first, second])
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
     failed, reply, _ = call_tool("get_entities", {"entities": [second]})
@@ -624,8 +622,8 @@ def test_export_has_terms_and_redirects(
     owl:sameAs to the kept entity.
     """
     store = create_store(tmp_path)
-    first, second = create_entity(store, build_person(), *kept), create_entity(store, build_person(), *gone)
-    write_merge(store, build_person(), frozenset({first, second}))
+    first, second = create_entity(store, *kept), create_entity(store, *gone)
+    write_merge(store, [first, second])
     graph = call_store(store, build_graph)
     subject, redirect = (
         URIRef(f"{call_store(store, require_setting, 'base')}{first}"),
@@ -654,7 +652,7 @@ def test_built_in_entities_never_candidates(
     Assert: only the worker's entity is returned.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, build_person(), label, description, [])
+    entity = create_entity(store, label, description, [])
     assert [each.id for each in call_store(store, search_candidates, name, limit_candidates(limit))] == [entity]
 
 
@@ -668,7 +666,7 @@ def test_server_entity_inside_duplicate_check(tmp_path: Path, label: str, descri
     store = create_store(tmp_path)
     [server_made] = write_edits(store, build_server_agent(), [Create(label=label, description=description)])
     with pytest.raises(Duplicate) as refused:
-        create_entity(store, build_person(), label, description, [])
+        create_entity(store, label, description, [])
     assert refused.value.entity == server_made
 
 
@@ -758,7 +756,7 @@ def test_nested_surveys_reuse_one_entity_per_path(
 
 @pytest.mark.parametrize(
     ("label", "statement"),
-    [("ledger", Claim(property="P999", value=StringValue(value="x"), references=frozenset({"urn:x"})))],
+    [("ledger", Claim(property="P999", value=StringValue(value="x"), references=["urn:x"]))],
 )
 def test_a_create_that_fails_on_its_claims_leaves_nothing(tmp_path: Path, label: str, statement: Claim) -> None:
     """
@@ -783,7 +781,7 @@ def test_merge_with_built_in_refused(tmp_path: Path, built_in: str, label: str, 
     Assert: the merge is refused and names the built-in id, and nothing is written.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, build_person(), label, description, [])
+    entity = create_entity(store, label, description, [])
     before = call_store(store, select_changes)
     with pytest.raises(MergeRefused) as refused:
         run_tool(find_database(store), merge_entities, [built_in, entity])
@@ -820,7 +818,7 @@ def test_merge_with_inventory_entity_refused(
     store = open_store(database)
     [one] = call_store(store, find_subjects, Start.PATH, StringValue(value=first))
     other = (
-        create_entity(store, build_person(), label, description, [])
+        create_entity(store, label, description, [])
         if second is None
         else call_store(store, find_subjects, Start.PATH, StringValue(value=second))[0]
     )
@@ -833,7 +831,7 @@ def test_merge_with_inventory_entity_refused(
     assert call_store(store, select_changes) == before
 
 
-@pytest.mark.parametrize(("unknown", "said"), [("Q999", "- entities is")])
+@pytest.mark.parametrize(("unknown", "said"), [(999, "- entities is")])
 def test_get_entities_unknown_id_plain_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unknown: str, said: str
 ) -> None:

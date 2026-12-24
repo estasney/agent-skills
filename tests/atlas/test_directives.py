@@ -5,7 +5,8 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from agent_skills_mcp.atlas.directives import BadDirective, Blank, Position, Unmatched, find_position
+from agent_skills_mcp.atlas.errors import DirectiveRefused, EdgeSpace, MatchedTwice, Unmatched
+from agent_skills_mcp.atlas.extraction.directives import Position, find_position
 
 
 def encode_term(term: str) -> str:
@@ -59,16 +60,16 @@ def test_generated_directives_resolve_as_a_regular_expression_finds_them(
 
     try:
         result = find_position(text, build_directive(*terms))
-    except Blank:
+    except EdgeSpace:
         assert edged, f"{terms} in {text!r} refused as white space"
         return
-    except Unmatched:
+    except (Unmatched, MatchedTwice):
         assert not edged, f"{terms} in {text!r} unmatched with white space at an edge"
         assert len(expected) != 1, f"{terms} in {text!r} unmatched but has {expected}"
         return
 
     assert not edged, f"{terms} in {text!r} resolved with white space at an edge"
-    assert [(result.start, result.end)] == expected
+    assert [(result.start, result.stop)] == expected
 
 
 @pytest.mark.parametrize(
@@ -111,7 +112,7 @@ def test_examples_of_the_text_fragments_algorithm(text: str, sent: str, quote: s
     """
     result = find_position(text, sent)
 
-    assert text[result.start : result.end] == quote
+    assert text[result.start : result.stop] == quote
 
 
 @pytest.mark.parametrize(
@@ -152,7 +153,7 @@ def test_a_non_ascii_character_may_be_sent_as_it_is(text: str, sent: str, quote:
     """
     result = find_position(text, sent)
 
-    assert text[result.start : result.end] == quote
+    assert text[result.start : result.stop] == quote
 
 
 @pytest.mark.parametrize("each", [" ", '"', "<", ">", "`", "&", "\n", "\x7f", "\x85", "\ud800", "\ufdd0", "\uffff"])
@@ -162,7 +163,7 @@ def test_a_character_the_standard_does_not_allow_must_be_percent_encoded(each: s
     Act: resolve the directive.
     Assert: it is refused, and the refusal names the character.
     """
-    with pytest.raises(BadDirective, match=re.escape(repr(each))):
+    with pytest.raises(DirectiveRefused, match=re.escape(repr(each))):
         find_position(f"a{each}b", f"text=a{each}b")
 
 
@@ -181,16 +182,16 @@ def test_a_span_with_white_space_at_an_edge_is_refused(text: str, sent: str) -> 
     Act: resolve the directive.
     Assert: it is refused for the white space, before any count of matches.
     """
-    with pytest.raises(Blank):
+    with pytest.raises(EdgeSpace):
         find_position(text, sent)
 
 
 @pytest.mark.parametrize(
     ("text", "sent", "expected"),
     [
-        pytest.param("alpha beta alpha", "text=%20-,beta", Position(start=6, end=10), id="space-in-prefix"),
-        pytest.param("alpha beta alpha", "text=beta,-%20alpha", Position(start=6, end=10), id="space-in-suffix"),
-        pytest.param("one two three", "text=one,three", Position(start=0, end=13), id="space-inside-the-span"),
+        pytest.param("alpha beta alpha", "text=%20-,beta", Position(start=6, stop=10), id="space-in-prefix"),
+        pytest.param("alpha beta alpha", "text=beta,-%20alpha", Position(start=6, stop=10), id="space-in-suffix"),
+        pytest.param("one two three", "text=one,three", Position(start=0, stop=13), id="space-inside-the-span"),
     ],
 )
 def test_white_space_in_a_prefix_suffix_or_inside_the_span_is_accepted(

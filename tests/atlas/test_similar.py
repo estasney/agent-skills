@@ -3,15 +3,16 @@ import time
 from pathlib import Path
 
 import pytest
+from agent_skills_mcp.atlas.editing import Create, Terms
+from agent_skills_mcp.atlas.search import find_by_trigrams
 from sqlalchemy import Engine, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.editing import Create, Terms
+from agent_skills_mcp.atlas.entities.names import split_trigrams
+from agent_skills_mcp.atlas.entities.search import search_names
 from agent_skills_mcp.atlas.mcp import search_entities
-from agent_skills_mcp.atlas.names import split_trigrams
-from agent_skills_mcp.atlas.records import build_server_agent
+from agent_skills_mcp.atlas.models.changes import build_server_agent
 from agent_skills_mcp.atlas.refusals import explain_settings
-from agent_skills_mcp.atlas.search import find_by_trigrams, search_names
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, SearchSettings, get_variable_name, load_settings
 
 from .reads import search_candidates
@@ -73,8 +74,8 @@ def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: s
     Assert: both give only the entity with the similar name.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, build_server_agent(), label, label, [])
-    create_entity(store, build_server_agent(), other, other, [])
+    entity = create_entity(store, label, label, [])
+    create_entity(store, other, other, [])
 
     result = call_store(store, search_names, sent, limit_candidates(limit))
 
@@ -91,7 +92,7 @@ def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sen
     Assert: nothing is found.
     """
     store = create_store(tmp_path)
-    create_entity(store, build_server_agent(), label, label, [])
+    create_entity(store, label, label, [])
 
     assert call_store(store, search_names, sent, limit_candidates(limit)) == []
 
@@ -123,7 +124,7 @@ def test_the_threshold_decides_what_is_similar(
     monkeypatch.setenv("DATA_ATLAS_TRIGRAM_THRESHOLD", threshold)
     store = create_store(tmp_path)
     for label in labels:
-        create_entity(store, build_server_agent(), label, label, [])
+        create_entity(store, label, label, [])
 
     result = call_store(store, search_names, sent, limit_candidates(limit))
 
@@ -160,7 +161,7 @@ def test_a_word_inside_a_joined_name_finds_it(tmp_path: Path, inside: dict[str, 
     """
     store = create_store(tmp_path)
     for label in inside:
-        create_entity(store, build_server_agent(), label, label, [])
+        create_entity(store, label, label, [])
 
     missed = [
         (word, label)
@@ -186,7 +187,7 @@ def test_names_that_contain_the_search_come_before_similar_names(
     Assert: the names that contain the search come first, then the similar name.
     """
     store = create_store(tmp_path)
-    ids = [create_entity(store, build_server_agent(), label, label, []) for label in labels]
+    ids = [create_entity(store, label, label, []) for label in labels]
 
     result = [each.label for each in call_store(store, search_names, sent, limit_candidates(limit))]
 
@@ -207,7 +208,7 @@ def test_equally_similar_names_come_lowest_id_first(tmp_path: Path, labels: list
     Assert: they come back lowest id first.
     """
     store = create_store(tmp_path)
-    ids = [create_entity(store, build_server_agent(), label, label, []) for label in labels]
+    ids = [create_entity(store, label, label, []) for label in labels]
 
     assert [each.id for each in call_store(store, search_names, sent, limit_candidates(limit))] == ids
 
@@ -223,7 +224,7 @@ def test_trigrams_of_two_names_are_not_added_up(tmp_path: Path, names: list[str]
     Assert: the entity is not found.
     """
     store = create_store(tmp_path)
-    create_entity(store, build_server_agent(), names[0], names[0], names[1:])
+    create_entity(store, names[0], names[0], names[1:])
     wanted = split_trigrams(sent)
     together = {gram for name in names for gram in split_trigrams(name)}
 
@@ -242,7 +243,7 @@ def test_the_most_similar_name_of_an_entity_is_the_match(
     Assert: the entity comes back once, with the more similar name.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, build_server_agent(), names[0], names[0], names[1:])
+    entity = create_entity(store, names[0], names[0], names[1:])
 
     assert [(each.id, each.match) for each in call_store(store, search_names, sent, limit_candidates(limit))] == [
         (entity, names[1])
@@ -283,11 +284,11 @@ def test_the_index_follows_the_change_log(tmp_path: Path, names: list[str], adde
     """
     store = create_store(tmp_path)
     kept, gone = (
-        create_entity(store, build_server_agent(), names[0], names[0], names[1:]),
-        create_entity(store, build_server_agent(), other[0], other[0], other[1:]),
+        create_entity(store, names[0], names[0], names[1:]),
+        create_entity(store, other[0], other[0], other[1:]),
     )
     write_edits(store, build_server_agent(), [Terms(entity=kept, add_aliases=[added])])
-    write_merge(store, build_server_agent(), frozenset({kept, gone}))
+    write_merge(store, [kept, gone])
     before = read_index(store)
 
     rebuild(store)
@@ -388,21 +389,21 @@ def test_one_search_of_100_000_terms_is_fast(large: Engine, sent: str, count: in
             "custmoer_acount",
             3,
             [
-                ("Q22", "customer account hash 199"),
-                ("Q24", "customer account date 214"),
-                ("Q23", "address customer count 204"),
+                (20, "customer account hash 199"),
+                (22, "customer account date 214"),
+                (21, "address customer count 204"),
             ],
         ),
         (
             "ledger posting name",
             12,
             [
-                ("Q4", "posting ledger name 16"),
-                ("Q20", "ledger posting owner 173"),
-                ("Q13", "ledger posting target 105"),
-                ("Q3", "posting customer name 4"),
-                ("Q3", "contract posting name 5"),
-                ("Q17", "payment posting name 146"),
+                (2, "posting ledger name 16"),
+                (18, "ledger posting owner 173"),
+                (11, "ledger posting target 105"),
+                (1, "posting customer name 4"),
+                (1, "contract posting name 5"),
+                (15, "payment posting name 146"),
             ],
         ),
     ],
