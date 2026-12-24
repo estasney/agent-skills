@@ -17,7 +17,7 @@ from agent_skills_mcp.atlas.queries.entities import select_findable_names
 from agent_skills_mcp.atlas.queries.places import join_places
 from agent_skills_mcp.atlas.queries.sets import build_set
 from agent_skills_mcp.atlas.queries.trigrams import build_similar_select
-from agent_skills_mcp.atlas.settings import SearchSettings
+from agent_skills_mcp.atlas.settings import Settings
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,7 @@ class Terms:
         return [self.label, *self.aliases]
 
 
-def search_names(connection: Connection, settings: SearchSettings, name: str) -> list[Hit]:
+def search_names(connection: Connection, settings: Settings, name: str) -> list[Hit]:
     key = normalize(name)
     exact = list(
         dict.fromkeys(
@@ -55,9 +55,7 @@ def search_names(connection: Connection, settings: SearchSettings, name: str) ->
     ]
 
 
-def find_candidates(
-    connection: Connection, settings: SearchSettings, names: Collection[str]
-) -> dict[str, list[Candidate]]:
+def find_candidates(connection: Connection, settings: Settings, names: Collection[str]) -> dict[str, list[Candidate]]:
     similar = {name: find_similar(connection, settings, name) for name in names}
     terms = read_terms(connection, {entity for found in similar.values() for entity in found})
     return {
@@ -68,7 +66,7 @@ def find_candidates(
     }
 
 
-def find_similar(connection: Connection, settings: SearchSettings, name: str) -> dict[int, str]:
+def find_similar(connection: Connection, settings: Settings, name: str) -> dict[int, str]:
     found: dict[int, str] = {}
     for names in build_similar_selects(name, settings.trigram_threshold):
         for entity, words in connection.execute(names):

@@ -6,13 +6,13 @@ from pathlib import Path
 from sqlalchemy import Connection, bindparam, case, func, insert, select, update
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.database.engine import execute_each
+from agent_skills_mcp.atlas.database.rows import execute_each
 from agent_skills_mcp.atlas.extraction.marks import build_items
 from agent_skills_mcp.atlas.inventory.disk import read_version
 from agent_skills_mcp.atlas.models.extraction import Counts, Leased, NothingLeft, Stage
 from agent_skills_mcp.atlas.models.inventory import State
 from agent_skills_mcp.atlas.queries.chunks import build_held_condition, join_current_files
-from agent_skills_mcp.atlas.settings import RangeSearchSettings
+from agent_skills_mcp.atlas.settings import Settings
 
 
 @dataclass(frozen=True)
@@ -23,7 +23,7 @@ class ReadableChunk:
     text: str
 
 
-def lease_chunk(connection: Connection, settings: RangeSearchSettings, now: datetime) -> Leased | NothingLeft:
+def lease_chunk(connection: Connection, settings: Settings, now: datetime) -> Leased | NothingLeft:
     chunk, passed_over = find_readable_chunk(connection, now)
     execute_each(
         connection,
@@ -66,7 +66,7 @@ def find_readable_chunk(connection: Connection, now: datetime) -> tuple[Readable
     return NothingLeft(), passed_over
 
 
-def insert_lease(connection: Connection, settings: RangeSearchSettings, chunk: ReadableChunk, now: datetime) -> Leased:
+def insert_lease(connection: Connection, settings: Settings, chunk: ReadableChunk, now: datetime) -> Leased:
     leased = connection.execute(
         insert(orm.Lease).values(chunk=chunk.id, held_until=settings.compute_lease_end(now)).returning(orm.Lease.id)
     ).scalar_one()

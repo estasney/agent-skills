@@ -6,7 +6,7 @@ from pathlib import Path
 from sqlalchemy import Connection, bindparam, select, update
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.database.engine import execute_each
+from agent_skills_mcp.atlas.database.rows import execute_each
 from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.errors.inventory import NotSurveyed
 from agent_skills_mcp.atlas.models.changes import Agent, Tagged

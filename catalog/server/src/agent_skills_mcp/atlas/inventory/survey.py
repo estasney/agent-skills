@@ -6,7 +6,7 @@ from sqlalchemy import Connection, Nullable, Row, bindparam, case, delete, inser
 from sqlalchemy.dialects import sqlite
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.database.engine import execute_each, return_each
+from agent_skills_mcp.atlas.database.rows import execute_each, return_each
 from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.entities.names import add_names, create_entities, find_same_terms, normalize
 from agent_skills_mcp.atlas.errors.inventory import PathTaken
@@ -19,13 +19,13 @@ from agent_skills_mcp.atlas.models.extraction import Stage
 from agent_skills_mcp.atlas.models.inventory import Kind, Reason, State
 from agent_skills_mcp.atlas.queries.locations import build_location_condition
 from agent_skills_mcp.atlas.queries.sets import build_set
-from agent_skills_mcp.atlas.settings import RangeSearchSettings
+from agent_skills_mcp.atlas.settings import Settings
 
 type Known = Row[int, str, Kind, Reason | None, State | None, str | None]
 
 
 def survey_location(
-    connection: Connection, agent: Agent, settings: RangeSearchSettings, location: Path, now: datetime
+    connection: Connection, agent: Agent, settings: Settings, location: Path, now: datetime
 ) -> inventory.Survey:
     entries = list_entries(location, settings.database)
     contents, closed = read_files(entries.files)

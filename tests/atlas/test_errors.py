@@ -5,19 +5,16 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from agent_skills_mcp.atlas.errors.base import ListRefused, Refusal
-from agent_skills_mcp.atlas.errors.database import ForeignDatabase, NoDatabase, NoFolder, UnknownRevision
 from agent_skills_mcp.atlas.errors.entities import NothingToEdit, TermsTaken
 from agent_skills_mcp.atlas.errors.extraction import NoTextPrefix, Unmatched
 from agent_skills_mcp.atlas.errors.inventory import ClosedRules, GitMissing, GitRefused
 from agent_skills_mcp.atlas.models.ids import Letter
-from agent_skills_mcp.models.settings import describe_atlas_database
 from agent_skills_mcp.problems import Problem
 
 from .files import survey_files
 from .ranges import lease_next_range
 from .reads import list_items, read_inventory
 from .tools import call_tool, read_parameter_text
-from .writes import create_foreign_table
 
 
 def fill_template(template: JsonValue, values: dict[str, JsonValue]) -> JsonValue:
@@ -55,7 +52,6 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
         "<text file>": str(location / name),
         "<range>": Letter.RANGE.format_id(lease_next_range(database).range),
         "<directives>": read_parameter_text("mark", "directives").partition("\n")[0].removesuffix("."),
-        "<accepted>": describe_atlas_database(),
     }
 
 
@@ -343,127 +339,10 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     assert list_items(database) == []
 
 
-@pytest.mark.parametrize(("name", "text"), [("f.txt", "alpha beta gamma\n")])
-@pytest.mark.parametrize(
-    ("setting", "line"),
-    [
-        pytest.param(
-            "",
-            "- atlas_database is missing. Use <accepted>.",
-            id="not set",
-        ),
-        pytest.param(
-            "<elsewhere>",
-            '- atlas_database is "<elsewhere>". <elsewhere> is a folder. Use <accepted>.',
-            id="a folder",
-        ),
-        pytest.param(
-            "<text file>",
-            '- atlas_database is "<text file>". <text file> is not a SQLite database file. Use <accepted>.',
-            id="not a database",
-        ),
-    ],
-)
-@pytest.mark.parametrize(("tool", "arguments"), [("list_inventory", {"location": "<location>"}), ("count_ranges", {})])
-def test_a_bad_database_setting_is_one_plain_line(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    name: str,
-    text: str,
-    setting: str,
-    line: str,
-    tool: str,
-    arguments: dict[str, JsonValue],
-) -> None:
-    """
-    Arrange: a surveyed folder with one text file, and DATA_ATLAS_DATABASE unset, naming a folder, or naming a file
-    that is not a database.
-    Act: call a tool on the folder through the MCP server.
-    Assert: the call fails with one line that names the setting, its value and what is accepted.
-    """
-    values = arrange_values(tmp_path, monkeypatch, name, text)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(fill_template(setting, values)))
-
-    failed, message = call_refused_tool(tool, fill_template(arguments, values))
-
-    assert failed, f"{tool} accepted the setting {setting!r}"
-    assert message == f"The call is refused and nothing changed. It has 1 problem.\n{fill_line(line, values)}"
-
-
-@pytest.mark.parametrize(("name", "text"), [("f.txt", "alpha beta gamma\n")])
-@pytest.mark.parametrize("table", ["notes"])
-@pytest.mark.parametrize(
-    "line",
-    [
-        '- atlas_database is "<other>". <other> does not have the application id of Data Atlas, which is 1145132108. '
-        "It has no application id. Its tables and indexes are notes. Use <accepted>."
-    ],
-)
-@pytest.mark.parametrize(("tool", "arguments"), [("list_inventory", {"location": "<location>"}), ("count_ranges", {})])
-def test_a_database_of_another_program_is_one_plain_line(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    name: str,
-    text: str,
-    table: str,
-    line: str,
-    tool: str,
-    arguments: dict[str, JsonValue],
-) -> None:
-    """
-    Arrange: a surveyed folder with one text file, and DATA_ATLAS_DATABASE naming a SQLite file with another
-    program's table.
-    Act: call a tool on the folder through the MCP server.
-    Assert: the call fails with one line that names the setting, the file and what is accepted.
-    """
-    values = arrange_values(tmp_path, monkeypatch, name, text)
-    other = tmp_path / "other.sqlite3"
-    create_foreign_table(other, table)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(other))
-
-    failed, message = call_refused_tool(tool, fill_template(arguments, values))
-
-    assert failed, f"{tool} accepted a database of another program"
-    assert (
-        message
-        == f"The call is refused and nothing changed. It has 1 problem.\n{fill_line(line, {**values, '<other>': str(other.resolve())})}"
-    )
-
-
 @pytest.mark.parametrize("arguments", [{"location": "/x"}])
 @pytest.mark.parametrize(
     ("error", "line"),
     [
-        pytest.param(
-            NoDatabase(Path("/d/x.db")),
-            '- atlas_database is "/d/x.db". There is no database at /d/x.db. Use <accepted>.',
-            id="no database",
-        ),
-        pytest.param(
-            NoFolder(Path("/d/x.db")),
-            '- atlas_database is "/d/x.db". There is no folder at /d, so no database can be made in it. '
-            "Use <accepted>.",
-            id="no folder",
-        ),
-        pytest.param(
-            ForeignDatabase(Path("/d/x.db"), 5, 7, []),
-            '- atlas_database is "/d/x.db". /d/x.db does not have the application id of Data Atlas, which is 5. '
-            "Its application id is 7. It has no tables or indexes. Use <accepted>.",
-            id="stamp of another program",
-        ),
-        pytest.param(
-            UnknownRevision(Path("/d/x.db"), "9999"),
-            '- atlas_database is "/d/x.db". Another version of Data Atlas wrote /d/x.db. This version does not know '
-            "its revision 9999. Use a database that this version made, or this one with the version of Data Atlas "
-            "that wrote it.",
-            id="unknown revision",
-        ),
-        pytest.param(
-            UnknownRevision(Path("/d/x.db"), None),
-            '- atlas_database is "/d/x.db". Another version of Data Atlas wrote /d/x.db. It has no revision. Use a '
-            "database that this version made, or this one with the version of Data Atlas that wrote it.",
-            id="no revision",
-        ),
         pytest.param(
             ClosedRules([Path("/x/.git"), Path("/x/.gitignore")]),
             '- location is "/x". This server cannot open /x/.git and /x/.gitignore, so it cannot tell what git '
@@ -493,7 +372,7 @@ def test_a_refusal_says_what_is_wrong_and_what_is_accepted(
     """
     [problem] = error.list_problems(arguments)
 
-    assert problem.format_line() == fill_line(line, {"<accepted>": describe_atlas_database()})
+    assert problem.format_line() == line
 
 
 @pytest.mark.parametrize(

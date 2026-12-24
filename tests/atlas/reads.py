@@ -13,9 +13,9 @@ from agent_skills_mcp.atlas.models.entities import Candidate
 from agent_skills_mcp.atlas.models.inventory import Kind, Reason
 from agent_skills_mcp.atlas.queries.locations import build_location_condition
 from agent_skills_mcp.atlas.queries.places import join_places
-from agent_skills_mcp.atlas.settings import SearchSettings, load_settings
+from agent_skills_mcp.atlas.settings import Settings
 
-from .tools import call_store, open_store
+from .tools import build_settings, call_store, open_store
 
 
 @dataclass(frozen=True)
@@ -128,12 +128,12 @@ def read_inventory(database: Path, location: Path) -> list[Filed]:
     return call_store(open_store(database), select_inventory, resolve_location(location))
 
 
-def search_candidates(connection: Connection, name: str, settings: SearchSettings) -> list[Candidate]:
+def search_candidates(connection: Connection, name: str, settings: Settings) -> list[Candidate]:
     return search.find_candidates(connection, settings, [name])[name]
 
 
 def find_candidates(database: Path, name: str) -> list[Candidate]:
-    return call_store(open_store(database), search_candidates, name, load_settings(SearchSettings))
+    return call_store(open_store(database), search_candidates, name, build_settings(database))
 
 
 def list_rows(connection: Connection) -> dict[str, list[tuple[object, ...]]]:

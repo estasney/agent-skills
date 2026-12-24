@@ -4,7 +4,7 @@ from typing import Annotated
 from pydantic import Field
 from sqlalchemy import Engine
 
-from agent_skills_mcp.atlas.deps import CallSettings, ReadingEngine, WritingEngine
+from agent_skills_mcp.atlas.deps import GetEngineDep, GetSettingsDep
 from agent_skills_mcp.atlas.extraction.decisions import resolve_items, revise_items
 from agent_skills_mcp.atlas.extraction.leases import count_chunks, lease_chunk
 from agent_skills_mcp.atlas.extraction.marks import mark_directives
@@ -22,12 +22,12 @@ from agent_skills_mcp.atlas.models.extraction import (
     Resolved,
 )
 from agent_skills_mcp.atlas.models.ids import SentRange
-from agent_skills_mcp.atlas.settings import RangeSearchSettings
+from agent_skills_mcp.atlas.settings import Settings
 
 
 def lease_range(
-    settings: RangeSearchSettings = CallSettings,
-    engine: Engine = WritingEngine,
+    settings: Settings = GetSettingsDep,
+    engine: Engine = GetEngineDep,
 ) -> Leased | NothingLeft:
     """
     Lease the next range of text that needs work.
@@ -57,8 +57,8 @@ def mark(
             "An empty list marks nothing."
         ),
     ],
-    settings: RangeSearchSettings = CallSettings,
-    engine: Engine = WritingEngine,
+    settings: Settings = GetSettingsDep,
+    engine: Engine = GetEngineDep,
 ) -> Results[Item]:
     """
     Mark names in the text of a leased range.
@@ -74,8 +74,8 @@ def resolve(
     decisions: Annotated[
         list[Decision], Field(description="decisions on items of this range, at most one per item in a call")
     ],
-    settings: RangeSearchSettings = CallSettings,
-    engine: Engine = WritingEngine,
+    settings: Settings = GetSettingsDep,
+    engine: Engine = GetEngineDep,
 ) -> Resolved:
     """
     Decide which entity each item of a range is.
@@ -89,8 +89,8 @@ def resolve(
 
 def commit(
     range: SentRange,
-    settings: RangeSearchSettings = CallSettings,
-    engine: Engine = WritingEngine,
+    settings: Settings = GetSettingsDep,
+    engine: Engine = GetEngineDep,
 ) -> Committed:
     """
     Close the current stage of a range.
@@ -108,7 +108,7 @@ def revise(
     decisions: Annotated[
         list[Decision], Field(description="decisions on items of finished ranges, at most one per item in a call")
     ],
-    engine: Engine = WritingEngine,
+    engine: Engine = GetEngineDep,
 ) -> Results[Decided]:
     """
     Change the decision on an item of a finished range.
@@ -120,7 +120,7 @@ def revise(
 
 
 def count_ranges(
-    engine: Engine = ReadingEngine,
+    engine: Engine = GetEngineDep,
 ) -> Counts:
     """
     Count the ranges in each state.

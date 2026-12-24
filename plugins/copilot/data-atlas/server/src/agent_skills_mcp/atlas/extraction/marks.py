@@ -5,7 +5,7 @@ from sqlalchemy import Connection, select
 from sqlalchemy.dialects.sqlite import insert
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.database.engine import execute_each, return_each
+from agent_skills_mcp.atlas.database.rows import execute_each, return_each
 from agent_skills_mcp.atlas.entities.names import normalize
 from agent_skills_mcp.atlas.entities.search import find_candidates
 from agent_skills_mcp.atlas.errors.extraction import MarkClosed
@@ -14,11 +14,11 @@ from agent_skills_mcp.atlas.extraction.ranges import HeldRange, read_held_range,
 from agent_skills_mcp.atlas.models.extraction import Item, Stage
 from agent_skills_mcp.atlas.queries.places import join_places
 from agent_skills_mcp.atlas.queries.sets import build_set
-from agent_skills_mcp.atlas.settings import RangeSearchSettings, SearchSettings
+from agent_skills_mcp.atlas.settings import Settings
 
 
 def mark_directives(
-    connection: Connection, settings: RangeSearchSettings, leased: int, directives: Sequence[str], now: datetime
+    connection: Connection, settings: Settings, leased: int, directives: Sequence[str], now: datetime
 ) -> list[Item]:
     held = read_held_range(connection, leased, now)
     if held.stage != Stage.MARK:
@@ -63,7 +63,7 @@ def store_marks(connection: Connection, held: HeldRange, positions: Sequence[Pos
     return [items[name] for name in names]
 
 
-def build_items(connection: Connection, settings: SearchSettings, items: Collection[int]) -> list[Item]:
+def build_items(connection: Connection, settings: Settings, items: Collection[int]) -> list[Item]:
     names = dict(
         connection.execute(
             select(orm.Item.id, orm.Item.name).where(orm.Item.id.in_(build_set("items", list[int]))),

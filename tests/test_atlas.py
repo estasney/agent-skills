@@ -10,20 +10,18 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas.database import starting
-from agent_skills_mcp.atlas.deps import read_atlas_settings
 from agent_skills_mcp.atlas.errors.extraction import DirectiveRefused
 from agent_skills_mcp.atlas.extraction.directives import Directive, parse_directive
-from agent_skills_mcp.atlas.settings import get_variable_name
-from agent_skills_mcp.models.settings import describe_atlas_database
+from agent_skills_mcp.atlas.settings import read_settings
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
+from agent_skills_mcp.user_settings.errors import BadSettings
 from agent_skills_mcp.user_settings.find import find_settings_file
 from agent_skills_mcp.uv_commands import build_sync_command
 from skillbuild.build import build_catalog
 from skillbuild.catalog import load_harnesses
 from skillbuild.render import create_environment, render_hooks
-from tests.atlas.tools import list_served_tools, read_parameter_text
+from tests.atlas.tools import read_parameter_text
 from tests.replies import join_text
 
 
@@ -94,28 +92,21 @@ def test_the_server_of_each_plugin_can_be_built(
 
 
 @pytest.mark.parametrize(
-    ("chosen", "variable", "expected"),
+    ("chosen", "expected"),
     [
-        pytest.param("{{}}", "DATA_ATLAS_DATABASE", "{data_dir}/data-atlas.sqlite3", id="default"),
-        pytest.param("atlas_database: null", "DATA_ATLAS_DATABASE", "{data_dir}/data-atlas.sqlite3", id="null"),
-        pytest.param(
-            "atlas_database: {tmp_path}/elsewhere/atlas.db",
-            "DATA_ATLAS_DATABASE",
-            "{tmp_path}/elsewhere/atlas.db",
-            id="absolute",
-        ),
-        pytest.param("atlas_database: atlas.db", "DATA_ATLAS_DATABASE", "{data_dir}/atlas.db", id="relative"),
-        pytest.param(
-            "atlas_database: sub/atlas.db", "DATA_ATLAS_DATABASE", "{data_dir}/sub/atlas.db", id="relative-folder"
-        ),
+        pytest.param("{{}}", "{data_dir}/data-atlas.sqlite3", id="default"),
+        pytest.param("atlas_database: null", "{data_dir}/data-atlas.sqlite3", id="null"),
+        pytest.param("atlas_database: {tmp_path}/elsewhere/atlas.db", "{tmp_path}/elsewhere/atlas.db", id="absolute"),
+        pytest.param("atlas_database: atlas.db", "{data_dir}/atlas.db", id="relative"),
+        pytest.param("atlas_database: sub/atlas.db", "{data_dir}/sub/atlas.db", id="relative-folder"),
     ],
 )
 def test_the_atlas_database_comes_from_the_settings_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chosen: str, variable: str, expected: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chosen: str, expected: str
 ) -> None:
     """
-    Arrange: atlas_database unset, null, absolute or relative in the settings file, DATA_ATLAS_DATABASE set to another
-    file, and a working directory other than the data directory.
+    Arrange: atlas_database unset, null, absolute or relative in the settings file, and a working directory other than
+    the data directory.
     Act: read the Data Atlas settings.
     Assert: the database is an absolute path. It is the chosen file, or a relative choice under the data directory. It
     is data-atlas.sqlite3 in the data directory when the setting is unset or null.
@@ -125,11 +116,10 @@ def test_the_atlas_database_comes_from_the_settings_file(
     data_dir.mkdir()
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
-    monkeypatch.setenv(variable, str(tmp_path / "parent.sqlite3"))
     settings = ServerSettings(data_dir=data_dir)
     find_settings_file(settings).write_text(chosen.format(tmp_path=tmp_path))
 
-    found = read_atlas_settings(settings)
+    found = read_settings(settings)
 
     assert found.database == Path(expected.format(tmp_path=tmp_path, data_dir=data_dir))
 
@@ -145,130 +135,18 @@ def test_the_atlas_database_comes_from_the_settings_file(
         pytest.param("", {"range_max": 20000, "lease_seconds": 600, "trigram_threshold": 0.3}, id="default"),
     ],
 )
-@pytest.mark.parametrize("other", ["1", "junk"])
-def test_the_atlas_limits_come_from_the_settings_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, expected: dict[str, float], other: str
-) -> None:
+def test_the_atlas_limits_come_from_the_settings_file(tmp_path: Path, text: str, expected: dict[str, float]) -> None:
     """
-    Arrange: a settings file with a range size, a lease time and a trigram threshold, or with none of them, and other values in
-    the environment.
+    Arrange: a settings file with a range size, a lease time and a trigram threshold, or with none of them.
     Act: read the Data Atlas settings.
     Assert: they hold the values of the file, or the defaults.
     """
-    for name in expected:
-        monkeypatch.setenv(get_variable_name(name), other)
     settings = ServerSettings(data_dir=tmp_path)
     find_settings_file(settings).write_text(text)
 
-    found = read_atlas_settings(settings)
+    found = read_settings(settings)
 
     assert {name: getattr(found, name) for name in expected} == expected
-
-
-@pytest.mark.parametrize(
-    ("chosen", "said"),
-    [
-        pytest.param("~nobodyhere/x.db", "The home folder in ~nobodyhere/x.db is not known.", id="unknown-home"),
-        pytest.param(".", "{data_dir} is a folder.", id="folder"),
-    ],
-)
-@pytest.mark.parametrize("tool", ["atlas_count_ranges"])
-def test_a_refusal_names_the_setting_that_the_user_wrote(tmp_path: Path, chosen: str, said: str, tool: str) -> None:
-    """
-    Arrange: a settings file whose atlas_database is in the home folder of an unknown user or is a folder.
-    Act: call a Data Atlas tool.
-    Assert: the refusal names atlas_database and says what is wrong and what to use. It names no variable.
-    """
-    settings = ServerSettings(data_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
-    find_settings_file(settings).write_text(f"atlas_database: {chosen}\n")
-
-    failed, lines = asyncio.run(call_tool(settings, tool))
-
-    assert failed
-    assert not lines[0].startswith("Error calling tool")
-    assert [line for line in lines if line.startswith("- atlas_database is ") and " Use " in line] == lines[1:]
-    assert said.format(data_dir=tmp_path) in lines[1]
-    assert get_variable_name("database") not in " ".join(lines)
-
-
-@pytest.mark.parametrize(
-    ("chosen", "sent", "wrong"),
-    [
-        pytest.param(
-            "~nobodyhere/x.db",
-            "~nobodyhere/x.db",
-            "The home folder in ~nobodyhere/x.db is not known.",
-            id="unknown-home",
-        ),
-        pytest.param(".", "{data_dir}", "{data_dir} is a folder.", id="folder"),
-    ],
-)
-@pytest.mark.parametrize("tool", ["atlas_count_ranges"])
-def test_the_start_logs_a_wrong_setting_as_its_line(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, chosen: str, sent: str, wrong: str, tool: str
-) -> None:
-    """
-    Arrange: a settings file whose atlas_database is in the home folder of an unknown user or is a folder.
-    Act: start the server and call a tool.
-    Assert: the start logs one warning. It is the line of the problem and does not speak of a call.
-    """
-    settings = ServerSettings(data_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
-    find_settings_file(settings).write_text(f"atlas_database: {chosen}\n")
-
-    asyncio.run(call_tool(settings, tool))
-
-    line = f'- atlas_database is "{sent}". {wrong} Use {describe_atlas_database()}.'
-    assert [each.getMessage() for each in caplog.records if each.name.endswith(starting.__name__)] == [
-        line.format(data_dir=tmp_path)
-    ]
-
-
-@pytest.mark.parametrize("chosen", ["~nobodyhere/x.db"])
-@pytest.mark.parametrize("tool", ["get_settings"])
-def test_get_settings_names_a_database_in_an_unknown_home_folder(tmp_path: Path, chosen: str, tool: str) -> None:
-    """
-    Arrange: a settings file whose atlas_database is in the home folder of an unknown user.
-    Act: call get_settings.
-    Assert: it fails with one line that names atlas_database, its value and what to use.
-    """
-    settings = ServerSettings(data_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
-    find_settings_file(settings).write_text(f"atlas_database: {chosen}\n")
-
-    failed, lines = asyncio.run(call_tool(settings, tool))
-
-    assert failed
-    assert not lines[0].startswith("Error calling tool")
-    assert lines[1:] == [
-        f'- atlas_database is "{chosen}". The home folder in {chosen} is not known. Use {describe_atlas_database()}.'
-    ]
-
-
-@pytest.mark.parametrize(
-    ("file", "text", "change", "expected"),
-    [("a.txt", "one two", {"atlas_range_max": 3}, '"text":"one"')],
-)
-def test_a_changed_setting_is_used_by_the_next_call(
-    tmp_path: Path, file: str, text: str, change: dict[str, object], expected: str
-) -> None:
-    """
-    Arrange: a running server and a file that fits in one range of the default size.
-    Act: make the range size smaller with update_settings, then survey the file and lease a range.
-    Assert: the range has the new size.
-    """
-    source = tmp_path / "source"
-    source.mkdir()
-    (source / file).write_text(text)
-    settings = ServerSettings(data_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
-
-    async def call() -> str:
-        async with Client(build_server(settings)) as client:
-            await client.call_tool("update_settings", change)
-            await client.call_tool("atlas_list_inventory", {"location": str(source)})
-            return join_text((await client.call_tool("atlas_lease_range", {})).content)
-
-    leased = asyncio.run(call())
-
-    assert expected in leased
 
 
 @pytest.mark.parametrize(
@@ -329,98 +207,58 @@ def test_the_directives_text_lists_the_characters_to_percent_encode(
     assert refused == named | set(string.whitespace)
 
 
-def write_wrong_settings(folder: Path, wrong: str) -> ServerSettings:
-    settings = ServerSettings(data_dir=folder, tool_groups=frozenset({ToolGroup.atlas}))
-    find_settings_file(settings).write_text(wrong)
-    return settings
-
-
 @pytest.mark.parametrize(
     "wrong",
     [
-        pytest.param("atlas_range_max: 20,000\n", id="comma"),
-        pytest.param("atlas_range_max: 0\n", id="zero"),
+        pytest.param("atlas_range_max: 0\n", id="value"),
         pytest.param("atlas_rage_max: 5\n", id="key"),
         pytest.param("a: 1\nb: [\n", id="yaml"),
-        pytest.param("- a\n", id="list"),
     ],
 )
-def test_a_wrong_settings_file_leaves_every_tool_listed(tmp_path: Path, wrong: str) -> None:
+def test_a_wrong_settings_file_stops_the_start(tmp_path: Path, wrong: str) -> None:
     """
     Arrange: a settings file with a wrong value, key or line.
-    Act: start the server and list its tools.
-    Assert: every Data Atlas tool is listed with its description.
+    Act: build the server with Data Atlas.
+    Assert: it raises the error of the settings file.
     """
-    settings = write_wrong_settings(tmp_path, wrong)
+    settings = ServerSettings(data_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
+    find_settings_file(settings).write_text(wrong)
 
-    async def list_descriptions() -> dict[str, str | None]:
-        async with Client(build_server(settings)) as client:
-            return {each.name: each.description for each in await client.list_tools()}
-
-    listed = asyncio.run(list_descriptions())
-
-    assert {f"atlas_{name}": tool.description for name, tool in list_served_tools().items()}.items() <= (listed.items())
-
-
-@pytest.mark.parametrize("tool", ["atlas_count_ranges", "get_settings"])
-@pytest.mark.parametrize(
-    ("wrong", "said"),
-    [
-        pytest.param("atlas_range_max: 20,000\n", 'atlas_range_max is "20,000"', id="comma"),
-        pytest.param("atlas_range_max: 0\n", "atlas_range_max is 0", id="zero"),
-        pytest.param("atlas_rage_max: 5\n", "atlas_rage_max is 5. This is not a setting", id="key"),
-        pytest.param("a: 1\nb: [\n", "Line 3 is not valid YAML", id="yaml"),
-        pytest.param("- a\n", "one `key: value` line", id="list"),
-    ],
-)
-def test_a_wrong_settings_file_is_reported(tmp_path: Path, tool: str, wrong: str, said: str) -> None:
-    """
-    Arrange: a settings file with a wrong value, key or line.
-    Act: call a Data Atlas tool or get_settings.
-    Assert: the reply is an error that names the wrong key or line.
-    """
-    settings = write_wrong_settings(tmp_path, wrong)
-
-    failed, lines = asyncio.run(call_tool(settings, tool))
-
-    assert failed
-    assert said in "\n".join(lines)
+    with pytest.raises(BadSettings):
+        build_server(settings)
 
 
 @pytest.mark.parametrize(
-    ("tool", "answered"), [("atlas_count_ranges", "Restart the server to make a new one at a path with no file")]
+    ("file", "text", "change", "expected"),
+    [("a.txt", "one two", {"atlas_range_max": 3}, '"text":"one"')],
 )
-@pytest.mark.parametrize(
-    ("wrong", "repair"),
-    [
-        pytest.param("atlas_range_max: 20,000\n", {"atlas_range_max": 20000}, id="comma"),
-        pytest.param("atlas_range_max: 0\n", {"atlas_range_max": 20000}, id="zero"),
-        pytest.param("atlas_rage_max: 5\n", {"remove": ["atlas_rage_max"]}, id="key"),
-        pytest.param("a: 1\nb: [\n", {"atlas_range_max": 20000}, id="yaml"),
-        pytest.param("- a\n", {"atlas_range_max": 20000}, id="list"),
-    ],
-)
-def test_a_wrong_settings_file_can_be_repaired(
-    tmp_path: Path, tool: str, answered: str, wrong: str, repair: dict[str, object]
+def test_a_changed_setting_is_used_after_a_restart(
+    tmp_path: Path, file: str, text: str, change: dict[str, object], expected: str
 ) -> None:
     """
-    Arrange: a running server that refused a Data Atlas call because of a wrong value, key or line in its settings file.
-    Act: repair the file with update_settings, and call the Data Atlas tool again.
-    Assert: Data Atlas answers.
+    Arrange: a file that fits in one range of the default size, and a server that made the range size smaller with
+    update_settings.
+    Act: start a new server, survey the file and lease a range.
+    Assert: the range has the new size.
     """
-    settings = write_wrong_settings(tmp_path, wrong)
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / file).write_text(text)
+    settings = ServerSettings(data_dir=tmp_path / "data", tool_groups=frozenset({ToolGroup.atlas}))
 
-    async def repair_settings() -> tuple[bool, str]:
+    async def change_setting() -> None:
         async with Client(build_server(settings)) as client:
-            refused = await client.call_tool(tool, {}, raise_on_error=False)
-            await client.call_tool("update_settings", repair)
-            result = await client.call_tool(tool, {}, raise_on_error=False)
-            return refused.is_error, join_text(result.content)
+            await client.call_tool("update_settings", change)
 
-    refused, reply = asyncio.run(repair_settings())
+    async def lease_range() -> str:
+        async with Client(build_server(settings)) as client:
+            await client.call_tool("atlas_list_inventory", {"location": str(source)})
+            return join_text((await client.call_tool("atlas_lease_range", {})).content)
 
-    assert refused
-    assert answered in reply
+    asyncio.run(change_setting())
+    leased = asyncio.run(lease_range())
+
+    assert expected in leased
 
 
 def list_commands(hook: JsonValue) -> list[list[str]]:

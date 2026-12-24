@@ -1,19 +1,16 @@
 import sqlite3
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from functools import partial
 from pathlib import Path
 
 import pytest
 from alembic import command
-from sqlalchemy import Engine, event
+from alembic.config import Config
+from sqlalchemy import Engine, event, text
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.database.engine import build_engine
-from agent_skills_mcp.atlas.database.ownership import get_application_id
-from agent_skills_mcp.atlas.database.revisions import build_migration_config, open_migration, upgrade_tables
-from agent_skills_mcp.atlas.errors.database import ForeignDatabase
+from agent_skills_mcp.atlas.database.engine import create_database_engine
 from agent_skills_mcp.atlas.models.extraction import Decision
 from agent_skills_mcp.atlas.models.inventory import Reason, Tag
 from agent_skills_mcp.atlas.tools.entities import (
@@ -28,143 +25,28 @@ from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import survey_files, write_files
 from .ranges import build_create, build_match, fill_database, lease_next_range
-from .reads import list_changes, list_entities
-from .tools import call_store, call_tool, open_store, run_export, run_tool, survey_location
+from .tools import open_store, run_tool, survey_location
 
 
 def create_by_classes(path: Path) -> None:
     open_store(path)
 
 
+def build_migration_config() -> Config:
+    config = Config()
+    config.set_main_option("script_location", "agent_skills_mcp.atlas.database:migrations")
+    return config
+
+
 def create_by_revisions(path: Path) -> None:
-    with open_migration(build_engine(path, "rwc", 60)) as connection:
-        upgrade_tables(connection)
+    config = build_migration_config()
+    with create_database_engine(path).begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
 
 
 def parametrize_authors() -> pytest.MarkDecorator:
     return pytest.mark.parametrize("create", [create_by_classes, create_by_revisions])
-
-
-def read_stamp(path: Path) -> int:
-    with sqlite3.connect(path) as connection:
-        return int(connection.execute("PRAGMA application_id").fetchone()[0])
-
-
-def write_other_program(path: Path, statements: list[str]) -> None:
-    connection = sqlite3.connect(path, isolation_level=None)
-    for statement in statements:
-        connection.execute(statement)
-    connection.close()
-
-
-@pytest.mark.parametrize("name", ["atlas.sqlite3"])
-def test_new_store_is_stamped_as_data_atlas(tmp_path: Path, name: str) -> None:
-    """
-    Arrange: no database file.
-    Act: create a store.
-    Assert: the file carries the Data Atlas application id.
-    """
-    open_store(tmp_path / name)
-
-    assert read_stamp(tmp_path / name) == get_application_id()
-
-
-@pytest.mark.parametrize("name", ["atlas.sqlite3"])
-@pytest.mark.parametrize(
-    "statements",
-    [
-        pytest.param(["CREATE TABLE notes (body TEXT)"], id="tables, no application id"),
-        pytest.param(["CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT)"], id="a table named like ours"),
-        pytest.param(
-            [
-                "CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT)",
-                "INSERT INTO setting VALUES ('base', 'urn:x:')",
-            ],
-            id="a base setting that is not Data Atlas",
-        ),
-        pytest.param(
-            [
-                "CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT)",
-                "INSERT INTO setting VALUES ('mode', 'urn:data-atlas:')",
-            ],
-            id="a Data Atlas value under another setting",
-        ),
-        pytest.param(
-            ["PRAGMA application_id = 1196444487", "CREATE TABLE features (id INTEGER)"], id="tables, other id"
-        ),
-        pytest.param(["PRAGMA application_id = 252006673"], id="other id, no tables"),
-        pytest.param(
-            [
-                "CREATE TABLE alembic_version (version_num TEXT PRIMARY KEY)",
-                "INSERT INTO alembic_version VALUES ('0002')",
-            ],
-            id="another program that uses Alembic",
-        ),
-    ],
-)
-def test_database_of_another_program_is_refused_and_unchanged(tmp_path: Path, name: str, statements: list[str]) -> None:
-    """
-    Arrange: a SQLite file that another program made. It has tables without the Data Atlas application id, or another
-    program's application id.
-    Act: open it as a store.
-    Assert: the open raises ForeignDatabase that names the file, and the file's bytes are unchanged.
-    """
-    path = tmp_path / name
-    write_other_program(path, statements)
-    before = path.read_bytes()
-
-    with pytest.raises(ForeignDatabase, match=str(path)):
-        open_store(path)
-
-    assert path.read_bytes() == before
-
-
-def read_open_refusal(path: Path) -> str | None:
-    try:
-        open_store(path)
-    except ForeignDatabase as error:
-        return str(error)
-    return None
-
-
-@pytest.mark.parametrize(("paths", "openers"), [(20, 6)])
-def test_parallel_openers_of_a_new_path_are_never_refused(tmp_path: Path, paths: int, openers: int) -> None:
-    """
-    Arrange: new database paths, and several openers for each path.
-    Act: open each path from all of its openers at the same time.
-    Assert: no opener is refused, and each path holds one stamped store with one base for the exported ids.
-    """
-    with ThreadPoolExecutor(openers) as pool:
-        refusals = [
-            each
-            for index in range(paths)
-            for each in pool.map(read_open_refusal, [tmp_path / f"{index}.sqlite3"] * openers)
-            if each is not None
-        ]
-
-    assert refusals == []
-    assert {read_stamp(tmp_path / f"{index}.sqlite3") for index in range(paths)} == {get_application_id()}
-    assert all(
-        len(read_rows(tmp_path / f"{index}.sqlite3", "SELECT value FROM setting WHERE name = 'base'")) == 1
-        for index in range(paths)
-    )
-
-
-@pytest.mark.parametrize("name", ["atlas.sqlite3"])
-@pytest.mark.parametrize("statements", [pytest.param([], id="empty file"), pytest.param(["VACUUM"], id="no tables")])
-def test_empty_database_becomes_a_store(tmp_path: Path, name: str, statements: list[str]) -> None:
-    """
-    Arrange: a SQLite file with no tables and no application id.
-    Act: open it as a store.
-    Assert: the store is created in it, with the Data Atlas application id, no entity and no change.
-    """
-    path = tmp_path / name
-    write_other_program(path, statements)
-
-    store = open_store(path)
-
-    assert (call_store(store, list_entities), list_changes(path)) == ([], [])
-    assert read_stamp(path) == get_application_id()
 
 
 def read_rows(database: Path, statement: str, *values: object) -> list[tuple[object, ...]]:
@@ -337,7 +219,7 @@ def test_the_classes_and_the_revisions_agree(tmp_path: Path, name: str) -> None:
     config = build_migration_config()
     create_by_revisions(tmp_path / name)
 
-    with build_engine(tmp_path / name, "rw", 60).begin() as connection:
+    with create_database_engine(tmp_path / name).begin() as connection:
         config.attributes["connection"] = connection
         command.check(config)
 
@@ -381,96 +263,19 @@ def test_the_database_refuses_an_id_that_does_not_exist(
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
-@pytest.mark.parametrize("begin", ["BEGIN", "BEGIN IMMEDIATE"])
 @pytest.mark.parametrize(
-    "expected", [{"PRAGMA foreign_keys": 1, "PRAGMA journal_mode": "wal", "PRAGMA synchronous": 2}]
+    "expected", [{"PRAGMA foreign_keys": 1, "PRAGMA journal_mode": "wal", "PRAGMA synchronous": 1}]
 )
-def test_the_connection_of_an_engine_has_the_pragmas(
-    tmp_path: Path, name: str, begin: str, expected: dict[str, object]
-) -> None:
+def test_the_connection_of_an_engine_has_the_pragmas(tmp_path: Path, name: str, expected: dict[str, object]) -> None:
     """
-    Arrange: a new database, and its engine for a reading or a writing tool.
-    Act: read the pragmas through a connection of that engine.
-    Assert: foreign keys are checked, the journal is a write-ahead log, and each commit is synchronized to disk.
+    Arrange: a new database.
+    Act: read the pragmas through a connection of its engine.
+    Assert: foreign keys are checked, the journal is a write-ahead log, and synchronous is NORMAL.
     """
-    engine = open_store(tmp_path / name).execution_options(begin=begin)
-
-    with engine.begin() as connection:
-        found = {statement: connection.exec_driver_sql(statement).scalar_one() for statement in expected}
+    with open_store(tmp_path / name).begin() as connection:
+        found = {statement: connection.execute(text(statement)).scalar_one() for statement in expected}
 
     assert found == expected
-
-
-def parametrize_other_versions() -> pytest.MarkDecorator:
-    return pytest.mark.parametrize(
-        ("change", "said"),
-        [
-            pytest.param(
-                "UPDATE alembic_version SET version_num = '9999'",
-                "Another version of Data Atlas wrote {database}. This version does not know its revision 9999.",
-                id="newer",
-            ),
-            pytest.param(
-                "UPDATE alembic_version SET version_num = '0002'",
-                "Another version of Data Atlas wrote {database}. This version does not know its revision 0002.",
-                id="older",
-            ),
-            pytest.param(
-                "DROP TABLE alembic_version",
-                "Another version of Data Atlas wrote {database}. It has no revision.",
-                id="no-revision",
-            ),
-            pytest.param(
-                "PRAGMA application_id = 0",
-                "{database} does not have the application id of Data Atlas, which is 1145132108. "
-                "It has no application id.",
-                id="no-stamp",
-            ),
-        ],
-    )
-
-
-@parametrize_other_versions()
-@pytest.mark.parametrize("name", ["atlas.sqlite3"])
-def test_the_export_refuses_a_database_of_another_version(tmp_path: Path, name: str, change: str, said: str) -> None:
-    """
-    Arrange: a database with a revision that this version does not have, without a revision or without a stamp.
-    Act: run the export command on it.
-    Assert: it fails and names the path, it writes no RDF, and the bytes of the file are the same.
-    """
-    database = tmp_path / name
-    open_store(database)
-    write_other_program(database, [change])
-    before = database.read_bytes()
-
-    done = run_export({"DATA_ATLAS_DATABASE": str(database)})
-
-    assert (done.returncode, done.stdout) == (1, b"")
-    assert said.format(database=database) in done.stderr.decode()
-    assert database.read_bytes() == before
-
-
-@parametrize_other_versions()
-@pytest.mark.parametrize("name", ["atlas.sqlite3"])
-def test_a_tool_refuses_a_database_of_another_version(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, change: str, said: str
-) -> None:
-    """
-    Arrange: a database with a revision that this version does not have, without a revision or without a stamp.
-    Act: call a tool on it through the MCP server.
-    Assert: the reply names the path and the reason, and the bytes of the file are the same.
-    """
-    database = tmp_path / name
-    open_store(database)
-    write_other_program(database, [change])
-    before = database.read_bytes()
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
-
-    failed, _, message = call_tool("count_ranges", {})
-
-    assert failed
-    assert said.format(database=database) in message
-    assert database.read_bytes() == before
 
 
 def list_statements(work: Callable[[], None]) -> list[str]:

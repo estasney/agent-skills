@@ -6,8 +6,7 @@ note: Give the rows to execute_each. Put the values of one row in the statement.
 ignores:
   - plugins/**
   - catalog/skills/**
-  - catalog/server/src/agent_skills_mcp/atlas/database/engine.py
-  - catalog/server/src/agent_skills_mcp/atlas/database/ownership.py
+  - catalog/server/src/agent_skills_mcp/atlas/database/rows.py
   - catalog/server/src/agent_skills_mcp/atlas/database/migrations/**
   - tests/atlas/test_structure.py
 rule:

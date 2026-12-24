@@ -5,7 +5,7 @@ from datetime import datetime
 from sqlalchemy import Connection, bindparam, select, update
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.database.engine import execute_each
+from agent_skills_mcp.atlas.database.rows import execute_each
 from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.entities.names import add_names, create_entities, find_same_terms, find_targets, normalize
 from agent_skills_mcp.atlas.errors.base import ListRefused
@@ -27,13 +27,13 @@ from agent_skills_mcp.atlas.extraction.ranges import list_undecided, read_held_r
 from agent_skills_mcp.atlas.models import changes
 from agent_skills_mcp.atlas.models.extraction import Created, Decided, Decision, Match, Matched, New, Resolved, Stage
 from agent_skills_mcp.atlas.queries.sets import build_set
-from agent_skills_mcp.atlas.settings import RangeSettings
+from agent_skills_mcp.atlas.settings import Settings
 
 
 def resolve_items(
     connection: Connection,
     agent: changes.Agent,
-    settings: RangeSettings,
+    settings: Settings,
     leased: int,
     decisions: Sequence[Decision],
     now: datetime,

@@ -2,14 +2,13 @@ import asyncio
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
+from functools import cache
 from inspect import signature
 from pathlib import Path
-from tempfile import gettempdir
+from tempfile import TemporaryDirectory
 from threading import Event
 from typing import Concatenate
-from urllib.parse import urlsplit
-from urllib.request import url2pathname
 
 from fastmcp import Client, FastMCP
 from mcp.types import Tool
@@ -17,47 +16,56 @@ from pydantic import JsonValue, TypeAdapter
 from sqlalchemy import Connection, Engine, event, update
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.database.opening import create_database
-from agent_skills_mcp.atlas.deps import ReadingEngine
 from agent_skills_mcp.atlas.models.inventory import Survey
 from agent_skills_mcp.atlas.server import build_atlas_server
-from agent_skills_mcp.atlas.settings import (
-    DatabaseSettings,
-    RangeSearchSettings,
-    SearchSettings,
-    get_variable_name,
-    load_settings,
-)
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.inventory import list_inventory
-from agent_skills_mcp.models.settings import AtlasSettings
+from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.plain_errors import PlainErrors
 from tests.replies import join_text
 
 
-def run_tool[**P, R](database: Path, function: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
-    settings = load_settings(RangeSearchSettings, database=database)
-    parameters = signature(function).parameters
-    begin = "BEGIN" if parameters["engine"].default is ReadingEngine else "BEGIN IMMEDIATE"
-    kwargs.setdefault("engine", settings.get_engine().execution_options(begin=begin))
-    if "settings" in parameters:
-        kwargs.setdefault("settings", settings)
-    return function(*args, **kwargs)
+def build_settings(database: Path, **chosen: object) -> Settings:
+    user = UserSettings()
+    return Settings.model_validate(
+        {
+            "database": database,
+            "range_max": user.atlas_range_max,
+            "lease_seconds": user.atlas_lease_seconds,
+            "trigram_threshold": user.atlas_trigram_threshold,
+            **chosen,
+        }
+    )
 
 
-def read_environment_settings() -> RangeSearchSettings:
-    fields = [name.removeprefix("atlas_") for name in AtlasSettings.model_fields]
-    chosen = {field: os.environ[name] for field in fields if (name := get_variable_name(field)) in os.environ}
-    return load_settings(RangeSearchSettings, **chosen)
+def read_chosen_settings() -> dict[str, str]:
+    """Read the settings other than the database that a test chose with DATA_ATLAS_ variables."""
+    prefix = "DATA_ATLAS_"
+    return {
+        name.removeprefix(prefix).lower(): value
+        for name, value in os.environ.items()
+        if name.startswith(prefix) and name != "DATA_ATLAS_DATABASE"
+    }
+
+
+def read_environment_settings() -> Settings:
+    return build_settings(Path(os.environ["DATA_ATLAS_DATABASE"]), **read_chosen_settings())
 
 
 def build_environment_server() -> FastMCP:
-    server = build_atlas_server(read_environment_settings, Path(gettempdir()) / "data-atlas")
+    server = build_atlas_server(read_environment_settings())
     server.add_middleware(PlainErrors())
     return server
 
 
-def limit_candidates(limit: int) -> SearchSettings:
-    return load_settings(SearchSettings).model_copy(update={"candidate_limit": limit})
+def limit_candidates(limit: int) -> Settings:
+    return build_settings(Path("data-atlas.sqlite3"), **{**read_chosen_settings(), "candidate_limit": limit})
+
+
+@cache
+def open_engine(database: Path) -> Engine:
+    database.parent.mkdir(parents=True, exist_ok=True)
+    return build_settings(database).engine
 
 
 def set_base(connection: Connection, base: str) -> None:
@@ -65,22 +73,25 @@ def set_base(connection: Connection, base: str) -> None:
 
 
 def open_store(database: Path, base: str | None = None) -> Engine:
-    settings = DatabaseSettings(database=database)
-    database.parent.mkdir(parents=True, exist_ok=True)
-    created = create_database(settings.database, settings.busy_timeout_seconds, settings.write_ahead_retry_seconds)
-    engine = settings.get_engine()
-    if created and base is not None:
+    engine = open_engine(database.resolve())
+    if base is not None:
         call_store(engine, set_base, base)
     return engine
 
 
+def run_tool[**P, R](database: Path, function: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
+    kwargs.setdefault("engine", open_store(database))
+    if "settings" in signature(function).parameters:
+        kwargs.setdefault("settings", build_settings(database.resolve(), **read_chosen_settings()))
+    return function(*args, **kwargs)
+
+
 def survey_location(database: Path, location: str) -> Survey:
-    open_store(database)
     return run_tool(database, list_inventory, location)
 
 
 def find_database(store: Engine) -> Path:
-    return Path(url2pathname(urlsplit(str(store.url.database)).path))
+    return Path(str(store.url.database))
 
 
 def call_store[**P, R](
@@ -90,9 +101,9 @@ def call_store[**P, R](
         return function(connection, *args, **kwargs)
 
 
-def run_export(variables: Mapping[str, str], arguments: Sequence[str] = ()) -> subprocess.CompletedProcess[bytes]:
+def run_export(database: Path, variables: Mapping[str, str]) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        [sys.executable, "-m", "agent_skills_mcp.atlas.export.command", *arguments],
+        [sys.executable, "-m", "agent_skills_mcp.atlas.export.command", str(database)],
         capture_output=True,
         check=False,
         env={**os.environ, **variables},
@@ -111,8 +122,9 @@ def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonVal
 
 def list_served_tools() -> dict[str, Tool]:
     async def list_tools() -> dict[str, Tool]:
-        async with Client(build_environment_server()) as client:
-            return {tool.name: tool for tool in await client.list_tools()}
+        with TemporaryDirectory() as folder:
+            async with Client(build_atlas_server(build_settings(Path(folder) / "atlas.sqlite3"))) as client:
+                return {tool.name: tool for tool in await client.list_tools()}
 
     return asyncio.run(list_tools())
 

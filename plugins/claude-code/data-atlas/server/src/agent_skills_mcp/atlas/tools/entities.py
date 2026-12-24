@@ -4,7 +4,7 @@ from typing import Annotated
 from pydantic import Field
 from sqlalchemy import Engine
 
-from agent_skills_mcp.atlas.deps import CallSettings, ReadingEngine, WritingEngine
+from agent_skills_mcp.atlas.deps import GetEngineDep, GetSettingsDep
 from agent_skills_mcp.atlas.entities import merges
 from agent_skills_mcp.atlas.entities.edits import edit_terms
 from agent_skills_mcp.atlas.entities.search import read_entities, read_mentions, search_names
@@ -12,12 +12,12 @@ from agent_skills_mcp.atlas.models.base import Results, Text
 from agent_skills_mcp.atlas.models.changes import build_worker_agent
 from agent_skills_mcp.atlas.models.entities import Found, Hit, Mentioned
 from agent_skills_mcp.atlas.models.ids import SentEntities, SentEntity
-from agent_skills_mcp.atlas.settings import RangeSearchSettings
+from agent_skills_mcp.atlas.settings import Settings
 
 
 def get_entities(
     entities: SentEntities,
-    engine: Engine = ReadingEngine,
+    engine: Engine = GetEngineDep,
 ) -> Results[Found]:
     """
     Return the label, the description and the aliases of each entity.
@@ -29,8 +29,8 @@ def get_entities(
 
 def search_entities(
     search: Annotated[Text, Field(description="the name to look for")],
-    settings: RangeSearchSettings = CallSettings,
-    engine: Engine = ReadingEngine,
+    settings: Settings = GetSettingsDep,
+    engine: Engine = GetEngineDep,
 ) -> Results[Hit]:
     """
     Find entities by name.
@@ -46,7 +46,7 @@ def search_entities(
 
 def get_mentions(
     entities: SentEntities,
-    engine: Engine = ReadingEngine,
+    engine: Engine = GetEngineDep,
 ) -> Results[Mentioned]:
     """
     List each place where the entities are mentioned.
@@ -60,7 +60,7 @@ def get_mentions(
 
 def merge_entities(
     entities: Annotated[list[SentEntity], Field(min_length=2, description="ids of different entities")],
-    engine: Engine = WritingEngine,
+    engine: Engine = GetEngineDep,
 ) -> Found:
     """
     Merge entities that are the same thing.
@@ -83,7 +83,7 @@ def edit_entity(
     aliases: Annotated[
         list[Text] | None, Field(description="aliases to add.\nThe entity keeps the ones it has.")
     ] = None,
-    engine: Engine = WritingEngine,
+    engine: Engine = GetEngineDep,
 ) -> Found:
     """
     Change the label or the description of an entity, or add aliases.

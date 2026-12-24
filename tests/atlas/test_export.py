@@ -62,14 +62,13 @@ def read_facts(graph: Graph, base: str, node: URIRef) -> dict[Property, Fact]:
 
 
 @pytest.mark.parametrize("base", ["urn:test:"])
-@pytest.mark.parametrize("variable", ["DATA_ATLAS_DATABASE"])
 @pytest.mark.parametrize(
     ("folder", "name", "text", "reason"),
     [("d", "a.py", "text", Reason.SOURCE), ("a b/c", "é.md", "more text", Reason.TEST_DATA)],
     ids=["one-folder", "two-folders-and-a-space"],
 )
 def test_the_export_command_writes_every_fact_of_a_file(
-    tmp_path: Path, base: str, variable: str, folder: str, name: str, text: str, reason: Reason
+    tmp_path: Path, base: str, folder: str, name: str, text: str, reason: Reason
 ) -> None:
     """
     Arrange: a surveyed location with one file in a folder, and the file tagged.
@@ -82,7 +81,7 @@ def test_the_export_command_writes_every_fact_of_a_file(
     survey_location(database, str(location))
     run_tool(database, tag_inventory, str(location), [Tag(entry=f"{folder}/{name}", reason=reason)])
 
-    done = run_export({variable: str(database)})
+    done = run_export(database, {})
 
     graph = Graph().parse(data=done.stdout, format="turtle")
     file = location / folder / name

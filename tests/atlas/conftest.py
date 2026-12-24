@@ -9,22 +9,7 @@ from pathlib import Path
 import pytest
 import time_machine
 
-from agent_skills_mcp.atlas.database import revisions
-from agent_skills_mcp.atlas.settings import RangeSettings, SearchSettings, get_variable_name
-from agent_skills_mcp.models.settings import UserSettings
-
 from .folding import fold_disk
-from .later import read_revisions_in, write_later_revision
-
-
-@pytest.fixture(scope="package", autouse=True)
-def set_default_variables() -> Generator[None]:
-    defaults = UserSettings().model_dump()
-    with pytest.MonkeyPatch.context() as environment:
-        for field in {*RangeSettings.model_fields, *SearchSettings.model_fields}:
-            if (name := f"atlas_{field}") in defaults:
-                environment.setenv(get_variable_name(field), str(defaults[name]))
-        yield
 
 
 @pytest.fixture(name="clock")
@@ -73,18 +58,3 @@ def build_folded_path(user_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Give a folder on a disk that ignores letter case and Unicode forms, as most Macs have."""
     fold_disk(user_path.resolve(), monkeypatch)
     return user_path.resolve()
-
-
-@pytest.fixture(name="release_revision")
-def build_release_revision(tmp_path_factory: pytest.TempPathFactory) -> Generator[Callable[..., Path]]:
-    """Give Data Atlas one more revision, as a later version has. It runs the statements after it changes a table."""
-    folder = tmp_path_factory.mktemp("later")
-    with pytest.MonkeyPatch.context() as patched:
-
-        def release(*statements: str) -> Path:
-            write_later_revision(folder, statements)
-            read_revisions_in(patched, folder)
-            return folder
-
-        yield release
-    revisions.read_scripts.cache_clear()
