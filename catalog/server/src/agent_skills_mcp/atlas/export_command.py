@@ -1,7 +1,7 @@
 import sys
 
 from agent_skills_mcp.atlas.db import BrokenKey, DatabaseFailure
-from agent_skills_mcp.atlas.export import build_graph
+from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.opening import NoDatabase, UnknownRevision
 from agent_skills_mcp.atlas.ownership import ForeignDatabase
 from agent_skills_mcp.atlas.refusals import explain_settings
