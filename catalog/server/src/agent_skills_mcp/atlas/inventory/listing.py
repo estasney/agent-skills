@@ -4,12 +4,9 @@ import stat
 from collections.abc import Sequence
 from pathlib import Path
 
-from sqlalchemy import Connection, delete, insert, select
-
-from agent_skills_mcp.atlas import git, orm
-from agent_skills_mcp.atlas.db import execute_each
-from agent_skills_mcp.atlas.disk import find_disk_paths, list_shadowed
-from agent_skills_mcp.atlas.records import Closed
+from agent_skills_mcp.atlas import git
+from agent_skills_mcp.atlas.inventory.disk import find_disk_paths, is_present, list_shadowed
+from agent_skills_mcp.atlas.models.base import Closed
 from agent_skills_mcp.models.base import expand_home
 
 
@@ -37,8 +34,9 @@ class Walked(Closed):
 
 
 class Entries(Closed):
-    entries: list[str]
-    unopened: list[str]
+    files: list[Path]
+    unopened: list[Path]
+    repositories: frozenset[Path]
 
 
 def resolve_location(location: Path) -> Path:
@@ -50,16 +48,6 @@ def list_database_files(database: Path) -> frozenset[Path]:
     return frozenset(
         {database, *(database.with_name(database.name + suffix) for suffix in ("-wal", "-shm", "-journal"))}
     )
-
-
-def is_present(path: Path) -> bool:
-    try:
-        mode = path.lstat().st_mode
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    except OSError:
-        return True
-    return stat.S_ISREG(mode) or stat.S_ISLNK(mode)
 
 
 def walk_folders(root: Path, skipped: frozenset[Path]) -> Walked:
@@ -146,17 +134,16 @@ def list_folder_entries(root: Path, own: frozenset[Path]) -> Entries:
     hidden = {*list_closed_repositories(walked.folders), *list_closed_rules(walked.folders)}
     closed = {*walked.closed, *(each if each in walked.folders else each.parent for each in hidden)}
     outer = {folder for folder in closed if closed.isdisjoint(folder.parents)}
-    present = {
-        entry: path
+    present = [
+        path
         for entry in sorted(listing.files)
         if closed.isdisjoint((path := root / entry).parents) and path not in own and is_present(path)
-    }
-    shadowed = list_shadowed(list(present.values()))
+    ]
+    shadowed = list_shadowed(present)
     return Entries(
-        entries=[entry for entry, path in present.items() if path not in shadowed],
-        unopened=sorted(
-            each.relative_to(root).as_posix() for each in outer | {each for each in hidden if each.parent in outer}
-        ),
+        files=[path for path in present if path not in shadowed],
+        unopened=[*outer, *(each for each in hidden if each.parent in outer)],
+        repositories=listing.repositories,
     )
 
 
@@ -168,31 +155,6 @@ def list_entries(root: Path, database: Path) -> Entries:
         case False if root in own:
             raise DatabaseLocation(root)
         case False if root.is_file():
-            return Entries(entries=["."], unopened=[])
+            return Entries(files=[root], unopened=[], repositories=frozenset())
         case _:
             raise NoLocation(root)
-
-
-def record_listing(connection: Connection, root: Path, listed: list[str], unopened: list[str]) -> None:
-    connection.execute(
-        insert(orm.LatestListing).prefix_with("OR REPLACE"),
-        {"location": root.as_uri(), "entries": listed},
-    )
-    connection.execute(delete(orm.Unopened).where(orm.Unopened.location == root.as_uri()))
-    execute_each(connection, insert(orm.Unopened), [{"location": root.as_uri(), "path": path} for path in unopened])
-
-
-def read_latest_listing(connection: Connection, root: Path) -> set[str] | None:
-    match connection.scalar(select(orm.LatestListing.entries).where(orm.LatestListing.location == root.as_uri())):
-        case None:
-            return None
-        case found:
-            return set(found)
-
-
-def read_unopened(connection: Connection, root: Path) -> list[str]:
-    return list(
-        connection.scalars(
-            select(orm.Unopened.path).where(orm.Unopened.location == root.as_uri()).order_by(orm.Unopened.path)
-        )
-    )

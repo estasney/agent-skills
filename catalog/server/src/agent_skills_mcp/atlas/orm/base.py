@@ -1,14 +1,15 @@
-from typing import override
+from typing import ClassVar, TypeAliasType, override
 
 from pydantic import TypeAdapter
-from sqlalchemy import Dialect, Text, TypeDecorator
+from sqlalchemy import REAL, Dialect, Text, TypeDecorator
+from sqlalchemy.orm import DeclarativeBase
 
 
 class JSONSQLAdapter[T](TypeDecorator[T]):
     impl = Text
     cache_ok = True
 
-    def __init__(self, py_type: type[T]) -> None:
+    def __init__(self, py_type: type[T] | TypeAliasType) -> None:
         super().__init__()
         self.py_type = py_type
         self.adapter: TypeAdapter[T] = TypeAdapter(py_type)
@@ -24,3 +25,12 @@ class JSONSQLAdapter[T](TypeDecorator[T]):
         if value is None:
             return None
         return self.adapter.validate_json(value)
+
+
+class Base(DeclarativeBase):
+    __table_args__: ClassVar = {"sqlite_strict": True}
+    type_annotation_map: ClassVar = {str: Text, float: REAL}
+
+
+class SearchBase(DeclarativeBase):
+    type_annotation_map: ClassVar = {str: Text, float: REAL}

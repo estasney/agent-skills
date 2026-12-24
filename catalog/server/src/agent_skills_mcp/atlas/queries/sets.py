@@ -1,6 +1,6 @@
 from sqlalchemy import Select, bindparam, func, select
 
-from agent_skills_mcp.atlas.columns import JSONSQLAdapter
+from agent_skills_mcp.atlas.orm.base import JSONSQLAdapter
 
 
 def build_set[T: (str, int)](name: str, kind: type[T]) -> Select[T]:

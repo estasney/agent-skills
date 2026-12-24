@@ -1,8 +1,51 @@
+import hashlib
 import os
+import stat
 from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
-from agent_skills_mcp.atlas.names import normalize
+from agent_skills_mcp.atlas.entities.names import normalize
+from agent_skills_mcp.atlas.models.inventory import State
+
+
+@dataclass(frozen=True)
+class Content:
+    hash: str
+    text: str | None
+
+
+def decode_text(data: bytes) -> str | None:
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def read_file(path: Path) -> Content | Literal[State.MISSING, State.UNREADABLE]:
+    try:
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            return Content(hash=hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest(), text=None)
+        if not stat.S_ISREG(mode):
+            return State.MISSING
+        data = path.read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return State.MISSING
+    except OSError:
+        return State.UNREADABLE
+    return Content(hash=hashlib.sha256(data).hexdigest(), text=decode_text(data))
+
+
+def is_present(path: Path) -> bool:
+    try:
+        mode = path.lstat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return stat.S_ISREG(mode) or stat.S_ISLNK(mode)
 
 
 def list_disk_names(folder: Path) -> dict[str, list[str]] | None:
