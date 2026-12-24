@@ -1,0 +1,267 @@
+from pathlib import Path
+
+import pytest
+from sqlalchemy import Engine, select
+
+from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.entities.names import split_trigrams
+from agent_skills_mcp.atlas.entities.search import search_names
+from agent_skills_mcp.atlas.tools.entities import edit_entity
+from agent_skills_mcp.models.settings import UserSettings
+
+from .reads import search_candidates
+from .tools import call_store, limit_candidates, run_tool
+from .writes import create_entity, create_named_entities, create_store, write_merge
+
+
+def read_index(store: Engine, entity: int) -> list[tuple[str | int, ...]]:
+    with store.begin() as connection:
+        return [
+            tuple(row)
+            for row in connection.execute(
+                select(orm.Name.name, orm.Name.size, orm.Trigram.gram)
+                .join(orm.Trigram, orm.Trigram.name == orm.Name.id)
+                .where(orm.Name.entity == entity)
+                .order_by(orm.Name.name, orm.Trigram.gram)
+            )
+        ]
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        pytest.param("cat", {"  c", " ca", "cat", "at "}, id="word"),
+        pytest.param("foo bar", {"  f", " fo", "foo", "oo ", "  b", " ba", "bar", "ar "}, id="two-words"),
+        pytest.param("foo|bar", {"  f", " fo", "foo", "oo ", "  b", " ba", "bar", "ar "}, id="other-separator"),
+        pytest.param("a", {"  a", " a "}, id="one-letter"),
+        pytest.param("cat cat", {"  c", " ca", "cat", "at "}, id="repeated-word"),
+        pytest.param("--", set[str](), id="no-word"),
+    ],
+)
+def test_grams_are_those_of_pg_trgm(key: str, expected: set[str]) -> None:
+    """
+    Arrange: a normalized name.
+    Act: take its trigrams.
+    Assert: they are the set that show_trgm of PostgreSQL's pg_trgm gives.
+    """
+    assert split_trigrams(key) == expected
+
+
+@pytest.mark.parametrize(
+    ("sent", "label"),
+    [
+        ("statuses", "status"),
+        ("buses", "bus"),
+        ("analyses", "analysis"),
+        ("custmoer", "customer"),
+        ("orderStatuses", "OrderStatus"),
+        ("Kunden", "Kunde"),
+        ("заказы", "заказ"),
+    ],
+)
+@pytest.mark.parametrize("other", ["ledger"])
+@pytest.mark.parametrize("limit", [10])
+def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: str, limit: int) -> None:
+    """
+    Arrange: an entity with a name similar to the search, and one with a name that is not.
+    Act: search, and look up candidates.
+    Assert: both give only the entity with the similar name.
+    """
+    store = create_store(tmp_path).get_engine()
+    entity = create_entity(store, label, label, [])
+    create_entity(store, other, other, [])
+
+    result = call_store(store, search_names, limit_candidates(limit), sent)
+
+    assert [(each.id, each.match) for each in result] == [(entity, label)]
+    assert [each.id for each in call_store(store, search_candidates, sent, limit_candidates(limit))] == [entity]
+
+
+@pytest.mark.parametrize(("label", "sent"), [("ledger", "invoice"), ("status", "--"), ("status", "ta")])
+@pytest.mark.parametrize("limit", [10])
+def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sent: str, limit: int) -> None:
+    """
+    Arrange: an entity whose name shares no trigram with the search and does not contain a word of it of three
+    characters or more.
+    Act: search.
+    Assert: nothing is found.
+    """
+    store = create_store(tmp_path).get_engine()
+    create_entity(store, label, label, [])
+
+    assert call_store(store, search_names, limit_candidates(limit), sent) == []
+
+
+@pytest.mark.parametrize(
+    ("threshold", "expected"),
+    [
+        pytest.param(0.3, ["status", "station"], id="default"),
+        pytest.param(0.6, ["status"], id="equal-to-the-similarity"),
+        pytest.param(0.61, list[str](), id="above-every-similarity"),
+    ],
+)
+@pytest.mark.parametrize(("labels", "sent"), [(["station", "status"], "statuses")])
+@pytest.mark.parametrize("limit", [10])
+def test_the_threshold_decides_what_is_similar(
+    tmp_path: Path,
+    threshold: float,
+    expected: list[str],
+    labels: list[str],
+    sent: str,
+    limit: int,
+) -> None:
+    """
+    Arrange: names that share 6 of 10 and 4 of 13 trigrams with the search, and a threshold.
+    Act: search.
+    Assert: the names whose similarity is at least the threshold come back, most similar first.
+    """
+    store = create_store(tmp_path).get_engine()
+    for label in labels:
+        create_entity(store, label, label, [])
+
+    result = call_store(store, search_names, limit_candidates(limit, trigram_threshold=threshold), sent)
+
+    assert [each.label for each in result] == expected
+
+
+@pytest.mark.parametrize(
+    "inside",
+    [
+        {
+            "salesorderheader": ["sales", "order", "header"],
+            "purchaseorderdetail": ["purchase", "order", "detail"],
+            "orderstatuscode": ["order", "status", "code"],
+            "customeraddresstype": ["customer", "address", "type"],
+            "productcategoryid": ["product", "category"],
+            "productsubcategory": ["product", "sub", "category"],
+            "employeedepartmenthistory": ["employee", "department", "history"],
+            "billofmaterials": ["bill", "materials"],
+            "shipmethodrate": ["ship", "method", "rate"],
+            "currencyexchangerate": ["currency", "exchange", "rate"],
+            "workorderrouting": ["work", "order", "routing"],
+            "creditcardnumber": ["credit", "card", "number"],
+            "lastmodifieddate": ["last", "modified", "date"],
+            "transactionhistoryarchive": ["transaction", "history", "archive"],
+        }
+    ],
+)
+@pytest.mark.parametrize("limit", [10])
+def test_a_word_inside_a_joined_name_finds_it(tmp_path: Path, inside: dict[str, list[str]], limit: int) -> None:
+    """
+    Arrange: an atlas of joined lowercase names.
+    Act: search for each word inside each name.
+    Assert: every search finds the name.
+    """
+    store = create_store(tmp_path).get_engine()
+    for label in inside:
+        create_entity(store, label, label, [])
+
+    missed = [
+        (word, label)
+        for label, words in inside.items()
+        for word in words
+        if label not in [each.label for each in call_store(store, search_names, limit_candidates(limit), word)]
+    ]
+
+    assert missed == []
+
+
+@pytest.mark.parametrize(
+    ("labels", "sent", "expected"),
+    [(["ordre", "salesorderheader", "purchaseorderdetail"], "order", {"salesorderheader", "purchaseorderdetail"})],
+)
+@pytest.mark.parametrize("limit", [10])
+def test_names_that_contain_the_search_come_before_similar_names(
+    tmp_path: Path, labels: list[str], sent: str, expected: set[str], limit: int
+) -> None:
+    """
+    Arrange: names that contain the search, below the threshold, and a name of a lower id that is more similar to it.
+    Act: search.
+    Assert: the names that contain the search come first, then the similar name.
+    """
+    store = create_store(tmp_path).get_engine()
+    for label in labels:
+        create_entity(store, label, label, [])
+
+    result = [each.label for each in call_store(store, search_names, limit_candidates(limit), sent)]
+
+    assert {*result[: len(expected)]} == expected
+    assert result[len(expected) :] == [labels[0]]
+
+
+@pytest.mark.parametrize("labels", [["statusx", "statusy"], ["statusy", "statusx"]])
+@pytest.mark.parametrize("sent", ["statuses"])
+@pytest.mark.parametrize("limit", [10])
+def test_equally_similar_names_come_lowest_id_first(tmp_path: Path, labels: list[str], sent: str, limit: int) -> None:
+    """
+    Arrange: names that are equally similar to the search.
+    Act: search.
+    Assert: they come back lowest id first.
+    """
+    store = create_store(tmp_path).get_engine()
+    ids = [create_entity(store, label, label, []) for label in labels]
+
+    assert [each.id for each in call_store(store, search_names, limit_candidates(limit), sent)] == ids
+
+
+@pytest.mark.parametrize(
+    ("names", "sent"), [(["cusp", "stomp", "omen", "merit"], "customer"), (["stomp", "tusk", "uses"], "statuses")]
+)
+@pytest.mark.parametrize("limit", [10])
+def test_trigrams_of_two_names_are_not_added_up(tmp_path: Path, names: list[str], sent: str, limit: int) -> None:
+    """
+    Arrange: an entity whose names together, but none alone, share enough trigrams with the search.
+    Act: search.
+    Assert: the entity is not found.
+    """
+    store = create_store(tmp_path).get_engine()
+    create_entity(store, names[0], names[0], names[1:])
+    wanted = split_trigrams(sent)
+    together = {gram for name in names for gram in split_trigrams(name)}
+
+    assert len(wanted & together) / len(wanted) >= UserSettings().atlas_trigram_threshold
+    assert call_store(store, search_names, limit_candidates(limit), sent) == []
+
+
+@pytest.mark.parametrize(("names", "sent"), [(["station", "status"], "statuses")])
+@pytest.mark.parametrize("limit", [10])
+def test_the_most_similar_name_of_an_entity_is_the_match(
+    tmp_path: Path, names: list[str], sent: str, limit: int
+) -> None:
+    """
+    Arrange: an entity with two names similar to the search.
+    Act: search.
+    Assert: the entity comes back once, with the more similar name.
+    """
+    store = create_store(tmp_path).get_engine()
+    entity = create_entity(store, names[0], names[0], names[1:])
+
+    assert [(each.id, each.match) for each in call_store(store, search_names, limit_candidates(limit), sent)] == [
+        (entity, names[1])
+    ]
+
+
+@pytest.mark.parametrize(
+    ("names", "added", "other"),
+    [(["status", "state"], "station", ["ledger", "status"])],
+)
+def test_the_index_has_the_trigrams_of_every_name(
+    tmp_path: Path, names: list[str], added: str, other: list[str]
+) -> None:
+    """
+    Arrange: two entities with several names, one of them with a name that was added later.
+    Act: merge the entities.
+    Assert: the index of the kept entity has the trigrams of the names of both.
+    """
+    settings = create_store(tmp_path)
+    store = settings.get_engine()
+    kept, gone = create_named_entities(store, [(names[0], names[0], names[1:]), (other[0], other[0], other[1:])])
+    run_tool(settings, edit_entity, kept, aliases=[added])
+
+    write_merge(store, [kept, gone])
+
+    assert read_index(store, kept) == [
+        (name, len(split_trigrams(name)), gram)
+        for name in sorted({*names, added, *other})
+        for gram in sorted(split_trigrams(name))
+    ]

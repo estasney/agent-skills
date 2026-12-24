@@ -1,0 +1,51 @@
+import os
+import pwd
+import shutil
+import tempfile
+from collections.abc import Callable, Generator
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+import time_machine
+
+
+@pytest.fixture(name="clock")
+def create_clock() -> Generator[time_machine.Traveller]:
+    with time_machine.travel(datetime.now(UTC), tick=False) as traveller:
+        yield traveller
+
+
+@pytest.fixture(name="user_path")
+def drop_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Path]:
+    """Give a folder to a test that closes paths. Root opens every path, so the test runs as another user."""
+    if os.geteuid() != 0:
+        yield tmp_path
+        return
+    user = pwd.getpwnam("nobody")
+    folder = Path(tempfile.mkdtemp())
+    os.chown(folder, user.pw_uid, user.pw_gid)
+    monkeypatch.setenv("PATH", os.defpath)
+    monkeypatch.setenv("HOME", str(folder))
+    os.setresuid(user.pw_uid, user.pw_uid, 0)
+    try:
+        yield folder
+    finally:
+        os.setresuid(0, 0, 0)
+        shutil.rmtree(folder)
+
+
+@pytest.fixture(name="close_path")
+def build_close_path(user_path: Path) -> Generator[Callable[[Path], Callable[[], None]]]:
+    """Close a path. The answer opens it again, and the end of the test opens every path."""
+    closed: list[tuple[Path, int]] = []
+
+    def close(path: Path) -> Callable[[], None]:
+        mode = path.stat().st_mode
+        closed.append((path, mode))
+        path.chmod(0)
+        return lambda: path.chmod(mode)
+
+    yield close
+    for path, mode in closed:
+        path.chmod(mode)

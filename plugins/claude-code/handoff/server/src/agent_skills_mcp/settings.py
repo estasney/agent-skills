@@ -1,6 +1,7 @@
 import os
 from collections.abc import Mapping
 from enum import StrEnum
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -8,6 +9,7 @@ from platformdirs import user_data_dir
 from pydantic import ConfigDict, Field, PositiveInt
 from pydantic_settings import (
     BaseSettings,
+    CliApp,
     PydanticBaseSettingsSource,
     PyprojectTomlConfigSettingsSource,
     SettingsConfigDict,
@@ -27,6 +29,7 @@ def default_data_dir() -> Path:
 class ToolGroup(StrEnum):
     """Tools that a plugin can turn on. `get_settings` is always on."""
 
+    atlas = "atlas"
     handoffs = "handoffs"
     vexicon = "vexicon"
 
@@ -56,8 +59,8 @@ class ResultLimit(Model):
 
     def value(self) -> int:
         """The live value of `variable` if it is set to a positive whole number, else the documented default."""
-        match self.variable and os.environ.get(self.variable, "").strip():
-            case str() as text if text.isdigit() and int(text) > 0:
+        match os.environ.get(self.variable) if self.variable else None:
+            case str() as text if text.strip().isdigit() and int(text) > 0:
                 return int(text)
             case _:
                 return self.default
@@ -70,13 +73,16 @@ class ServerSettings(BaseSettings):
         env_prefix="AGENT_SKILLS_",
         env_nested_delimiter="__",
         env_ignore_empty=True,
+        cli_kebab_case=True,
         extra="ignore",
         pyproject_toml_table_header=("tool", "agent-skills-mcp"),
     )
 
     data_dir: Path = Field(default_factory=default_data_dir)
     vexicon_requirement: str | None = None
-    tool_groups: frozenset[ToolGroup] = frozenset(ToolGroup)
+    tool_groups: frozenset[ToolGroup] = Field(
+        default=frozenset(ToolGroup), description="Tool groups to serve, separated by commas."
+    )
     user_settings: UserSettings | None = None
     result_limits: tuple[ResultLimit, ...] = Field(
         default=(),
@@ -101,6 +107,14 @@ class ServerSettings(BaseSettings):
 
     def current_user_settings(self) -> UserSettings:
         return self.user_settings or load_user_settings(self.settings_file)
+
+    def find_atlas_database(self, user: UserSettings) -> Path:
+        return (self.data_dir / Path(user.atlas_database).expanduser()).resolve()
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> ServerSettings:
+    return CliApp.run(ServerSettings)
 
 
 def load_user_settings(path: Path) -> UserSettings:

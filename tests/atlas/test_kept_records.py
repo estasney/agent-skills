@@ -1,0 +1,245 @@
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from sqlalchemy import Connection, select
+
+from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.models.inventory import Checked, Reason, State, Tag
+from agent_skills_mcp.atlas.settings import Settings
+from agent_skills_mcp.atlas.tools.entities import edit_entity, get_mentions, merge_entities, search_entities
+from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, resolve, revise
+from agent_skills_mcp.atlas.tools.inventory import tag_inventory
+
+from .files import create_location, run_git, survey_files, write_files
+from .ranges import build_create, build_match, create_mentioned_entities, lease_every_range, lease_next_range
+from .reads import Filed, list_aliases, read_inventory
+from .tools import call_store, run_tool, survey_location
+from .writes import create_entities, create_store, end_leases
+
+
+def list_texts(settings: Settings) -> list[str]:
+    return [each.text for each in lease_every_range(settings)]
+
+
+def select_states(connection: Connection) -> dict[str, State | None]:
+    return dict(connection.execute(select(orm.File.path, orm.File.state)).all())
+
+
+def read_state(settings: Settings, path: Path) -> State | None:
+    return call_store(settings.get_engine(), select_states)[str(path.absolute())]
+
+
+@pytest.mark.parametrize(
+    ("name", "contents"), [pytest.param("x.txt", ["first ledger\n", "second\n", "third\n"], id="edited-twice")]
+)
+def test_an_edited_file_is_read_again_after_each_unfinished_lease(
+    tmp_path: Path, name: str, contents: list[str]
+) -> None:
+    """
+    Arrange: a file that is edited and surveyed again two times, each time after a lease on it ended unfinished.
+    Act: lease every range.
+    Assert: each lease had the text of its survey, and nothing else is open or counted as changed.
+    """
+    settings, location = create_location(tmp_path, {})
+    read: list[list[str]] = []
+    for content in contents:
+        write_files(location, {name: content})
+        survey_location(settings, str(location))
+        read.append(list_texts(settings))
+        end_leases(settings)
+
+    counts = run_tool(settings, count_ranges)
+
+    assert read == [[content] for content in contents]
+    assert (counts.not_leased, counts.files_changed) == (1, 0)
+
+
+@pytest.mark.parametrize("order", [("r", "."), (".", "r")], ids=["inner-first", "outer-first"])
+@pytest.mark.parametrize(("outer", "inner"), [({"a.txt": "outer"}, {"b.txt": "inner"})])
+def test_a_survey_leaves_the_files_of_a_repository_that_git_did_not_enter(
+    tmp_path: Path, order: tuple[str, str], outer: dict[str, str], inner: dict[str, str]
+) -> None:
+    """
+    Arrange: a git repository inside another one.
+    Act: survey both, in either order.
+    Assert: the files of both are leased.
+    """
+    settings, location = create_location(tmp_path, outer)
+    write_files(location / max(order), inner)
+    for each in order:
+        run_git(location / each, "init", "-q")
+
+    for each in order:
+        survey_location(settings, str(location / each))
+
+    assert sorted(list_texts(settings)) == sorted([*outer.values(), *inner.values()])
+
+
+@pytest.mark.parametrize("contents", [{"a.txt": "a", "c/.gitignore": "*.log\n", "c/b.txt": "b"}])
+@pytest.mark.parametrize("closed", ["c"])
+@pytest.mark.parametrize("file", ["c/b.txt"])
+def test_a_known_file_in_a_closed_folder_is_unreadable(
+    user_path: Path, close_path: Callable[[Path], Callable[[], None]], contents: dict[str, str], closed: str, file: str
+) -> None:
+    """
+    Arrange: a surveyed folder, then a folder in it closed.
+    Act: survey again.
+    Assert: the known file below it is unreadable, and the count names it.
+    """
+    settings, location = survey_files(user_path, contents)
+    close_path(location / closed)
+
+    survey_location(settings, str(location))
+
+    found = call_store(settings.get_engine(), select_states)
+    assert found[str(location.resolve() / file)] == State.UNREADABLE
+    assert run_tool(settings, count_ranges).files_unreadable == list(found.values()).count(State.UNREADABLE)
+
+
+@pytest.mark.parametrize(
+    ("text", "label", "descriptions"), [("see ledger\n", "ledger", ["a first guess", "a table of postings"])]
+)
+def test_the_entity_of_a_lost_lease_is_not_found_after_the_next_decision(
+    tmp_path: Path, text: str, label: str, descriptions: list[str]
+) -> None:
+    """
+    Arrange: a range at stage resolve.
+    Act: under one lease after the other, create an entity for its item.
+    Assert: a search finds only the last one.
+    """
+    settings, _ = survey_files(tmp_path, {f"{label}s.txt": text})
+    leased = lease_next_range(settings)
+    [item] = run_tool(settings, mark, leased.range, [f"text={label}"]).result
+    run_tool(settings, commit, leased.range)
+    for description in descriptions:
+        end_leases(settings)
+        leased = lease_next_range(settings)
+        run_tool(settings, resolve, leased.range, [build_create(item.id, label, description)])
+
+    found = run_tool(settings, search_entities, label).result
+
+    assert [each.description for each in found] == descriptions[-1:]
+
+
+@pytest.mark.parametrize(
+    ("kept", "gone"), [(("ledger", "table of postings"), ("stock", "table of goods"))], ids=["two-tables"]
+)
+def test_a_kept_entity_can_take_the_terms_of_the_merged_one(
+    tmp_path: Path, kept: tuple[str, str], gone: tuple[str, str]
+) -> None:
+    """
+    Arrange: two entities, merged.
+    Act: give the kept one the label and the description that the other one had.
+    Assert: it has them.
+    """
+    settings = create_store(tmp_path)
+    ids = create_entities(settings.get_engine(), [kept, gone])
+    run_tool(settings, merge_entities, ids)
+
+    found = run_tool(settings, edit_entity, ids[0], label=gone[0], description=gone[1])
+
+    assert (found.id, found.label, found.description) == (ids[0], *gone)
+
+
+@pytest.mark.parametrize(
+    ("entities", "aliases"),
+    [
+        ([("stock", "goods"), ("ledger", "table of postings"), ("ledger", "book")], ["ledger"]),
+        ([("ledger", "goods"), ("ledger", "table of postings"), ("ledger", "book")], []),
+    ],
+    ids=["two-share-a-name", "all-share-a-name"],
+)
+def test_entities_with_the_same_name_merge_in_one_call(
+    tmp_path: Path, entities: list[tuple[str, str]], aliases: list[str]
+) -> None:
+    """
+    Arrange: three entities. Some have the same name.
+    Act: merge them in one call.
+    Assert: the kept entity has each name once.
+    """
+    settings = create_store(tmp_path)
+    ids = create_entities(settings.get_engine(), entities)
+
+    found = run_tool(settings, merge_entities, ids)
+
+    assert (found.id, found.aliases) == (ids[0], aliases)
+    assert call_store(settings.get_engine(), list_aliases, ids[0]) == aliases
+
+
+@pytest.mark.parametrize("names", [["ledger", "stock", "orders"]])
+@pytest.mark.parametrize("description", ["a table"])
+def test_a_match_on_the_oldest_id_of_a_merged_chain_lands_on_the_last_target(
+    tmp_path: Path, names: list[str], description: str
+) -> None:
+    """
+    Arrange: a finished file with three entities, merged one after another into a lower id.
+    Act: revise a mention with the id that was merged first.
+    Assert: the decision and every mention stand on the entity that is left.
+    """
+    settings, _ = survey_files(tmp_path, {"names.txt": " ".join(names)})
+    items, [lowest, middle, first] = create_mentioned_entities(settings, [(name, description) for name in names])
+    run_tool(settings, merge_entities, [middle, first])
+    run_tool(settings, merge_entities, [lowest, middle])
+
+    [decided] = run_tool(settings, revise, [build_match(items[-1], first)]).result
+
+    assert (decided.entity, decided.redirected_from) == (lowest, first)
+    assert sorted(each.quote for each in run_tool(settings, get_mentions, [lowest]).result) == sorted(names)
+
+
+@pytest.mark.parametrize(("contents", "gone", "reason"), [({"x.txt": "x", "y.txt": "y"}, "x.txt", Reason.DOC)])
+def test_a_reason_for_a_file_that_a_lease_found_missing_is_stored(
+    tmp_path: Path, contents: dict[str, str], gone: str, reason: Reason
+) -> None:
+    """
+    Arrange: a surveyed folder. One file is deleted, and then every range is leased.
+    Act: send the reason of the deleted file.
+    Assert: it is stored, and only the other file is asked for.
+    """
+    settings, location = survey_files(tmp_path, contents)
+    (location / gone).unlink()
+    lease_every_range(settings)
+    rest = sorted(contents.keys() - {gone})
+
+    checked = run_tool(settings, tag_inventory, str(location), [Tag(entry=gone, reason=reason)])
+
+    assert checked == Checked(done=False, missing=rest, extra=[], repeated=[], unopened=[])
+    assert Filed(entry=gone, reason=reason) in read_inventory(settings, location)
+
+
+@pytest.mark.parametrize(("name", "inside", "text"), [("x", "x/y.txt", "text")])
+def test_a_folder_that_becomes_a_file_is_leased(tmp_path: Path, name: str, inside: str, text: str) -> None:
+    """
+    Arrange: a surveyed folder in a location, and then a file in its place.
+    Act: survey again.
+    Assert: the file is listed and leased, and the file that was in the folder is missing.
+    """
+    settings, location = survey_files(tmp_path, {inside: inside})
+    (location / inside).unlink()
+    (location / name).rmdir()
+    write_files(location, {name: text})
+
+    survey_location(settings, str(location))
+
+    assert list_texts(settings) == [text]
+    assert (read_state(settings, location / name), read_state(settings, location / inside)) == (
+        State.LISTED,
+        State.MISSING,
+    )
+
+
+@pytest.mark.parametrize(("folder", "file"), [("x", "x/y.txt")])
+def test_a_deleted_folder_has_no_state(tmp_path: Path, folder: str, file: str) -> None:
+    """
+    Arrange: a surveyed folder in a location, and then the folder deleted.
+    Act: survey again.
+    Assert: its file is missing, and the folder itself has no state.
+    """
+    settings, location = survey_files(tmp_path, {file: file})
+    (location / file).unlink()
+    (location / folder).rmdir()
+
+    survey_location(settings, str(location))
+
+    assert (read_state(settings, location / folder), read_state(settings, location / file)) == (None, State.MISSING)

@@ -22,6 +22,7 @@ copilot plugin marketplace add estasney/agent-skills
 
 | Plugin | Skills | MCP server | Claude Code | Copilot CLI |
 | --- | --- | --- | --- | --- |
+| data-atlas | data-atlas, data-atlas-ask | yes | yes | yes |
 | handoff | handoff, read-handoff | yes | yes | yes |
 | jb-db-parser | jb-db-parser | no | yes | yes |
 | lessons | import, learn | yes, with vexicon | yes | yes |
@@ -30,6 +31,8 @@ copilot plugin marketplace add estasney/agent-skills
 A plugin with an MCP server bundles its own copy of the shared server, started with only that plugin's tool groups. Every copy reads the same data directory and settings file.
 
 Handoffs are stored by the handoff plugin's MCP server in one directory that both harnesses share: `$AGENT_SKILLS_DATA_DIR/handoffs`, else the platform's user data directory.
+
+The data-atlas plugin extracts RDF data from your documents. Its [README](catalog/server/src/agent_skills_mcp/atlas/README.md) says how it works.
 
 ## Build
 
@@ -56,4 +59,13 @@ device: auto  # auto, cpu or cuda
 
 The lessons plugin's server mounts the [vexicon](https://pypi.org/project/vexicon/) knowledge store, with its databases in `vexicon/` in the same data directory, unless `vexicon: false`. The server starts the pinned vexicon release with `uvx`. The first start downloads it, and later starts use the uv cache. In each plugin with a server, a session-start hook installs the server environment with `uv sync`.
 
-The `get_settings` tool shows the values in use and, where the server reads it, the file's path.
+The data-atlas plugin reads `settings.yaml` in both harnesses, and its `update_settings` tool changes these keys. A change counts after the server starts again.
+
+```yaml
+atlas_database: data-atlas.sqlite3  # a relative path starts at the data directory
+atlas_range_max: 20000  # most code points of file text in one range
+atlas_lease_seconds: 600  # how long a range stays held after each successful call
+atlas_trigram_threshold: 0.3  # lowest similarity for a similar name in search
+```
+
+The `get_settings` tool shows the settings and, where the server reads it, the file's path. A server uses a changed setting after its next start.

@@ -11,10 +11,13 @@ skillbump = "skillbuild.bump:main"
 
 [dependency-groups]
 dev = [
+    "ast-grep-cli>=0.51.4,<0.52.0",
     "basedpyright>=1.40.2",
     "check-jsonschema>=0.40.0,<0.41.0",
+    "hypothesis>=6",
     "pytest>=8",
     "ruff>=0.17.6",
+    "time-machine>=3.6.0,<4.0.0",
 ]
 
 [build-system]

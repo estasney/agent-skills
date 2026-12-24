@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, PositiveInt
 
 from agent_skills_mcp.models.base import Model
 
@@ -27,6 +27,32 @@ class UserSettings(Model):
     vexicon: bool = Field(
         default=True, title="Vexicon", description="Mount the vexicon knowledge store. Takes effect on restart."
     )
+    atlas_database: str = Field(
+        default="data-atlas.sqlite3",
+        title="Atlas database",
+        description="Data Atlas database file. A relative path is relative to the data directory. "
+        "The folder must exist. Takes effect on restart.",
+    )
+    atlas_range_max: PositiveInt = Field(
+        default=20_000,
+        title="Atlas range size",
+        description="Most code points of file text in one Data Atlas range. A file already cut into ranges keeps them. "
+        "Takes effect on restart.",
+    )
+    atlas_lease_seconds: PositiveInt = Field(
+        default=600,
+        title="Atlas lease time",
+        description="Seconds that a Data Atlas range stays held after each successful call on it. "
+        "Takes effect on restart.",
+    )
+    atlas_trigram_threshold: float = Field(
+        default=0.3,
+        gt=0,
+        le=1,
+        title="Atlas trigram threshold",
+        description="Lowest trigram similarity, above 0 and at most 1, at which Data Atlas search gives a similar "
+        "name. A higher value gives fewer names. Takes effect on restart.",
+    )
 
 
 class VexiconPaths(Model):
@@ -43,3 +69,6 @@ class SettingsReport(Model):
     data_dir: str
     settings: UserSettings
     vexicon: VexiconPaths
+    atlas_database: str = Field(
+        description="Data Atlas database file of the settings. The server opens it when it starts."
+    )

@@ -1,4 +1,3 @@
-import argparse
 from collections.abc import Sequence
 from typing import assert_never
 
@@ -7,7 +6,7 @@ from fastmcp.tools import Tool
 
 from agent_skills_mcp.deps import build_server_lifespan
 from agent_skills_mcp.handoffs import HandoffStore
-from agent_skills_mcp.settings import ServerSettings, ToolGroup
+from agent_skills_mcp.settings import ServerSettings, ToolGroup, get_settings
 from agent_skills_mcp.tools.handoffs import HANDOFF_TOOLS
 from agent_skills_mcp.tools.settings import SETTINGS_FILE_TOOLS, SETTINGS_TOOLS
 from agent_skills_mcp.vexicon import (
@@ -34,13 +33,19 @@ def build_server(settings: ServerSettings) -> FastMCP:
             mcp.add_tool(tool.model_copy(update={"tags": {"agent-skills"}}))
 
     add_tools(SETTINGS_TOOLS)
+    if settings.user_settings is None and settings.tool_groups & {ToolGroup.atlas, ToolGroup.vexicon}:
+        add_tools(SETTINGS_FILE_TOOLS)
     for group in sorted(settings.tool_groups):
         match group:
+            case ToolGroup.atlas:
+                from agent_skills_mcp.atlas.server import build_atlas_server
+                from agent_skills_mcp.atlas.settings import build_settings
+
+                database = settings.find_atlas_database(user_settings)
+                mcp.mount(build_atlas_server(build_settings(database, user_settings)), namespace="atlas")
             case ToolGroup.handoffs:
                 add_tools(HANDOFF_TOOLS)
             case ToolGroup.vexicon:
-                if settings.user_settings is None:
-                    add_tools(SETTINGS_FILE_TOOLS)
                 if user_settings.vexicon and settings.vexicon_requirement:
                     command = build_vexicon_command(
                         settings.vexicon_requirement, vexicon_paths(settings), user_settings
@@ -55,12 +60,4 @@ def build_server(settings: ServerSettings) -> FastMCP:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="MCP server for the agent-skills plugins.")
-    parser.add_argument(
-        "--tool-groups",
-        type=lambda text: frozenset(ToolGroup(part) for part in text.split(",")),
-        help="comma-separated tool groups to serve: " + ", ".join(ToolGroup) + " (default: all)",
-    )
-    tool_groups: frozenset[ToolGroup] | None = parser.parse_args().tool_groups
-    settings = ServerSettings() if tool_groups is None else ServerSettings(tool_groups=tool_groups)
-    build_server(settings).run(transport="stdio", show_banner=False)
+    build_server(get_settings()).run(transport="stdio", show_banner=False)

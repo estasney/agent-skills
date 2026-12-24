@@ -1,0 +1,62 @@
+id: no-empty-default
+valid:
+  - 'def read(name: str | None = None): ...'
+  - 'def read(name: str = "main"): ...'
+  - |
+    class Reply:
+        output: str | None = None
+  - |
+    class Reply:
+        kind: str = "text"
+  - 'name = Field(default=None)'
+  - 'name = Field(default_factory=list)'
+  - 'name = sent or "main"'
+  - 'name = sent and ""'
+  - 'name = held.get(key)'
+  - 'name = held.get("")'
+  - 'text = "".join(parts)'
+  - 'text = quote(term, safe="")'
+  - 'found = text == ""'
+  - 'limits = f" with {bounds}" if bounds else ""'
+  - 'limit = f" with {bound}" if bound is not None else ""'
+  - 'limit = "" if bound is None else f" with {bound}"'
+  - 'name = sent if sent else "main"'
+  - |
+    def read():
+        return None
+invalid:
+  - 'def read(name=""): ...'
+  - 'def read(name: str = ""): ...'
+  - "def read(name: str = ''): ..."
+  - 'def read(name: str = """"""): ...'
+  - 'def read(name: bytes = b""): ...'
+  - 'def read(name: str = str()): ...'
+  - 'read = lambda name="": name'
+  - |
+    class Reply:
+        output: str = ""
+  - |
+    class Reply:
+        output = ""
+  - 'name: str = ""'
+  - 'name = Field(default="")'
+  - 'name = field(default_factory=str)'
+  - 'name = Field(default_factory=lambda: "")'
+  - 'name = sent or ""'
+  - 'number = cursor.lastrowid or 0'
+  - 'name = held.get(key, "")'
+  - 'name = os.environ.get(key, "")'
+  - 'name = os.getenv(key, "")'
+  - 'name = getattr(part, "text", "")'
+  - 'name = next(names, "")'
+  - |
+    def read():
+        return ""
+  - 'name = sent if sent else ""'
+  - 'name = sent if sent is not None else ""'
+  - 'name = "" if sent is None else sent'
+  - 'name = "" if not sent else sent'
+  - "name = '' if sent is None else sent"
+  - 'name = "" if sent is None else sent.strip()'
+  - 'name = sent.strip() if sent is not None else ""'
+  - 'name = sent or ("")'

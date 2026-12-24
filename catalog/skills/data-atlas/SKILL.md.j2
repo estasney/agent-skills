@@ -1,0 +1,27 @@
+---
+name: data-atlas
+description: Extract RDF data from documents into Data Atlas. Use when the user asks to survey a folder or repository for Data Atlas or to find which things its files mention.
+{% if harness == "claude-code" %}
+allowed-tools: {{ tool_prefix }}atlas_list_inventory, {{ tool_prefix }}atlas_tag_inventory, {{ tool_prefix }}atlas_lease_range, {{ tool_prefix }}atlas_mark, {{ tool_prefix }}atlas_resolve, {{ tool_prefix }}atlas_commit, {{ tool_prefix }}atlas_revise, {{ tool_prefix }}atlas_count_ranges, {{ tool_prefix }}atlas_get_entities, {{ tool_prefix }}atlas_merge_entities, {{ tool_prefix }}atlas_edit_entity
+{% endif %}
+---
+
+## Survey
+
+1. Survey the location with `atlas_list_inventory`.
+2. Give each listed entry its reason with `atlas_tag_inventory`. Repeat until `done` is true.
+3. Name each path in `unopened` to the person. Data Atlas has nothing new from these paths until the person opens them and you survey the location again.
+
+## Workers
+
+You may start `{{ subagent | replace("{name}", "atlas-worker") }}` subagents with {{ subagent_tool }}. Each one marks and resolves names until no range is left. Its final line counts what it did.
+
+Call `atlas_count_ranges` before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
+
+Tell the person what failed when a worker cannot start or ends with an error. Do the same when it ends without its line of counts. Use one line for each worker. Then continue.
+
+Call `atlas_count_ranges` again after the workers end. Tell the person how much work is left. A later run picks up the work that a worker leaves behind.
+
+## Mark and resolve names
+
+{% include "partials/atlas-loop.md.j2" %}

@@ -1,0 +1,879 @@
+import re
+from collections.abc import Callable
+from datetime import timedelta
+from functools import partial
+from pathlib import Path
+
+import pytest
+from fastmcp import Client
+from fastmcp.client.transports import FastMCPTransport
+from pydantic import BaseModel, JsonValue, TypeAdapter
+from rdflib import RDF, Literal, URIRef
+from sqlalchemy import select
+from time_machine import Traveller
+
+from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
+from agent_skills_mcp.atlas.export.graph import build_graph
+from agent_skills_mcp.atlas.export.terms import Spaces
+from agent_skills_mcp.atlas.models.changes import WORKER_AGENT, Agent
+from agent_skills_mcp.atlas.models.extraction import Leased, Matched, Stage
+from agent_skills_mcp.atlas.models.ids import Letter
+from agent_skills_mcp.atlas.settings import Settings
+from agent_skills_mcp.atlas.tools.entities import get_entities, search_entities
+from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, resolve
+
+from .files import survey_files
+from .ranges import build_create, build_match, commit_once, lease_next_range, mark_once, resolve_nothing
+from .reads import find_candidates, list_items, read_base, select_changes
+from .tools import call_store, call_tool, run_tool, send_accepted, send_call, serve_together
+from .writes import create_entity, write_merge
+
+
+def mark_text(tmp_path: Path, text: str, directives: list[str]) -> tuple[Settings, Leased, list[int]]:
+    settings, _ = survey_files(tmp_path, {"f.txt": text.encode()})
+    leased = lease_next_range(settings)
+    found = [each.id for each in run_tool(settings, mark, leased.range, directives).result]
+    run_tool(settings, commit, leased.range)
+    return settings, leased, found
+
+
+def read_mentions(settings: Settings, entity: int) -> list[str]:
+    with settings.get_engine().begin() as connection:
+        return list(
+            connection.scalars(
+                select(orm.Mention.quote)
+                .join(orm.Item, orm.Item.id == orm.Mention.item)
+                .where(orm.Item.entity == entity)
+                .order_by(orm.Mention.start)
+            )
+        )
+
+
+def count_changes(settings: Settings, entity: int) -> int:
+    return len([each for each in call_store(settings.get_engine(), select_changes) if each.entity == entity])
+
+
+@pytest.mark.parametrize(
+    ("text", "directives", "quotes"),
+    [("cust_acct = CUST_ACCT\n", ["text=cust_acct", "text=CUST_ACCT"], ["CUST_ACCT", "cust_acct"])],
+)
+@pytest.mark.parametrize(("label", "description"), [("cust_acct", "table of customer accounts")])
+@pytest.mark.parametrize("later", [10_000.0])
+def test_a_range_whose_lease_ended_after_marking_is_leased_for_resolve(
+    tmp_path: Path,
+    clock: Traveller,
+    text: str,
+    directives: list[str],
+    quotes: list[str],
+    label: str,
+    description: str,
+    later: float,
+) -> None:
+    """
+    Arrange: a range whose mark stage is committed, an entity with the marked name, and the lease ended.
+    Act: ask for a range.
+    Assert: the same text comes back at stage resolve under a new R id, with its item, quotes and candidate.
+    """
+    settings, first, [item] = mark_text(tmp_path, text, directives)
+    entity = create_entity(settings.get_engine(), label, description, [])
+    clock.shift(timedelta(seconds=later))
+
+    result = lease_next_range(settings)
+
+    assert (result.stage, result.text, result.path) == (Stage.RESOLVE, first.text, first.path)
+    assert result.range != first.range
+    assert [(each.id, each.quotes) for each in result.items] == [(item, quotes)]
+    assert entity in [candidate.id for candidate in result.items[0].candidates]
+
+
+@pytest.mark.parametrize(("text", "first"), [("ab\ncd\n", "text=ab")])
+@pytest.mark.parametrize("limit", [3])
+@pytest.mark.parametrize("later", [10_000.0])
+@pytest.mark.parametrize("file", ["f.txt"])
+def test_a_range_waiting_for_resolve_is_leased_before_new_marking(
+    tmp_path: Path,
+    clock: Traveller,
+    text: str,
+    first: str,
+    limit: int,
+    later: float,
+    file: str,
+) -> None:
+    """
+    Arrange: a file of two ranges. The first range's mark stage is committed and its lease ended.
+    Act: ask for a range.
+    Assert: the first range comes back at stage resolve, before the second range is marked.
+    """
+    settings, _ = survey_files(tmp_path, {file: text.encode()}, range_max=limit)
+    leased = lease_next_range(settings)
+    run_tool(settings, mark, leased.range, [first])
+    run_tool(settings, commit, leased.range)
+    clock.shift(timedelta(seconds=later))
+
+    result = lease_next_range(settings)
+
+    assert (result.stage, result.text) == (Stage.RESOLVE, leased.text)
+
+
+@pytest.mark.parametrize(
+    ("text", "directives", "label", "expected"),
+    [
+        pytest.param(
+            "cust_acct = CUST_ACCT\n",
+            ["text=cust_acct", "text=CUST_ACCT"],
+            "cust_acct",
+            ["CUST_ACCT"],
+            id="new-spelling-becomes-alias",
+        ),
+        pytest.param(
+            "the customer\naccount\n",
+            ["text=customer%0Aaccount"],
+            "client",
+            ["customer\naccount"],
+            id="name-over-two-lines",
+        ),
+        pytest.param("ledger ledger\n", ["text=ledger,-%20", "text=%20-,ledger"], "ledger", [], id="label-not-alias"),
+    ],
+)
+@pytest.mark.parametrize("description", ["a database table"])
+def test_a_match_stores_the_mentions_and_new_spellings(
+    tmp_path: Path, text: str, directives: list[str], label: str, expected: list[str], description: str
+) -> None:
+    """
+    Arrange: a range at stage resolve with one item, and an entity whose label is one spelling of it.
+    Act: match the item to the entity.
+    Assert: each mention is stored on the entity, and each spelling other than the label becomes an alias.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, directives)
+    entity = create_entity(settings.get_engine(), label, description, [])
+
+    result = run_tool(settings, resolve, leased.range, [build_match(item, entity)])
+
+    assert [(each.item, each.entity) for each in result.decided] == [(item, entity)]
+    assert len(read_mentions(settings, entity)) == len(directives)
+    assert run_tool(settings, get_entities, [entity]).result[0].aliases == expected
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "descriptions"), [("ledger", ["table of postings", "list of postings"])])
+def test_a_match_on_a_merged_id_stores_on_the_kept_entity(
+    tmp_path: Path, text: str, directive: str, label: str, descriptions: list[str]
+) -> None:
+    """
+    Arrange: a range at stage resolve and two entities merged into the lower id.
+    Act: match the item to the higher, merged id.
+    Assert: the mention is stored on the kept entity, and the reply says which id was sent.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, [directive])
+    kept, gone = (create_entity(settings.get_engine(), label, each, []) for each in descriptions)
+    store = settings.get_engine()
+    write_merge(store, [kept, gone])
+
+    result = run_tool(settings, resolve, leased.range, [build_match(item, gone)])
+
+    assert [(each.entity, each.redirected_from) for each in result.decided] == [(kept, gone)]
+    assert read_mentions(settings, kept) == [directive.removeprefix("text=")]
+    assert read_mentions(settings, gone) == []
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "description", "sent"), [("ledger", "table of postings", "LEDGER")])
+def test_a_create_like_an_existing_entity_is_refused_with_its_id(
+    tmp_path: Path, text: str, directive: str, label: str, description: str, sent: str
+) -> None:
+    """
+    Arrange: a range at stage resolve and an entity with a label and description.
+    Act: create an entity for the item with the same label and description after normalization.
+    Assert: the call is refused, and the error gives the existing entity's id.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, [directive])
+    entity = create_entity(settings.get_engine(), label, description, [])
+
+    with pytest.raises(ItemsRefused) as refused:
+        run_tool(settings, resolve, leased.range, [build_create(item, sent, description)])
+
+    assert [each.wrong for each in refused.value.refusals.values()] == [
+        f"{Letter.ENTITY.format_id(entity)} already has this label and description"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "directives", "label", "aliases"),
+    [
+        pytest.param("orders and ORDERS\n", ["text=orders", "text=ORDERS"], "orders", ["ORDERS"], id="spelling-alias"),
+        pytest.param("orders\n", ["text=orders"], "order table", ["orders"], id="quote-alias"),
+    ],
+)
+@pytest.mark.parametrize("description", ["database table of orders"])
+def test_a_create_stores_the_entity_with_its_mentions(
+    tmp_path: Path, text: str, directives: list[str], label: str, aliases: list[str], description: str
+) -> None:
+    """
+    Arrange: a range at stage resolve with one item.
+    Act: create an entity for the item.
+    Assert: the new entity has the label, the description, each quote other than the label as alias, and the
+    mentions.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, directives)
+
+    [result] = run_tool(settings, resolve, leased.range, [build_create(item, label, description)]).decided
+
+    [found] = run_tool(settings, get_entities, [result.entity]).result
+    assert (found.label, found.description, found.aliases) == (label, description, aliases)
+    assert len(read_mentions(settings, result.entity)) == len(directives)
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "first", "second"), [("ledger", "table of postings", "book of accounts")])
+@pytest.mark.parametrize("changes", [(2, 2)])
+def test_a_new_decision_is_a_revision(
+    tmp_path: Path, text: str, directive: str, label: str, first: str, second: str, changes: tuple[int, int]
+) -> None:
+    """
+    Arrange: a range at stage resolve whose item is matched to one entity.
+    Act: match the item to another entity.
+    Assert: the mention moves to the second entity, and the change log of each entity has a change for it.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, [directive])
+    before, after = (
+        create_entity(settings.get_engine(), label, first, []),
+        create_entity(settings.get_engine(), label, second, []),
+    )
+    run_tool(settings, resolve, leased.range, [build_match(item, before)])
+
+    run_tool(settings, resolve, leased.range, [build_match(item, after)])
+
+    assert (read_mentions(settings, before), read_mentions(settings, after)) == ([], [directive.removeprefix("text=")])
+    assert (count_changes(settings, before), count_changes(settings, after)) == changes
+
+
+@pytest.mark.parametrize(("text", "directives"), [("cust_acct = CUST_ACCT\n", ["text=cust_acct", "text=CUST_ACCT"])])
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param(list[str](), ["CUST_ACCT", "cust_acct"], id="no-alias-before"),
+        pytest.param(["client"], ["CUST_ACCT", "client", "cust_acct"], id="alias-before"),
+    ],
+)
+@pytest.mark.parametrize(("label", "first", "second"), [("ledger", "table of postings", "book of accounts")])
+@pytest.mark.parametrize("revision", ["match", "create"])
+def test_a_revised_decision_moves_the_mentions_and_removes_no_alias(
+    tmp_path: Path,
+    text: str,
+    directives: list[str],
+    before: list[str],
+    after: list[str],
+    label: str,
+    first: str,
+    second: str,
+    revision: str,
+) -> None:
+    """
+    Arrange: a range at stage resolve whose item is matched to an entity, which gave it the item's spellings as
+    aliases.
+    Act: match the item to another entity, or create one for it.
+    Assert: the mentions are on the entity of the new decision, which has the spellings. The first entity keeps every
+    alias.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, directives)
+    wrong = create_entity(settings.get_engine(), label, first, before)
+    run_tool(settings, resolve, leased.range, [build_match(item, wrong)])
+    decision = (
+        build_match(item, create_entity(settings.get_engine(), label, second, []))
+        if revision == "match"
+        else build_create(item, label, second)
+    )
+
+    [result] = run_tool(settings, resolve, leased.range, [decision]).decided
+
+    spellings = [each.removeprefix("text=") for each in directives]
+    assert (read_mentions(settings, wrong), read_mentions(settings, result.entity)) == ([], spellings)
+    assert run_tool(settings, get_entities, [wrong]).result[0].aliases == after
+    assert run_tool(settings, get_entities, [result.entity]).result[0].aliases == sorted(spellings)
+
+
+@pytest.mark.parametrize(
+    ("contents", "directives", "spelling"),
+    [
+        pytest.param(["acct a\n", "acct b\n"], ["text=acct", "text=acct"], "acct", id="same-spelling"),
+        pytest.param(["acct a\n", "ledger b\n"], ["text=acct", "text=ledger"], "acct", id="other-spelling"),
+    ],
+)
+@pytest.mark.parametrize(("label", "first", "second"), [("ledger", "table of postings", "book of accounts")])
+def test_a_spelling_finds_both_entities_after_a_revision(
+    tmp_path: Path, contents: list[str], directives: list[str], spelling: str, label: str, first: str, second: str
+) -> None:
+    """
+    Arrange: two files that name a thing. A worker created an entity for the first file's item and matched the second
+    file's item to it.
+    Act: revise the first decision to a match on another entity.
+    Assert: a search for the first file's spelling gives both entities, each with its description.
+    """
+    settings, _ = survey_files(tmp_path, {f"f{index}.txt": each.encode() for index, each in enumerate(contents)})
+    right = create_entity(settings.get_engine(), label, second, [])
+    ranges: list[tuple[int, int]] = []
+    for directive in directives:
+        leased = lease_next_range(settings)
+        [item] = run_tool(settings, mark, leased.range, [directive]).result
+        run_tool(settings, commit, leased.range)
+        ranges.append((leased.range, item.id))
+    [(held, moved), (other, kept)] = ranges
+    [wrong] = run_tool(settings, resolve, held, [build_create(moved, label, first)]).decided
+    run_tool(settings, resolve, other, [build_match(kept, wrong.entity)])
+
+    run_tool(settings, resolve, held, [build_match(moved, right)])
+
+    assert [
+        (each.id, each.description, each.match) for each in run_tool(settings, search_entities, spelling).result
+    ] == [
+        (right, second, spelling),
+        (wrong.entity, first, spelling),
+    ]
+
+
+@pytest.mark.parametrize(("text", "directive", "expected"), [("see acct\n", "text=acct", ["account", "acct"])])
+@pytest.mark.parametrize(
+    ("kept", "gone", "other"),
+    [(("ledger", "table of postings"), ("account", "one posting"), ("journal", "book of accounts"))],
+)
+def test_a_decision_revised_after_a_merge_removes_no_alias(
+    tmp_path: Path,
+    text: str,
+    directive: str,
+    expected: list[str],
+    kept: tuple[str, str],
+    gone: tuple[str, str],
+    other: tuple[str, str],
+) -> None:
+    """
+    Arrange: an item matched to an entity that then was merged into another one.
+    Act: match the item to a third entity.
+    Assert: the kept entity still has the label of the merged one and the spelling as aliases.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, [directive])
+    low, high, right = (create_entity(settings.get_engine(), *each, []) for each in (kept, gone, other))
+    run_tool(settings, resolve, leased.range, [build_match(item, high)])
+    store = settings.get_engine()
+    write_merge(store, [low, high])
+
+    run_tool(settings, resolve, leased.range, [build_match(item, right)])
+
+    assert run_tool(settings, get_entities, [low]).result[0].aliases == expected
+
+
+def find_ids(settings: Settings, name: str) -> tuple[list[int], list[int]]:
+    return [each.id for each in find_candidates(settings, name)], [
+        each.id for each in run_tool(settings, search_entities, name).result
+    ]
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "first", "second"), [("general ledger", "table of postings", "book of accounts")])
+@pytest.mark.parametrize("name", ["general ledger", "ledgers", "gener"])
+def test_a_created_entity_without_mentions_is_not_found(
+    tmp_path: Path, text: str, directive: str, label: str, first: str, second: str, name: str
+) -> None:
+    """
+    Arrange: an entity created for an item, and another entity with the same label.
+    Act: revise the create to a match on the other entity.
+    Assert: candidates and search give only the other entity, by same name, full text and trigram. The created entity
+    keeps its label and description.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, [directive])
+    right = create_entity(settings.get_engine(), label, second, [])
+    [left] = run_tool(settings, resolve, leased.range, [build_create(item, label, first)]).decided
+
+    run_tool(settings, resolve, leased.range, [build_match(item, right)])
+
+    assert find_ids(settings, name) == ([right], [right])
+    [kept] = run_tool(settings, get_entities, [left.entity]).result
+    assert (kept.label, kept.description) == (label, first)
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "first", "second"), [("general ledger", "table of postings", "book of accounts")])
+def test_a_created_entity_with_a_mention_again_is_found_again(
+    tmp_path: Path, text: str, directive: str, label: str, first: str, second: str
+) -> None:
+    """
+    Arrange: an entity created for an item, whose create was revised to a match on another entity.
+    Act: match the item to the created entity.
+    Assert: candidates and search give both entities.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, [directive])
+    right = create_entity(settings.get_engine(), label, second, [])
+    [left] = run_tool(settings, resolve, leased.range, [build_create(item, label, first)]).decided
+    run_tool(settings, resolve, leased.range, [build_match(item, right)])
+
+    run_tool(settings, resolve, leased.range, [build_match(item, left.entity)])
+
+    assert find_ids(settings, label) == ([right, left.entity], [right, left.entity])
+
+
+@pytest.mark.parametrize(("name", "content"), [("db/orders.sql", b"select 1;\n")])
+@pytest.mark.parametrize("sent", ["orders.sql", "db"])
+def test_an_inventory_entity_without_mentions_is_found(tmp_path: Path, name: str, content: bytes, sent: str) -> None:
+    """
+    Arrange: a surveyed folder with a file in a folder, none of them mentioned.
+    Act: look up the name of the file or the folder.
+    Assert: the first candidate and the first search result have its path as label.
+    """
+    settings, location = survey_files(tmp_path, {name: content})
+
+    [candidate, *_], [hit, *_] = find_candidates(settings, sent), run_tool(settings, search_entities, sent).result
+
+    path = next(each for each in [location / name, (location / name).parent] if each.name == sent)
+    assert (candidate.label, hit.label) == (str(path), str(path))
+
+
+@pytest.mark.parametrize(
+    ("text", "directive"),
+    [
+        pytest.param("two invoices\n", "text=invoices", id="plural"),
+        pytest.param("for invoicing\n", "text=invoicing", id="ing"),
+        pytest.param("was invoiced\n", "text=invoiced", id="ed"),
+    ],
+)
+@pytest.mark.parametrize(("label", "description"), [("invoice", "a request to pay")])
+@pytest.mark.parametrize("file", ["f.txt"])
+def test_a_marked_word_form_has_the_base_word_as_candidate(
+    tmp_path: Path, text: str, directive: str, label: str, description: str, file: str
+) -> None:
+    """
+    Arrange: a leased range that has a plural, -ing or -ed form of a word, and an entity with the word as label.
+    Act: mark the form.
+    Assert: the entity is a candidate of the item.
+    """
+    settings, _ = survey_files(tmp_path, {file: text.encode()})
+    entity = create_entity(settings.get_engine(), label, description, [])
+    leased = lease_next_range(settings)
+
+    [item] = run_tool(settings, mark, leased.range, [directive]).result
+
+    assert [each.id for each in item.candidates] == [entity]
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
+@pytest.mark.parametrize("times", [2, 3])
+def test_the_same_decision_again_adds_only_the_decision(
+    tmp_path: Path, text: str, directive: str, label: str, description: str, times: int
+) -> None:
+    """
+    Arrange: a range at stage resolve and an entity.
+    Act: match the item to the entity in several calls.
+    Assert: the entity has one mention, and its change log has one change for each decision.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, [directive])
+    entity = create_entity(settings.get_engine(), label, description, [])
+
+    for _ in range(times):
+        run_tool(settings, resolve, leased.range, [build_match(item, entity)])
+
+    assert read_mentions(settings, entity) == [directive.removeprefix("text=")]
+    assert count_changes(settings, entity) == 1 + times
+
+
+@pytest.mark.parametrize("said", ["has no decision for"])
+@pytest.mark.parametrize(("text", "directives"), [("alpha beta\n", ["text=alpha", "text=beta"])])
+@pytest.mark.parametrize(("label", "description"), [("alpha", "the first letter")])
+def test_commit_is_refused_while_an_item_is_undecided(
+    tmp_path: Path, text: str, directives: list[str], label: str, description: str, said: str
+) -> None:
+    """
+    Arrange: a range at stage resolve with two items, one decided.
+    Act: commit the range.
+    Assert: the commit is refused and names the undecided item.
+    """
+    settings, leased, [first, second] = mark_text(tmp_path, text, directives)
+    run_tool(settings, resolve, leased.range, [build_create(first, label, description)])
+
+    with pytest.raises(Refusal, match=said) as refused:
+        run_tool(settings, commit, leased.range)
+
+    assert refused.value.wrong.startswith(f"This lease has no decision for {Letter.ITEM.format_id(second)} ")
+
+
+@pytest.mark.parametrize(("text", "directives"), [("alpha beta\n", ["text=alpha", "text=beta"]), ("blank\n", [])])
+@pytest.mark.parametrize("description", ["a word in the test text"])
+def test_commit_after_every_decision_finishes_the_range(
+    tmp_path: Path, text: str, directives: list[str], description: str
+) -> None:
+    """
+    Arrange: a range at stage resolve whose every item has a decision.
+    Act: commit the range.
+    Assert: the range is done, and status counts it as done.
+    """
+    settings, leased, found = mark_text(tmp_path, text, directives)
+    run_tool(
+        settings,
+        resolve,
+        leased.range,
+        [
+            build_create(item, directive.removeprefix("text="), description)
+            for item, directive in zip(found, directives, strict=True)
+        ],
+    )
+
+    result = run_tool(settings, commit, leased.range)
+
+    assert result.stage == Stage.DONE
+    assert run_tool(settings, count_ranges).done == 1
+
+
+@pytest.mark.parametrize(("text", "directive"), [("alpha beta\n", "text=alpha")])
+@pytest.mark.parametrize("call", [mark_once, resolve_nothing, commit_once])
+@pytest.mark.parametrize(("file", "said"), [("f.txt", "committed")])
+def test_a_done_range_takes_no_more_calls(
+    tmp_path: Path, text: str, directive: str, call: Callable[[Settings, int, str], object], file: str, said: str
+) -> None:
+    """
+    Arrange: a range whose mark and resolve stages are committed.
+    Act: mark, resolve or commit it again.
+    Assert: the call is refused.
+    """
+    settings, _ = survey_files(tmp_path, {file: text.encode()})
+    leased = lease_next_range(settings)
+    run_tool(settings, commit, leased.range)
+    run_tool(settings, commit, leased.range)
+
+    with pytest.raises(Refusal, match=said):
+        call(settings, leased.range, directive)
+
+
+@pytest.mark.parametrize("said", ["has no decision for"])
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
+@pytest.mark.parametrize("later", [10_000.0])
+def test_a_lease_that_ends_before_commit_keeps_its_work_and_the_next_worker_decides_again(
+    tmp_path: Path, clock: Traveller, text: str, directive: str, label: str, description: str, later: float, said: str
+) -> None:
+    """
+    Arrange: a range at stage resolve whose item got an entity, and the lease ended before the commit.
+    Act: lease the range again and commit it without a decision.
+    Assert: the entity and its mention are kept, and the commit is refused until the new lease decides the item.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, [directive])
+    [kept] = run_tool(settings, resolve, leased.range, [build_create(item, label, description)]).decided
+    clock.shift(timedelta(seconds=later))
+    again = lease_next_range(settings)
+
+    with pytest.raises(Refusal, match=said):
+        run_tool(settings, commit, again.range)
+
+    assert [each.id for each in again.items] == [item]
+    assert read_mentions(settings, kept.entity) == [directive.removeprefix("text=")]
+
+
+@pytest.mark.parametrize(("text", "directives"), [("alpha beta\n", ["text=alpha", "text=beta"])])
+@pytest.mark.parametrize(("label", "description"), [("alpha", "the first letter")])
+@pytest.mark.parametrize(
+    ("bad", "said"),
+    [
+        pytest.param({"item": "M99", "entity": "Q1"}, "M99 is not an item of", id="unknown-item"),
+        pytest.param({"item": "M2", "entity": "Q99"}, "Q99 is not an entity in the database", id="unknown-entity"),
+    ],
+)
+def test_one_bad_decision_refuses_the_whole_call(
+    tmp_path: Path,
+    text: str,
+    directives: list[str],
+    label: str,
+    description: str,
+    bad: dict[str, str],
+    said: str,
+) -> None:
+    """
+    Arrange: a range at stage resolve with two items.
+    Act: resolve with one good decision and one with an unknown item or entity.
+    Assert: the call is refused for the bad decision only, and the good decision stores nothing.
+    """
+    settings, leased, [first, _] = mark_text(tmp_path, text, directives)
+
+    with pytest.raises(ItemsRefused) as refused:
+        run_tool(
+            settings,
+            resolve,
+            leased.range,
+            [build_create(first, label, description), Matched.model_validate({"match": bad})],
+        )
+
+    assert list(refused.value.refusals) == [1]
+    assert refused.value.refusals[1].wrong.startswith(said)
+    assert find_labelled(settings, label) == []
+
+
+@pytest.mark.parametrize(("text", "directive"), [("alpha beta\n", "text=alpha")])
+@pytest.mark.parametrize(("label", "description"), [("alpha", "the first letter")])
+@pytest.mark.parametrize("entity", [1])
+def test_two_decisions_on_one_item_in_a_call_are_refused(
+    tmp_path: Path, text: str, directive: str, label: str, description: str, entity: int
+) -> None:
+    """
+    Arrange: a range at stage resolve with one item.
+    Act: send two decisions for the item in one call.
+    Assert: both decisions are refused.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, [directive])
+
+    with pytest.raises(ItemsRefused) as refused:
+        run_tool(settings, resolve, leased.range, [build_create(item, label, description), build_match(item, entity)])
+
+    assert sorted(refused.value.refusals) == [0, 1]
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see the ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "description", "start", "end"), [("ledger", "table of postings", 8, 14)])
+def test_the_export_has_each_mention_as_a_web_annotation(
+    tmp_path: Path, text: str, directive: str, label: str, description: str, start: int, end: int
+) -> None:
+    """
+    Arrange: a range at stage resolve whose item got a new entity.
+    Act: export the store.
+    Assert: the mention is an annotation with the entity as body, the file as source, and position and quote
+    selectors.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, [directive])
+    [kept] = run_tool(settings, resolve, leased.range, [build_create(item, label, description)]).decided
+    store = settings.get_engine()
+    [[mention]] = [each.mentions for each in list_items(settings)]
+
+    graph = call_store(store, build_graph)
+
+    base = call_store(store, read_base)
+    oa = Spaces(base).annotation
+    [annotation] = graph.subjects(oa.hasBody, URIRef(f"{base}{Letter.ENTITY.format_id(kept.entity)}"))
+    [target] = graph.objects(annotation, oa.hasTarget)
+    selectors = {graph.value(each, RDF.type): each for each in graph.objects(target, oa.hasSelector)}
+    position, quoted = selectors[oa.TextPositionSelector], selectors[oa.TextQuoteSelector]
+    assert (annotation, RDF.type, oa.Annotation) in graph
+    assert graph.value(target, oa.hasSource) == URIRef(f"{base}{Letter.ENTITY.format_id(mention.file)}")
+    assert (str(graph.value(position, oa.start)), str(graph.value(position, oa.end))) == (str(start), str(end))
+    assert graph.value(quoted, oa.exact) == Literal(directive.removeprefix("text="))
+
+
+class Marked(BaseModel):
+    id: str
+    quotes: list[str]
+
+
+def build_decisions(found: list[Marked], description: str, existing: dict[str, str]) -> list[JsonValue]:
+    return [
+        {"match": {"item": each.id, "entity": existing[each.quotes[0]]}}
+        if each.quotes[0] in existing
+        else {"create": {"item": each.id, "label": each.quotes[0], "description": description}}
+        for each in found
+    ]
+
+
+def list_duplicates(said: str) -> dict[int, str]:
+    return {
+        int(index): entity
+        for index, entity in re.findall(
+            rf"decisions\[(\d+)\] is .* ({Letter.ENTITY.value}\d+) already has this label and description", said
+        )
+    }
+
+
+async def run_worker(client: Client[FastMCPTransport], names: list[str], description: str) -> list[str]:
+    done: list[str] = []
+    while True:
+        match await send_accepted(client, "lease_range", {}):
+            case {"range": str(leased), "stage": str(stage), "text": str(text), "items": items}:
+                if stage == Stage.MARK:
+                    directives: list[JsonValue] = [f"text={name}" for name in names]
+                    marked = await send_accepted(client, "mark", {"range": leased, "directives": directives})
+                    items = TypeAdapter(dict[str, JsonValue]).validate_python(marked)["result"]
+                    await send_accepted(client, "commit", {"range": leased})
+                found = TypeAdapter(list[Marked]).validate_python(items)
+                existing: dict[str, str] = {}
+                while True:
+                    decisions = build_decisions(found, description, existing)
+                    failed, _, said = await send_call(client, "resolve", {"range": leased, "decisions": decisions})
+                    if not failed:
+                        break
+                    existing |= {found[index].quotes[0]: entity for index, entity in list_duplicates(said).items()}
+                await send_accepted(client, "commit", {"range": leased})
+                done.append(text)
+            case _:
+                return done
+
+
+@pytest.mark.parametrize(("files", "lines", "workers"), [(4, 5, 4), (8, 2, 8)])
+@pytest.mark.parametrize(("names", "description"), [(["orders", "ledger"], "a table the test text names")])
+def test_parallel_workers_resolve_each_name_to_one_entity(
+    tmp_path: Path,
+    files: int,
+    lines: int,
+    workers: int,
+    names: list[str],
+    description: str,
+) -> None:
+    """
+    Arrange: several files whose every line names the same things, one line per range.
+    Act: run workers on one server at the same time. Each leases, marks, commits, resolves and commits until nothing
+    is left. Each matches the entity that a refused create names.
+    Assert: every range is done once, each name is one entity, and that entity holds every mention of the name.
+    """
+    line = " ".join(names) + "\n"
+    settings, _ = survey_files(
+        tmp_path, {f"f{file}.txt": (line * lines).encode() for file in range(files)}, range_max=len(line)
+    )
+    total = run_tool(settings, count_ranges).not_leased
+
+    result = [
+        text
+        for done in serve_together(settings, [partial(run_worker, names=names, description=description)] * workers)
+        for text in done
+    ]
+
+    labelled = {name: find_labelled(settings, name) for name in names}
+    assert len(result) == total
+    assert run_tool(settings, count_ranges).done == total
+    assert all(len(found) == 1 for found in labelled.values())
+    assert {name: len(read_mentions(settings, found[0])) for name, found in labelled.items()} == dict.fromkeys(
+        names, total
+    )
+
+
+def find_labelled(settings: Settings, label: str) -> list[int]:
+    with settings.get_engine().begin() as connection:
+        return list(connection.scalars(select(orm.Entity.id).where(orm.Entity.label == label)))
+
+
+def parametrize_served_creates() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("text", "directive", "label", "description"), [("see ledger\n", "text=ledger", "ledger", "table of postings")]
+    )
+
+
+@parametrize_served_creates()
+def test_resolve_replies_through_the_server(
+    tmp_path: Path, text: str, directive: str, label: str, description: str
+) -> None:
+    """
+    Arrange: a range at stage resolve with one item.
+    Act: call resolve through the MCP server with a create for the item.
+    Assert: the reply gives the item with its new entity, and no item is left undecided.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, [directive])
+    decision: JsonValue = {"create": {"item": Letter.ITEM.format_id(item), "label": label, "description": description}}
+
+    failed, reply, said = call_tool(
+        settings, "resolve", {"range": Letter.RANGE.format_id(leased.range), "decisions": [decision]}
+    )
+
+    [entity] = find_labelled(settings, label)
+    assert not failed, said
+    assert reply == {
+        "decided": [{"item": Letter.ITEM.format_id(item), "entity": Letter.ENTITY.format_id(entity)}],
+        "undecided": [],
+    }
+
+
+@parametrize_served_creates()
+def test_a_repeated_create_is_refused_through_the_server_in_plain_language(
+    tmp_path: Path, text: str, directive: str, label: str, description: str
+) -> None:
+    """
+    Arrange: a range at stage resolve whose item already got a new entity.
+    Act: call resolve through the MCP server with the same create again.
+    Assert: the call is refused, and the text names the decision and the entity that has this label and description.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, [directive])
+    [kept] = run_tool(settings, resolve, leased.range, [build_create(item, label, description)]).decided
+    decision: JsonValue = {"create": {"item": Letter.ITEM.format_id(item), "label": label, "description": description}}
+
+    failed, _, said = call_tool(
+        settings, "resolve", {"range": Letter.RANGE.format_id(leased.range), "decisions": [decision]}
+    )
+
+    assert failed
+    assert "decisions[0] is" in said
+    assert f"{Letter.ENTITY.format_id(kept.entity)} already has this label and description" in said
+
+
+def parametrize_ended_marks() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("text", "directive", "label", "description", "later"),
+        [("see ledger\n", "text=ledger", "ledger", "table of postings", 10_000.0)],
+    )
+
+
+@parametrize_ended_marks()
+@pytest.mark.parametrize("expected", [(0, 1, 0)])
+def test_status_counts_a_range_leased_for_resolve_as_held(
+    tmp_path: Path,
+    clock: Traveller,
+    text: str,
+    directive: str,
+    label: str,
+    description: str,
+    later: float,
+    expected: tuple[int, int, int],
+) -> None:
+    """
+    Arrange: a range whose mark stage is committed and whose lease ended, leased again for resolve.
+    Act: read the status.
+    Assert: the range counts as held, not as waiting for resolve or done.
+    """
+    settings, _, _ = mark_text(tmp_path, text, [directive])
+    clock.shift(timedelta(seconds=later))
+    lease_next_range(settings)
+
+    result = run_tool(settings, count_ranges)
+
+    assert (result.waiting_for_resolve, result.held, result.done) == expected
+
+
+@parametrize_ended_marks()
+@pytest.mark.parametrize("expected", [(0, 0, 1)])
+def test_status_counts_a_range_as_done_after_its_resolve_commit(
+    tmp_path: Path,
+    clock: Traveller,
+    text: str,
+    directive: str,
+    label: str,
+    description: str,
+    later: float,
+    expected: tuple[int, int, int],
+) -> None:
+    """
+    Arrange: a range whose mark stage is committed and whose lease ended, leased again, resolved and committed.
+    Act: read the status.
+    Assert: the range counts as done, not as waiting for resolve or held.
+    """
+    settings, _, _ = mark_text(tmp_path, text, [directive])
+    clock.shift(timedelta(seconds=later))
+    leased = lease_next_range(settings)
+    run_tool(settings, resolve, leased.range, [build_create(leased.items[0].id, label, description)])
+    run_tool(settings, commit, leased.range)
+
+    result = run_tool(settings, count_ranges)
+
+    assert (result.waiting_for_resolve, result.held, result.done) == expected
+
+
+def read_agents(settings: Settings, entity: int) -> list[Agent]:
+    return [each.agent for each in call_store(settings.get_engine(), select_changes) if each.entity == entity]
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "descriptions"), [("ledger", ["table of postings", "list of postings"])])
+def test_decisions_are_recorded_under_the_worker(
+    tmp_path: Path, text: str, directive: str, label: str, descriptions: list[str]
+) -> None:
+    """
+    Arrange: a range at stage resolve and an entity the server wrote.
+    Act: create an entity for the item, then match the item to the other entity.
+    Assert: each change the decisions made is recorded under the worker's agent, not the server's.
+    """
+    settings, leased, [item] = mark_text(tmp_path, text, [directive])
+    other = create_entity(settings.get_engine(), label, descriptions[1], [])
+    [first] = run_tool(settings, resolve, leased.range, [build_create(item, label, descriptions[0])]).decided
+
+    run_tool(settings, resolve, leased.range, [build_match(item, other)])
+
+    assert read_agents(settings, first.entity) == [WORKER_AGENT, WORKER_AGENT]
+    assert read_agents(settings, other)[1:] == [WORKER_AGENT]
