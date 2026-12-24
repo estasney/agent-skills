@@ -1,4 +1,4 @@
-from agent_skills_mcp.atlas.orm.base import Base, JSONSQLAdapter, SearchBase
+from agent_skills_mcp.atlas.orm.base import Base, SearchBase
 from agent_skills_mcp.atlas.orm.entities import Entity, Name, NameGrams, NameWords, Trigram
 from agent_skills_mcp.atlas.orm.extraction import Chunk, Item, Lease, Mention
 from agent_skills_mcp.atlas.orm.history import Change, Setting
@@ -11,7 +11,6 @@ __all__ = [
     "Entity",
     "File",
     "Item",
-    "JSONSQLAdapter",
     "Lease",
     "Mention",
     "Name",

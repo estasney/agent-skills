@@ -7,24 +7,25 @@ from sqlalchemy.dialects import sqlite
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import execute_each, return_each
+from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.entities.names import add_names, create_entities, find_same_terms, normalize
 from agent_skills_mcp.atlas.errors import PathTaken
 from agent_skills_mcp.atlas.inventory.disk import Content, find_disk_paths, is_present, read_file
 from agent_skills_mcp.atlas.inventory.listing import Entries, list_entries
 from agent_skills_mcp.atlas.inventory.tags import list_untagged
 from agent_skills_mcp.atlas.models import inventory
-from agent_skills_mcp.atlas.models.changes import Created, KindChanged, Rehashed, build_server_agent
+from agent_skills_mcp.atlas.models.changes import Agent, Created, KindChanged, Rehashed
 from agent_skills_mcp.atlas.models.extraction import Stage
-from agent_skills_mcp.atlas.models.inventory import Kind, State
+from agent_skills_mcp.atlas.models.inventory import Kind, Reason, State
 from agent_skills_mcp.atlas.queries.locations import build_location_condition
 from agent_skills_mcp.atlas.queries.sets import build_set
 from agent_skills_mcp.atlas.settings import RangeSearchSettings
 
-type Known = Row[int, str, str, str | None, str | None, str | None]
+type Known = Row[int, str, Kind, Reason | None, State | None, str | None]
 
 
 def survey_location(
-    connection: Connection, settings: RangeSearchSettings, location: Path, now: datetime
+    connection: Connection, agent: Agent, settings: RangeSearchSettings, location: Path, now: datetime
 ) -> inventory.Survey:
     entries = list_entries(location, settings.database)
     contents, closed = read_files(entries.files)
@@ -38,14 +39,14 @@ def survey_location(
     refuse_taken_paths(connection, {**new, **changed})
     entities = {
         **{path: row.entity for path, row in known.items()},
-        **create_entries(connection, new, now),
+        **create_entries(connection, agent, new, now),
     }
     versions = store_versions(
         connection, {entities[path]: content for path, content in contents.items()}, settings.range_max
     )
     store_files(connection, kinds, entities, versions)
-    record_rehashes(connection, contents, known, now)
-    record_kind_changes(connection, changed, known, now)
+    record_rehashes(connection, agent, contents, known, now)
+    record_kind_changes(connection, agent, changed, known, now)
     set_states(connection, [row for path, row in known.items() if path not in kinds], entries, unopened)
     record_survey(connection, location, unopened)
 
@@ -109,7 +110,7 @@ def refuse_taken_paths(connection: Connection, kinds: Mapping[Path, Kind]) -> No
     same = find_same_terms(connection, [build_terms(path, kind) for path, kind in kinds.items()])
     files = set(
         connection.scalars(
-            select(orm.File.entity).where(orm.File.entity.in_(build_set("entities", int))),
+            select(orm.File.entity).where(orm.File.entity.in_(build_set("entities", list[int]))),
             {"entities": [entity for holders in same.values() for entity in holders]},
         )
     )
@@ -119,8 +120,7 @@ def refuse_taken_paths(connection: Connection, kinds: Mapping[Path, Kind]) -> No
                 raise PathTaken(entity, terms)
 
 
-def create_entries(connection: Connection, kinds: Mapping[Path, Kind], now: datetime) -> dict[Path, int]:
-    agent = build_server_agent()
+def create_entries(connection: Connection, agent: Agent, kinds: Mapping[Path, Kind], now: datetime) -> dict[Path, int]:
     made = create_entities(connection, agent, [build_terms(path, kind) for path, kind in kinds.items()], now)
     entities = {Path(terms.label): entity for terms, entity in made.items()}
     add_names(
@@ -131,10 +131,10 @@ def create_entries(connection: Connection, kinds: Mapping[Path, Kind], now: date
 
 def store_versions(connection: Connection, contents: Mapping[int, Content], range_max: int) -> dict[int, int]:
     held = {
-        (file, content, bool(is_text)): version
-        for version, file, content, is_text in connection.execute(
+        (file, found, is_text): version
+        for version, file, found, is_text in connection.execute(
             select(orm.Version.id, orm.Version.file, orm.Version.hash, orm.Version.is_text).where(
-                orm.Version.file.in_(build_set("files", int))
+                orm.Version.file.in_(build_set("files", list[int]))
             ),
             {"files": list(contents)},
         )
@@ -146,9 +146,9 @@ def store_versions(connection: Connection, contents: Mapping[int, Content], rang
             connection,
             insert(orm.Version).returning(orm.Version.id, orm.Version.file),
             [
-                {"file": file, "hash": content, "is_text": int(is_text)}
-                for file, content, is_text in keys.values()
-                if (file, content, is_text) not in held
+                {"file": file, "hash": found, "is_text": is_text}
+                for file, found, is_text in keys.values()
+                if (file, found, is_text) not in held
             ],
         )
     }
@@ -156,7 +156,7 @@ def store_versions(connection: Connection, contents: Mapping[int, Content], rang
         connection,
         insert(orm.Chunk),
         [
-            {"version": version, "start": start, "stop": stop, "stage": Stage.MARK.value}
+            {"version": version, "start": start, "stop": stop, "stage": Stage.MARK}
             for file, version in made.items()
             if (text := contents[file].text) is not None
             for start, stop in split_text(text, range_max)
@@ -201,10 +201,10 @@ def store_files(
             {
                 "entity": entities[path],
                 "path": str(path),
-                "kind": kind.value,
+                "kind": kind,
                 "version": versions.get(entities[path]),
                 "reason": None,
-                "state": State.LISTED.value if kind == Kind.FILE else None,
+                "state": State.LISTED if kind == Kind.FILE else None,
             }
             for path, kind in kinds.items()
         ],
@@ -212,18 +212,14 @@ def store_files(
 
 
 def record_rehashes(
-    connection: Connection, contents: Mapping[Path, Content], known: Mapping[Path, Known], now: datetime
+    connection: Connection, agent: Agent, contents: Mapping[Path, Content], known: Mapping[Path, Known], now: datetime
 ) -> None:
-    execute_each(
+    append_changes(
         connection,
-        insert(orm.Change),
+        agent,
+        now,
         [
-            {
-                "entity": known[path].entity,
-                "agent": build_server_agent(),
-                "at": now.isoformat(),
-                "body": Rehashed(before=before, after=content.hash),
-            }
+            (known[path].entity, Rehashed(before=before, after=content.hash))
             for path, content in contents.items()
             if path in known and (before := known[path].hash) is not None and before != content.hash
         ],
@@ -231,7 +227,7 @@ def record_rehashes(
 
 
 def record_kind_changes(
-    connection: Connection, changed: Mapping[Path, Kind], known: Mapping[Path, Known], now: datetime
+    connection: Connection, agent: Agent, changed: Mapping[Path, Kind], known: Mapping[Path, Known], now: datetime
 ) -> None:
     terms = {path: build_terms(path, kind).description for path, kind in changed.items()}
     execute_each(
@@ -244,16 +240,12 @@ def record_kind_changes(
             for path, description in terms.items()
         ],
     )
-    execute_each(
+    append_changes(
         connection,
-        insert(orm.Change),
+        agent,
+        now,
         [
-            {
-                "entity": known[path].entity,
-                "agent": build_server_agent(),
-                "at": now.isoformat(),
-                "body": KindChanged(before=known[path].kind, after=kind, reason=known[path].reason),
-            }
+            (known[path].entity, KindChanged(before=known[path].kind, after=kind, reason=known[path].reason))
             for path, kind in changed.items()
         ],
     )
@@ -271,7 +263,7 @@ def set_states(connection: Connection, unread: Sequence[Known], entries: Entries
         connection,
         update(orm.File).where(orm.File.entity == bindparam("passed_over")).values(state=bindparam("found")),
         [
-            {"passed_over": row.entity, "found": choose_state(path, spelled[path], closed).value}
+            {"passed_over": row.entity, "found": choose_state(path, spelled[path], closed)}
             for path, row in passed_over.items()
         ],
     )

@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from sqlalchemy import DDL, ForeignKey, Index, event
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -15,7 +17,7 @@ class Change(Base):
     number: Mapped[int] = mapped_column(primary_key=True)
     entity: Mapped[int] = mapped_column(ForeignKey("entity.id"))
     agent: Mapped[changes.Agent] = mapped_column(JSONSQLAdapter(changes.Agent))
-    at: Mapped[str] = mapped_column()
+    at: Mapped[datetime] = mapped_column()
     body: Mapped[changes.Body] = mapped_column(JSONSQLAdapter(changes.Body))
 
 

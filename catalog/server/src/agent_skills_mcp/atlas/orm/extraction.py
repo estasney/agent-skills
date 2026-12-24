@@ -2,14 +2,14 @@ from sqlalchemy import CheckConstraint, ForeignKey, Index, UniqueConstraint, and
 from sqlalchemy.orm import Mapped, mapped_column
 
 from agent_skills_mcp.atlas.models.extraction import Stage
-from agent_skills_mcp.atlas.orm.base import Base
+from agent_skills_mcp.atlas.orm.base import Base, EnumSQLAdapter
 
 
 class Chunk(Base):
     __tablename__ = "chunk"
     __table_args__ = (
         UniqueConstraint("version", "start"),
-        CheckConstraint(column("stage").in_([each.value for each in Stage])),
+        CheckConstraint(column("stage", EnumSQLAdapter(Stage)).in_(list(Stage))),
         {"sqlite_strict": True},
     )
 
@@ -17,7 +17,7 @@ class Chunk(Base):
     version: Mapped[int] = mapped_column(ForeignKey("version.id"))
     start: Mapped[int] = mapped_column()
     stop: Mapped[int] = mapped_column()
-    stage: Mapped[str] = mapped_column()
+    stage: Mapped[Stage] = mapped_column(EnumSQLAdapter(Stage))
 
 
 class Lease(Base):
@@ -48,7 +48,7 @@ class Item(Base):
     chunk: Mapped[int] = mapped_column(ForeignKey("chunk.id"))
     lease: Mapped[int] = mapped_column(ForeignKey("lease.id"))
     name: Mapped[str] = mapped_column()
-    committed: Mapped[int] = mapped_column()
+    committed: Mapped[bool] = mapped_column()
     entity: Mapped[int | None] = mapped_column(ForeignKey("entity.id"))
     decided_in: Mapped[int | None] = mapped_column(ForeignKey("lease.id"))
 

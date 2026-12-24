@@ -3,17 +3,18 @@ from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import Connection, bindparam, insert, select, update
+from sqlalchemy import Connection, bindparam, select, update
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import execute_each
+from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.errors import NotSurveyed
-from agent_skills_mcp.atlas.models.changes import Tagged, build_worker_agent
+from agent_skills_mcp.atlas.models.changes import Agent, Tagged
 from agent_skills_mcp.atlas.models.inventory import Checked, Kind, State, Tag
 from agent_skills_mcp.atlas.queries.locations import build_location_condition
 
 
-def tag_files(connection: Connection, location: Path, tags: list[Tag], now: datetime) -> Checked:
+def tag_files(connection: Connection, agent: Agent, location: Path, tags: list[Tag], now: datetime) -> Checked:
     if connection.scalar(select(orm.Survey.location).where(orm.Survey.location == str(location))) is None:
         raise NotSurveyed(location)
     blank = find_blank(connection, location, State)
@@ -22,21 +23,9 @@ def tag_files(connection: Connection, location: Path, tags: list[Tag], now: date
     execute_each(
         connection,
         update(orm.File).where(orm.File.entity == bindparam("tagged")).values(reason=bindparam("given")),
-        [{"tagged": blank[each.entry], "given": each.reason.value} for each in chosen],
+        [{"tagged": blank[each.entry], "given": each.reason} for each in chosen],
     )
-    execute_each(
-        connection,
-        insert(orm.Change),
-        [
-            {
-                "entity": blank[each.entry],
-                "agent": build_worker_agent(),
-                "at": now.isoformat(),
-                "body": Tagged(reason=each.reason),
-            }
-            for each in chosen
-        ],
-    )
+    append_changes(connection, agent, now, [(blank[each.entry], Tagged(reason=each.reason)) for each in chosen])
     missing = list_untagged(connection, location)
     return Checked(
         done=not missing,
@@ -63,9 +52,9 @@ def find_blank(connection: Connection, location: Path, states: Iterable[State]) 
             select(orm.File.path, orm.File.entity)
             .where(
                 build_location_condition(location),
-                orm.File.kind == Kind.FILE.value,
+                orm.File.kind == Kind.FILE,
                 orm.File.reason.is_(None),
-                orm.File.state.in_([each.value for each in states]),
+                orm.File.state.in_(list(states)),
             )
             .order_by(orm.File.path)
         )

@@ -3,10 +3,11 @@ import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 
-from sqlalchemy import Connection, insert, select
+from sqlalchemy import Connection, func, insert, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import execute_each, return_each
+from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.models.changes import Agent, Created, Named
 from agent_skills_mcp.atlas.queries.sets import build_set
 
@@ -63,11 +64,7 @@ def create_entities(
         )
     }
     store_names(connection, [(entity, each.label) for each, entity in made.items()])
-    execute_each(
-        connection,
-        insert(orm.Change),
-        [{"entity": entity, "agent": agent, "at": now.isoformat(), "body": each} for each, entity in made.items()],
-    )
+    append_changes(connection, agent, now, [(entity, each) for each, entity in made.items()])
     return made
 
 
@@ -75,14 +72,7 @@ def add_names(connection: Connection, agent: Agent, names: Mapping[int, Collecti
     new: dict[int, list[str]] = {}
     for entity, name in store_names(connection, [(entity, name) for entity, sent in names.items() for name in sent]):
         new.setdefault(entity, []).append(name)
-    execute_each(
-        connection,
-        insert(orm.Change),
-        [
-            {"entity": entity, "agent": agent, "at": now.isoformat(), "body": Named(names=sorted(found))}
-            for entity, found in new.items()
-        ],
-    )
+    append_changes(connection, agent, now, [(entity, Named(names=sorted(found))) for entity, found in new.items()])
 
 
 def store_names(connection: Connection, names: Sequence[tuple[int, str]]) -> list[tuple[int, str]]:
@@ -114,8 +104,8 @@ def find_same_terms(connection: Connection, terms: Collection[Created]) -> dict[
     for entity, label, description in connection.execute(
         select(orm.Entity.id, orm.Entity.label_key, orm.Entity.description_key)
         .where(
-            orm.Entity.label_key.in_(build_set("labels", str)),
-            orm.Entity.description_key.in_(build_set("descriptions", str)),
+            orm.Entity.label_key.in_(build_set("labels", list[str])),
+            orm.Entity.description_key.in_(build_set("descriptions", list[str])),
             orm.Entity.merged_into.is_(None),
         )
         .order_by(orm.Entity.id),
@@ -126,3 +116,14 @@ def find_same_terms(connection: Connection, terms: Collection[Created]) -> dict[
     ):
         held.setdefault((label, description), []).append(entity)
     return {each: same for each in terms if (same := held.get((normalize(each.label), normalize(each.description))))}
+
+
+def find_targets(connection: Connection, entities: Collection[int]) -> dict[int, int]:
+    return dict(
+        connection.execute(
+            select(orm.Entity.id, func.coalesce(orm.Entity.merged_into, orm.Entity.id)).where(
+                orm.Entity.id.in_(build_set("entities", list[int]))
+            ),
+            {"entities": list(entities)},
+        ).all()
+    )

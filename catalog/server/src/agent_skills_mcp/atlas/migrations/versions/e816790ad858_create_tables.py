@@ -129,7 +129,6 @@ def create_tables() -> None:
         sa.Column("file", sa.Integer(), nullable=False),
         sa.Column("hash", sa.Text(), nullable=False),
         sa.Column("is_text", sa.Integer(), nullable=False),
-        sa.CheckConstraint("is_text IN (0, 1)"),
         sa.ForeignKeyConstraint(["file"], ["file.entity"], initially="DEFERRED", deferrable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("file", "hash", "is_text"),

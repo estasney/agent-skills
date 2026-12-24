@@ -38,6 +38,16 @@ def read_file(path: Path) -> Content | Literal[State.MISSING, State.UNREADABLE]:
     return Content(hash=hashlib.sha256(data).hexdigest(), text=decode_text(data))
 
 
+def read_version(path: Path, content_hash: str) -> str | Literal[State.CHANGED, State.MISSING, State.UNREADABLE]:
+    match read_file(path):
+        case Content(hash=found, text=str(text)) if found == content_hash:
+            return text
+        case Content():
+            return State.CHANGED
+        case state:
+            return state
+
+
 def is_present(path: Path) -> bool:
     try:
         mode = path.lstat().st_mode
