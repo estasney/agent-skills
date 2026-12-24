@@ -37,7 +37,7 @@ Repeat these steps until the reply of `atlas_lease_range` says `nothing_left`. T
 5. Close the resolve stage with `atlas_commit`.
 6. Go to step 1.
 
-Go to step 1 when a call is refused because the lease ended. Do the same when the file changed or is gone.
+Go to step 1 when a call is refused because the lease ended. Do the same when the file changed, is gone or cannot be read.
 
 Correct what you find wrong.
 

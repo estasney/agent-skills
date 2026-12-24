@@ -1,7 +1,6 @@
 import os
 import subprocess
 import tempfile
-from collections.abc import Callable
 from itertools import takewhile
 from pathlib import Path
 
@@ -52,19 +51,19 @@ def read_git_output(location: Path, *args: str) -> bytes:
             raise GitRefused(location, done.returncode, done.stderr.decode().strip())
 
 
-def list_folders_on_device(location: Path, get_stat: Callable[[Path], os.stat_result]) -> list[Path]:
-    device = get_stat(location).st_dev
-    return list(takewhile(lambda folder: get_stat(folder).st_dev == device, (location, *location.parents)))
+def list_folders_on_device(location: Path) -> list[Path]:
+    device = location.stat().st_dev
+    return list(takewhile(lambda folder: folder.stat().st_dev == device, (location, *location.parents)))
 
 
 def is_git_directory(location: Path, candidate: Path) -> bool:
     return run_git(location, "rev-parse", "--resolve-git-dir", str(candidate)).returncode == 0
 
 
-def is_in_repository(location: Path, get_stat: Callable[[Path], os.stat_result]) -> bool:
+def is_in_repository(location: Path) -> bool:
     return any(
         is_git_directory(location, candidate)
-        for folder in list_folders_on_device(location, get_stat)
+        for folder in list_folders_on_device(location)
         for candidate in (folder / ".git", folder)
     )
 
@@ -113,7 +112,7 @@ def read_folder_listing(location: Path, searched: list[Path]) -> Listing:
         return read_listing(location, location, searched, f"--git-dir={scratch}", f"--work-tree={location}")
 
 
-def find_listing(location: Path, get_stat: Callable[[Path], os.stat_result] = os.stat) -> Listing:
-    if is_in_repository(location, get_stat):
+def find_listing(location: Path) -> Listing:
+    if is_in_repository(location):
         return read_repository_listing(location)
-    return read_folder_listing(location, list_folders_on_device(location, get_stat))
+    return read_folder_listing(location, list_folders_on_device(location))

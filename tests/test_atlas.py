@@ -10,6 +10,7 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
+from agent_skills_mcp.atlas.database import starting
 from agent_skills_mcp.atlas.deps import read_atlas_settings
 from agent_skills_mcp.atlas.errors.extraction import DirectiveRefused
 from agent_skills_mcp.atlas.extraction.directives import Directive, parse_directive
@@ -188,6 +189,38 @@ def test_a_refusal_names_the_setting_that_the_user_wrote(tmp_path: Path, chosen:
     assert [line for line in lines if line.startswith("- atlas_database is ") and " Use " in line] == lines[1:]
     assert said.format(data_dir=tmp_path) in lines[1]
     assert get_variable_name("database") not in " ".join(lines)
+
+
+@pytest.mark.parametrize(
+    ("chosen", "sent", "wrong"),
+    [
+        pytest.param(
+            "~nobodyhere/x.db",
+            "~nobodyhere/x.db",
+            "The home folder in ~nobodyhere/x.db is not known.",
+            id="unknown-home",
+        ),
+        pytest.param(".", "{data_dir}", "{data_dir} is a folder.", id="folder"),
+    ],
+)
+@pytest.mark.parametrize("tool", ["atlas_count_ranges"])
+def test_the_start_logs_a_wrong_setting_as_its_line(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, chosen: str, sent: str, wrong: str, tool: str
+) -> None:
+    """
+    Arrange: a settings file whose atlas_database is in the home folder of an unknown user or is a folder.
+    Act: start the server and call a tool.
+    Assert: the start logs one warning. It is the line of the problem and does not speak of a call.
+    """
+    settings = ServerSettings(data_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
+    find_settings_file(settings).write_text(f"atlas_database: {chosen}\n")
+
+    asyncio.run(call_tool(settings, tool))
+
+    line = f'- atlas_database is "{sent}". {wrong} Use {describe_atlas_database()}.'
+    assert [each.getMessage() for each in caplog.records if each.name.endswith(starting.__name__)] == [
+        line.format(data_dir=tmp_path)
+    ]
 
 
 @pytest.mark.parametrize("chosen", ["~nobodyhere/x.db"])

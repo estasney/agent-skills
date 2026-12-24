@@ -17,10 +17,9 @@ def is_used(parts: tuple[str, ...], plugin_groups: frozenset[str], all_groups: f
 
 
 def list_changed_plugins(
-    paths: Iterable[str], plugins_dirs: list[Path], tool_groups: Mapping[str, frozenset[str]] | None = None
+    paths: Iterable[str], plugins_dirs: list[Path], tool_groups: Mapping[str, frozenset[str]]
 ) -> list[str]:
-    groups: Mapping[str, frozenset[str]] = tool_groups or {}
-    all_groups = frozenset(group for plugin_groups in groups.values() for group in plugin_groups)
+    all_groups = frozenset(group for plugin_groups in tool_groups.values() for group in plugin_groups)
     relative = (
         Path(path).relative_to(directory).parts
         for path in paths
@@ -31,7 +30,7 @@ def list_changed_plugins(
         {
             parts[0]
             for parts in relative
-            if len(parts) > 1 and is_used(parts[1:], groups.get(parts[0], frozenset[str]()), all_groups)
+            if len(parts) > 1 and is_used(parts[1:], tool_groups.get(parts[0], frozenset[str]()), all_groups)
         }
     )
 

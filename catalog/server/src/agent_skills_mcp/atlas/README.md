@@ -34,7 +34,7 @@ An entity has a label and a description. It can also have aliases.
 
 The server refuses an entity whose label and description both equal those of another. Case and extra white space do not count.
 
-A merge joins entities that are the same thing. The entity with the lowest id is kept and every other id leads to it. The labels and aliases of the others become aliases of the kept entity. The kept entity keeps its own description. The descriptions of the others go into its history.
+A merge joins entities that are the same thing. The entity with the lowest id is kept and every other id leads to it. The labels and aliases of the others become aliases of the kept entity. The kept entity keeps its own description. The descriptions of the others stay in the log.
 
 An edit can replace a label or a description. The old label becomes an alias. The old description stays in the log.
 
