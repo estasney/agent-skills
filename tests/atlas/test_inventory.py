@@ -1,6 +1,6 @@
 import json
 from collections.abc import Iterable
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -16,11 +16,12 @@ from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 from .files import create_location, run_git, write_files
 from .reads import Filed, list_changes, list_entities, read_inventory, read_label
 from .tools import (
-    build_settings,
     call_store,
     call_tool,
     list_served_tools,
     run_tool,
+    send_accepted,
+    serve_together,
     survey_location,
 )
 
@@ -724,36 +725,35 @@ def test_the_tag_reply_says_that_it_is_not_done(tmp_path: Path, entry: str) -> N
     assert reply == {"done": False, "missing": [entry], "extra": [], "repeated": [], "unopened": []}
 
 
-def tag_one(database: Path, repo: Path, entry: str, reason: Reason) -> Checked:
-    return run_tool(build_settings(database), tag_inventory, str(repo), [Tag(entry=entry, reason=reason)])
-
-
-@pytest.mark.parametrize("pool", [ThreadPoolExecutor, ProcessPoolExecutor])
 @pytest.mark.parametrize(
-    ("count", "workers", "reason", "pattern"),
+    ("count", "reason", "pattern"),
     [
-        pytest.param(24, 8, Reason.SOURCE, "f{:04}.py", id="flat"),
-        pytest.param(40, 4, Reason.DOC, "d{:03}/notes.md", id="one-file-per-directory"),
+        pytest.param(24, Reason.SOURCE, "f{:04}.py", id="flat"),
+        pytest.param(40, Reason.DOC, "d{:03}/notes.md", id="one-file-per-directory"),
     ],
 )
-def test_parallel_tags_all_land(
-    tmp_path: Path,
-    pool: type[ThreadPoolExecutor | ProcessPoolExecutor],
-    count: int,
-    workers: int,
-    reason: Reason,
-    pattern: str,
-) -> None:
+def test_parallel_tags_all_land(tmp_path: Path, count: int, reason: Reason, pattern: str) -> None:
     """
     Arrange: a surveyed directory with many files.
-    Act: tag each file in its own call, from parallel threads or processes.
+    Act: tag each file in its own call, the calls on one server at the same time.
     Assert: every file has its reason, so no write was lost.
     """
     names = [pattern.format(number) for number in range(count)]
     settings, repo = create_location(tmp_path, build_contents(names))
     survey_location(settings, str(repo))
-    with pool(max_workers=workers) as running:
-        list(running.map(tag_one, [settings.database] * count, [repo] * count, names, [reason] * count))
+
+    serve_together(
+        settings,
+        [
+            partial(
+                send_accepted,
+                name="tag_inventory",
+                arguments={"location": str(repo), "tags": [{"entry": name, "reason": reason.value}]},
+            )
+            for name in names
+        ],
+    )
+
     assert [row.reason for row in read_inventory(settings, repo)] == [reason] * count
 
 

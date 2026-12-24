@@ -1,10 +1,13 @@
+import re
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 
 import pytest
-from pydantic import JsonValue
+from fastmcp import Client
+from fastmcp.client.transports import FastMCPTransport
+from pydantic import BaseModel, JsonValue, TypeAdapter
 from rdflib import RDF, Literal, URIRef
 from sqlalchemy import select
 from time_machine import Traveller
@@ -14,16 +17,16 @@ from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
 from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.export.terms import Spaces
 from agent_skills_mcp.atlas.models.changes import WORKER_AGENT, Agent
-from agent_skills_mcp.atlas.models.extraction import Decision, Item, Leased, Matched, Stage
+from agent_skills_mcp.atlas.models.extraction import Leased, Matched, Stage
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import get_entities, search_entities
-from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_range, mark, resolve
+from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, resolve
 
 from .files import survey_files
 from .ranges import build_create, build_match, commit_once, lease_next_range, mark_once, resolve_nothing
 from .reads import find_candidates, list_items, read_base, select_changes
-from .tools import call_store, call_tool, run_tool
+from .tools import call_store, call_tool, run_tool, send_accepted, send_call, serve_together
 from .writes import create_entity, write_merge
 
 
@@ -650,41 +653,51 @@ def test_the_export_has_each_mention_as_a_web_annotation(
     assert graph.value(quoted, oa.exact) == Literal(directive.removeprefix("text="))
 
 
-def build_decisions(found: list[Item], description: str, existing: dict[str, int]) -> list[Decision]:
+class Marked(BaseModel):
+    id: str
+    quotes: list[str]
+
+
+def build_decisions(found: list[Marked], description: str, existing: dict[str, str]) -> list[JsonValue]:
     return [
-        build_match(each.id, existing[each.quotes[0]])
+        {"match": {"item": each.id, "entity": existing[each.quotes[0]]}}
         if each.quotes[0] in existing
-        else build_create(each.id, each.quotes[0], description)
+        else {"create": {"item": each.id, "label": each.quotes[0], "description": description}}
         for each in found
     ]
 
 
-def list_duplicates(refused: ItemsRefused) -> dict[int, int]:
+def list_duplicates(said: str) -> dict[int, str]:
     return {
-        index: Letter.ENTITY.parse_id(why.wrong.split()[0])
-        for index, why in refused.refusals.items()
-        if why.wrong.endswith("already has this label and description")
+        int(index): entity
+        for index, entity in re.findall(
+            rf"decisions\[(\d+)\] is .* ({Letter.ENTITY.value}\d+) already has this label and description", said
+        )
     }
 
 
-def run_worker(settings: Settings, names: list[str], description: str) -> list[str]:
+async def run_worker(client: Client[FastMCPTransport], names: list[str], description: str) -> list[str]:
     done: list[str] = []
-    while isinstance(leased := run_tool(settings, lease_range), Leased):
-        found = leased.items
-        if leased.stage == Stage.MARK:
-            found = run_tool(settings, mark, leased.range, [f"text={name}" for name in names]).result
-            run_tool(settings, commit, leased.range)
-        existing: dict[str, int] = {}
-        while True:
-            sent = build_decisions(found, description, existing)
-            try:
-                run_tool(settings, resolve, leased.range, sent)
-                break
-            except ItemsRefused as refused:
-                existing |= {found[index].quotes[0]: entity for index, entity in list_duplicates(refused).items()}
-        run_tool(settings, commit, leased.range)
-        done.append(leased.text)
-    return done
+    while True:
+        match await send_accepted(client, "lease_range", {}):
+            case {"range": str(leased), "stage": str(stage), "text": str(text), "items": items}:
+                if stage == Stage.MARK:
+                    directives: list[JsonValue] = [f"text={name}" for name in names]
+                    marked = await send_accepted(client, "mark", {"range": leased, "directives": directives})
+                    items = TypeAdapter(dict[str, JsonValue]).validate_python(marked)["result"]
+                    await send_accepted(client, "commit", {"range": leased})
+                found = TypeAdapter(list[Marked]).validate_python(items)
+                existing: dict[str, str] = {}
+                while True:
+                    decisions = build_decisions(found, description, existing)
+                    failed, _, said = await send_call(client, "resolve", {"range": leased, "decisions": decisions})
+                    if not failed:
+                        break
+                    existing |= {found[index].quotes[0]: entity for index, entity in list_duplicates(said).items()}
+                await send_accepted(client, "commit", {"range": leased})
+                done.append(text)
+            case _:
+                return done
 
 
 @pytest.mark.parametrize(("files", "lines", "workers"), [(4, 5, 4), (8, 2, 8)])
@@ -699,8 +712,8 @@ def test_parallel_workers_resolve_each_name_to_one_entity(
 ) -> None:
     """
     Arrange: several files whose every line names the same things, one line per range.
-    Act: run workers in parallel. Each leases, marks, commits, resolves and commits until nothing is left. Each matches
-    the entity that a refused create names.
+    Act: run workers on one server at the same time. Each leases, marks, commits, resolves and commits until nothing
+    is left. Each matches the entity that a refused create names.
     Assert: every range is done once, each name is one entity, and that entity holds every mention of the name.
     """
     line = " ".join(names) + "\n"
@@ -709,12 +722,11 @@ def test_parallel_workers_resolve_each_name_to_one_entity(
     )
     total = run_tool(settings, count_ranges).not_leased
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        result = [
-            text
-            for done in pool.map(run_worker, [settings] * workers, [names] * workers, [description] * workers)
-            for text in done
-        ]
+    result = [
+        text
+        for done in serve_together(settings, [partial(run_worker, names=names, description=description)] * workers)
+        for text in done
+    ]
 
     labelled = {name: find_labelled(settings, name) for name in names}
     assert len(result) == total

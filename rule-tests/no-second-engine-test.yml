@@ -7,4 +7,4 @@ invalid:
   - from sqlalchemy import Engine, create_engine
   - 'engine = sqlalchemy.create_engine(url)'
   - from agent_skills_mcp.atlas.database.engine import create_database_engine
-  - 'engine = create_database_engine(path, lock_seconds)'
+  - 'engine = create_database_engine(path)'

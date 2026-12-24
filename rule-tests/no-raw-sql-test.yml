@@ -13,7 +13,7 @@ valid:
   - from hypothesis.strategies import text
   - from agent_skills_mcp.atlas.names import text
   - from sqlalchemy import select, text
-  - 'connection.execute(text("BEGIN IMMEDIATE"))'
+  - 'connection.execute(text("PRAGMA foreign_keys"))'
   - from sqlalchemy import DDL
 invalid:
   - import sqlite3

@@ -1,22 +1,25 @@
+import asyncio
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from fastmcp import Client
+from fastmcp.client.transports import FastMCPTransport
+from pydantic import JsonValue
 from time_machine import Traveller
 
-from agent_skills_mcp.atlas.errors import Refusal
+from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.models.inventory import Reason, Tag
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import merge_entities
 from agent_skills_mcp.atlas.tools.extraction import commit, mark, resolve
 from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
-from .files import survey_files
-from .ranges import build_create, commit_once, lease_next_range, mark_once
+from .files import hold_first_listing, survey_files
+from .ranges import build_create, lease_next_range
 from .reads import list_changes
-from .tools import create_database, run_tool, survey_location, watch_write_lock
+from .tools import Reply, create_database, run_tool, send_accepted, send_call, serve_together, survey_location
 
 
 def tag_every_file(settings: Settings, location: Path) -> None:
@@ -81,45 +84,53 @@ def test_every_change_of_a_call_has_one_time(
 
 @pytest.mark.parametrize("said", ["seconds ago"])
 @pytest.mark.parametrize("contents", [{"a.txt": "alpha beta\n"}])
-@pytest.mark.parametrize("directive", ["text=alpha"])
 @pytest.mark.parametrize(("blocked", "limit", "later"), [(0.3, 60, 10_000.0)])
 @pytest.mark.parametrize(
-    "call",
+    ("tool", "arguments"),
     [
-        pytest.param(mark_once, id="mark"),
-        pytest.param(commit_once, id="commit"),
+        pytest.param("mark", {"directives": ["text=alpha"]}, id="mark"),
+        pytest.param("commit", {}, id="commit"),
     ],
 )
 def test_a_lease_that_ends_while_the_call_waits_for_the_lock_is_refused(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     clock: Traveller,
     contents: dict[str, str],
-    directive: str,
     blocked: float,
     limit: float,
     later: float,
-    call: Callable[[Settings, int, str], object],
+    tool: str,
+    arguments: dict[str, JsonValue],
     said: str,
 ) -> None:
     """
-    Arrange: a leased range, and another worker that holds the write lock until the lease has ended.
-    Act: mark or commit the range while the lock is held.
+    Arrange: a leased range, and a survey on the server that holds the write lock until the lease has ended.
+    Act: mark or commit the range on the same server while the lock is held.
     Assert: the call waits, and is then refused because the lease ended. Another worker gets the range.
     """
-    settings, _ = survey_files(tmp_path, contents)
+    settings, location = survey_files(tmp_path, contents)
     leased = lease_next_range(settings)
+    listed, released = hold_first_listing(monkeypatch, limit)
 
-    with ThreadPoolExecutor() as pool, settings.get_engine().connect() as other:
-        held = other.begin()
-        asked = watch_write_lock(other.engine)
-        running = pool.submit(call, settings, leased.range, directive)
-        started = asked.wait(limit)
-        waiting = wait([running], timeout=blocked).not_done
-        clock.shift(timedelta(seconds=later))
-        held.commit()
-        with pytest.raises(Refusal, match=said):
-            running.result()
+    async def call_behind_a_survey(client: Client[FastMCPTransport]) -> tuple[bool, bool, Reply]:
+        survey = asyncio.create_task(send_accepted(client, "list_inventory", {"location": str(location)}))
+        try:
+            started = await asyncio.to_thread(listed.wait, limit)
+            running = asyncio.create_task(
+                send_call(client, tool, {"range": Letter.RANGE.format_id(leased.range), **arguments})
+            )
+            _, waiting = await asyncio.wait([running], timeout=blocked)
+            clock.shift(timedelta(seconds=later))
+        finally:
+            released.set()
+        await survey
+        return started, running in waiting, await running
+
+    [(started, waited, (failed, _, message))] = serve_together(settings, [call_behind_a_survey])
 
     assert started
-    assert waiting == {running}
+    assert waited
+    assert failed
+    assert said in message
     assert lease_next_range(settings).text == leased.text

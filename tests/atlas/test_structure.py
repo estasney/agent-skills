@@ -35,7 +35,7 @@ def create_by_classes(path: Path) -> Engine:
 def create_by_revisions(path: Path) -> Engine:
     config = Config()
     config.set_main_option("script_location", "agent_skills_mcp.atlas.database:migrations")
-    engine = create_database_engine(path, 60)
+    engine = create_database_engine(path)
     with engine.begin() as connection:
         config.attributes["connection"] = connection
         command.upgrade(config, "head")
@@ -209,20 +209,46 @@ def test_the_database_refuses_an_id_that_does_not_exist(
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
 @pytest.mark.parametrize(
-    "expected",
-    [{"PRAGMA foreign_keys": 1, "PRAGMA journal_mode": "wal", "PRAGMA synchronous": 1, "PRAGMA busy_timeout": 60000}],
+    "expected", [{"PRAGMA foreign_keys": 1, "PRAGMA journal_mode": "wal", "PRAGMA synchronous": 1}]
 )
 def test_the_connection_of_an_engine_has_the_pragmas(tmp_path: Path, name: str, expected: dict[str, object]) -> None:
     """
     Arrange: a new database.
     Act: read the pragmas through a connection of its engine.
-    Assert: foreign keys are checked, the journal is a write-ahead log, synchronous is NORMAL, and a call waits 60
-    seconds for a lock.
+    Assert: foreign keys are checked, the journal is a write-ahead log, and synchronous is NORMAL.
     """
     with build_settings(tmp_path / name).get_engine().begin() as connection:
         found = {statement: connection.execute(text(statement)).scalar_one() for statement in expected}
 
     assert found == expected
+
+
+@pytest.mark.parametrize("name", ["atlas.sqlite3"])
+@pytest.mark.parametrize(
+    ("statement", "count"),
+    [
+        (
+            "WITH found(name, value) AS (SELECT 'colour', 'green') INSERT INTO setting SELECT name, value FROM found",
+            "SELECT count(*) FROM setting WHERE name = 'colour'",
+        )
+    ],
+)
+def test_a_failed_transaction_keeps_no_write_that_starts_with_a_query(
+    tmp_path: Path, name: str, statement: str, count: str
+) -> None:
+    """
+    Arrange: a new database.
+    Act: in one transaction of its engine, run a write that starts with WITH, and then fail.
+    Assert: the database has no row of that write.
+    """
+    engine = build_settings(tmp_path / name).get_engine()
+
+    with pytest.raises(LookupError), engine.begin() as connection:
+        connection.execute(text(statement))
+        raise LookupError
+
+    with engine.begin() as connection:
+        assert connection.execute(text(count)).scalar_one() == 0
 
 
 def list_statements(work: Callable[[], None]) -> list[str]:

@@ -1,16 +1,16 @@
+import asyncio
 import shutil
-from concurrent.futures import ThreadPoolExecutor, wait
 from functools import partial
 from itertools import groupby, pairwise
 from pathlib import Path
-from threading import Event
 
 import pytest
+from fastmcp import Client
+from fastmcp.client.transports import FastMCPTransport
 from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.errors import Refusal
-from agent_skills_mcp.atlas.inventory import git
 from agent_skills_mcp.atlas.models.changes import Body, KindChanged
 from agent_skills_mcp.atlas.models.entities import Found
 from agent_skills_mcp.atlas.models.extraction import NothingLeft, Stage
@@ -18,12 +18,12 @@ from agent_skills_mcp.atlas.models.inventory import Kind, Reason, Row, Tag
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import edit_entity, get_entities, get_mentions
 from agent_skills_mcp.atlas.tools.extraction import count_ranges, lease_range, mark
-from agent_skills_mcp.atlas.tools.inventory import list_inventory, tag_inventory
+from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
-from .files import build_checked, survey_files, write_files
+from .files import build_checked, hold_first_listing, survey_files, write_files
 from .ranges import finish_range, lease_next_range
 from .reads import find_inventoried, read_history
-from .tools import build_settings, call_store, run_tool, survey_location, watch_write_lock
+from .tools import build_settings, call_store, run_tool, send_accepted, serve_together, survey_location
 from .writes import create_entity
 
 type Content = str | dict[str, str]
@@ -99,39 +99,30 @@ def test_an_older_listing_never_replaces_a_newer_one(
     limit: float,
 ) -> None:
     """
-    Arrange: a surveyed folder, and a survey that is held after it listed the disk.
-    Act: ignore a file, start a second survey while the first is held, then let the first one go on.
+    Arrange: a surveyed folder, and a survey on the server that is held after it listed the disk.
+    Act: ignore a file, start a second survey on the same server while the first is held, then let the first one go on.
     Assert: the second survey waits for the first, and tag_inventory asks only for the files of the second listing.
     """
     settings, repo = survey_files(tmp_path, files)
-    listed, released = Event(), Event()
-    original = git.find_listing
+    listed, released = hold_first_listing(monkeypatch, limit)
+    survey = partial(send_accepted, name="list_inventory", arguments={"location": str(repo)})
 
-    def hold_listing(location: Path) -> git.Listing:
-        found = original(location)
-        if not listed.is_set():
-            listed.set()
-            assert released.wait(limit)
-        return found
-
-    monkeypatch.setattr(git, "find_listing", hold_listing)
-    with ThreadPoolExecutor() as running:
-        first = running.submit(partial(run_tool, settings, list_inventory), str(repo))
+    async def survey_twice(client: Client[FastMCPTransport]) -> tuple[bool, bool]:
+        first = asyncio.create_task(survey(client))
         try:
-            started = listed.wait(limit)
+            started = await asyncio.to_thread(listed.wait, limit)
             write_files(repo, ignored)
-            asked = watch_write_lock(settings.get_engine())
-            second = running.submit(partial(run_tool, settings, list_inventory), str(repo))
-            asked_second = asked.wait(limit)
-            waiting = wait([second], timeout=blocked).not_done
+            second = asyncio.create_task(survey(client))
+            _, waiting = await asyncio.wait([second], timeout=blocked)
         finally:
             released.set()
-        first.result(limit)
-        second.result(limit)
+        await asyncio.gather(first, second)
+        return started, second in waiting
+
+    [(started, waited)] = serve_together(settings, [survey_twice])
 
     assert started
-    assert asked_second
-    assert waiting == {second}
+    assert waited
     assert run_tool(settings, tag_inventory, str(repo), []) == build_checked(expected, [], [])
 
 

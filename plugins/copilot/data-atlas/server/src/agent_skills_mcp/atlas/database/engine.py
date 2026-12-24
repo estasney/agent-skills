@@ -4,7 +4,7 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
-from sqlalchemy import URL, Connection, Engine, create_engine, event, insert, text
+from sqlalchemy import URL, Engine, create_engine, event, insert
 from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.pool import ConnectionPoolEntry
 
@@ -17,18 +17,12 @@ def set_pragmas(dbapi_connection: DBAPIConnection, record: ConnectionPoolEntry) 
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.execute("PRAGMA synchronous=NORMAL")
     cursor.close()
+    dbapi_connection.autocommit = False
 
 
-def begin_immediate(connection: Connection) -> None:
-    connection.execute(text("BEGIN IMMEDIATE"))
-
-
-def create_database_engine(path: Path, lock_seconds: float) -> Engine:
-    engine = create_engine(
-        URL.create("sqlite", database=str(path)), connect_args={"isolation_level": None, "timeout": lock_seconds}
-    )
+def create_database_engine(path: Path) -> Engine:
+    engine = create_engine(URL.create("sqlite", database=str(path)))
     event.listen(engine, "connect", set_pragmas)
-    event.listen(engine, "begin", begin_immediate)
     return engine
 
 
