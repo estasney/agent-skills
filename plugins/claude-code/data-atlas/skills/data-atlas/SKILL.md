@@ -24,7 +24,7 @@ Call `atlas_status` again after the workers end. Tell the person how much work i
 
 ## Mark and resolve names
 
-Repeat these steps until `atlas_lease_range` refuses because no range is left. Then stop.
+Repeat these steps until the reply of `atlas_lease_range` says `nothing_left`. Then stop.
 
 1. Lease a range with `atlas_lease_range`. When its stage is `resolve`, go to step 4.
 2. Mark each occurrence of each name in the text with `atlas_mark`. A name is a word or phrase that names one thing. A table name is one example and a business term is another.

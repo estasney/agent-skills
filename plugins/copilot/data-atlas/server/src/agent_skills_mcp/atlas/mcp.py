@@ -1,6 +1,5 @@
 from collections.abc import Callable
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -11,26 +10,34 @@ from pydantic import Field, JsonValue, TypeAdapter
 from sqlalchemy import Engine
 from sqlalchemy.exc import StatementError
 
-from agent_skills_mcp.atlas.chunks import RangeId
-from agent_skills_mcp.atlas.committing import Committed, commit_held_range
-from agent_skills_mcp.atlas.correcting import check_revision, revise_entity
-from agent_skills_mcp.atlas.counting import Counts, count_all_ranges
-from agent_skills_mcp.atlas.deciding import apply_decisions, resolve_items
-from agent_skills_mcp.atlas.decisions import Decided, Decision, Resolved
 from agent_skills_mcp.atlas.deps import CallSettings, ReadingEngine, WritingEngine, build_atlas_lifespan
-from agent_skills_mcp.atlas.leasing import Leased, lease_next_range
-from agent_skills_mcp.atlas.listing import resolve_location
-from agent_skills_mcp.atlas.lookup import Found, Mentioned, find_mentions, read_entities
-from agent_skills_mcp.atlas.marking import Item, mark_directives
-from agent_skills_mcp.atlas.marks import read_finished_item
-from agent_skills_mcp.atlas.merging import merge_targets, require_targets
-from agent_skills_mcp.atlas.names import Text
-from agent_skills_mcp.atlas.records import EntityId, ItemId, build_worker_agent
+from agent_skills_mcp.atlas.entities import merges
+from agent_skills_mcp.atlas.entities.edits import edit_terms
+from agent_skills_mcp.atlas.entities.search import read_entities, read_mentions, search_names
+from agent_skills_mcp.atlas.extraction.decisions import resolve_items, revise_items
+from agent_skills_mcp.atlas.extraction.leases import count_chunks, lease_chunk
+from agent_skills_mcp.atlas.extraction.marks import mark_directives
+from agent_skills_mcp.atlas.extraction.ranges import commit_stage
+from agent_skills_mcp.atlas.inventory.listing import resolve_location
+from agent_skills_mcp.atlas.inventory.survey import survey_location
+from agent_skills_mcp.atlas.inventory.tags import tag_files
+from agent_skills_mcp.atlas.models.base import Text
+from agent_skills_mcp.atlas.models.changes import build_server_agent, build_worker_agent
+from agent_skills_mcp.atlas.models.entities import Found, Hit, Mentioned
+from agent_skills_mcp.atlas.models.extraction import (
+    Committed,
+    Counts,
+    Decided,
+    Decision,
+    Item,
+    Leased,
+    NothingLeft,
+    Resolved,
+)
+from agent_skills_mcp.atlas.models.ids import SentEntity, SentRange
+from agent_skills_mcp.atlas.models.inventory import Checked, Survey, Tag
 from agent_skills_mcp.atlas.refusals import list_problems
-from agent_skills_mcp.atlas.search import Hit, search_names
 from agent_skills_mcp.atlas.settings import RangeSearchSettings
-from agent_skills_mcp.atlas.surveying import Survey, survey_location
-from agent_skills_mcp.atlas.tagging import Checked, Tag, tag_entries
 from agent_skills_mcp.atlas.tools import ToolText, describe_parameters, read_tool_texts
 from agent_skills_mcp.atlas.trimming import Lean
 from agent_skills_mcp.problems import Problems
@@ -68,7 +75,7 @@ def list_inventory(
 ) -> Survey:
     root = resolve_location(Path(location))
     with engine.begin() as connection:
-        return survey_location(connection, root, settings.database, datetime.now(UTC))
+        return survey_location(connection, build_server_agent(), settings, root, datetime.now(UTC))
 
 
 def tag_inventory(
@@ -78,19 +85,19 @@ def tag_inventory(
 ) -> Checked:
     root = resolve_location(Path(location))
     with engine.begin() as connection:
-        return tag_entries(connection, root, tags, datetime.now(UTC))
+        return tag_files(connection, build_worker_agent(), root, tags, datetime.now(UTC))
 
 
 def lease_range(
     settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
-) -> Leased:
+) -> Leased | NothingLeft:
     with engine.begin() as connection:
-        return lease_next_range(connection, settings, datetime.now(UTC))
+        return lease_chunk(connection, settings, datetime.now(UTC))
 
 
 def mark_range(
-    range: RangeId,
+    range: SentRange,
     directives: list[str],
     settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
@@ -100,22 +107,22 @@ def mark_range(
 
 
 def commit_range(
-    range: RangeId,
+    range: SentRange,
     settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
 ) -> Committed:
     with engine.begin() as connection:
-        return commit_held_range(connection, settings, range, datetime.now(UTC))
+        return commit_stage(connection, settings, range, datetime.now(UTC))
 
 
 def resolve_range(
-    range: RangeId,
+    range: SentRange,
     decisions: list[Decision],
     settings: RangeSearchSettings = CallSettings,
     engine: Engine = WritingEngine,
 ) -> Resolved:
     with engine.begin() as connection:
-        return resolve_items(connection, settings, range, decisions, datetime.now(UTC))
+        return resolve_items(connection, build_worker_agent(), settings, range, decisions, datetime.now(UTC))
 
 
 def revise_decisions(
@@ -123,19 +130,18 @@ def revise_decisions(
     engine: Engine = WritingEngine,
 ) -> list[Decided]:
     with engine.begin() as connection:
-        return apply_decisions(connection, decisions, partial(read_finished_item, connection), datetime.now(UTC))
+        return revise_items(connection, build_worker_agent(), decisions, datetime.now(UTC))
 
 
 def count_ranges(
-    settings: RangeSearchSettings = CallSettings,
     engine: Engine = ReadingEngine,
 ) -> Counts:
     with engine.begin() as connection:
-        return count_all_ranges(connection, settings, datetime.now(UTC))
+        return count_chunks(connection, datetime.now(UTC))
 
 
 def get_entities(
-    entities: list[EntityId],
+    entities: list[SentEntity],
     engine: Engine = ReadingEngine,
 ) -> list[Found]:
     with engine.begin() as connection:
@@ -148,38 +154,36 @@ def search_entities(
     engine: Engine = ReadingEngine,
 ) -> list[Hit]:
     with engine.begin() as connection:
-        return search_names(connection, search, settings)
+        return search_names(connection, settings, search)
 
 
 def get_mentions(
-    entities: list[EntityId],
+    entities: list[SentEntity],
     engine: Engine = ReadingEngine,
 ) -> list[Mentioned]:
     with engine.begin() as connection:
-        return [each for entity in dict.fromkeys(entities) for each in find_mentions(connection, entity)]
+        return read_mentions(connection, entities)
 
 
 def merge_entities(
-    entities: Annotated[list[ItemId], Field(min_length=2)],
+    entities: Annotated[list[SentEntity], Field(min_length=2)],
     engine: Engine = WritingEngine,
 ) -> Found:
     with engine.begin() as connection:
-        targets = require_targets(connection, entities)
-        kept = merge_targets(connection, build_worker_agent(), targets, datetime.now(UTC))
+        kept = merges.merge_entities(connection, build_worker_agent(), entities, datetime.now(UTC))
         [found] = read_entities(connection, [kept])
     return found
 
 
 def edit_entity(
-    entity: ItemId,
+    entity: SentEntity,
     label: Text | None = None,
     description: Text | None = None,
     aliases: list[Text] | None = None,
     engine: Engine = WritingEngine,
 ) -> Found:
-    check_revision(label, description, aliases)
     with engine.begin() as connection:
-        revise_entity(connection, entity, label, description, aliases, datetime.now(UTC))
+        edit_terms(connection, build_worker_agent(), entity, label, description, aliases, datetime.now(UTC))
         [found] = read_entities(connection, [entity])
     return found
 

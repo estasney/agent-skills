@@ -1,30 +1,25 @@
-import json
+from collections.abc import Collection
 
 from sqlalchemy import REAL, Select, cast, func, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.queries.ordering import build_number_order
+from agent_skills_mcp.atlas.queries.entities import select_findable_names
+from agent_skills_mcp.atlas.queries.sets import build_set
 
 
-def build_similar_select(pieces: set[str], threshold: float) -> Select[str, str]:
-    wanted = func.json_each(json.dumps(sorted(pieces))).table_valued("value")
-    count = func.count()
-    near = (
-        select(orm.Trigram.name, count.label("shared"))
-        .where(orm.Trigram.gram.in_(select(wanted.c.value)))
+def build_similar_select(grams: Collection[str], threshold: float) -> Select[int, str]:
+    shared = (
+        select(orm.Trigram.name, func.count().label("count"))
+        .where(orm.Trigram.gram.in_(build_set("grams", list[str]).params(grams=sorted(grams))))
         .group_by(orm.Trigram.name)
-        .having(cast(count, REAL) / len(pieces) >= threshold)
-        .cte("near")
+        .having(cast(func.count(), REAL) / len(grams) >= threshold)
+        .cte("shared")
         .prefix_with("MATERIALIZED")
     )
-    similarity = cast(near.c.shared, REAL) / (len(pieces) + orm.TrigramName.size - near.c.shared)
-    scored = (
-        select(orm.TrigramName.entity, orm.TrigramName.key, similarity.label("similarity"))
-        .join(near, orm.TrigramName.id == near.c.name)
-        .cte("scored")
-    )
+    similarity = cast(shared.c.count, REAL) / (len(grams) + orm.Name.size - shared.c.count)
     return (
-        select(scored.c.entity, scored.c.key)
-        .where(scored.c.similarity >= threshold)
-        .order_by(scored.c.similarity.desc(), build_number_order(scored.c.entity), scored.c.key)
+        select_findable_names()
+        .join(shared, shared.c.name == orm.Name.id)
+        .where(similarity >= threshold)
+        .order_by(similarity.desc(), orm.Name.entity, orm.Name.words)
     )

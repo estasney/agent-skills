@@ -1,10 +1,10 @@
 import uuid
-from datetime import UTC, datetime
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
 
-from sqlalchemy import Connection, Engine
+from sqlalchemy import Connection, Engine, insert
 
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import (
     build_engine,
     check_foreign_keys,
@@ -16,12 +16,7 @@ from agent_skills_mcp.atlas.db import (
     read_scripts,
     upgrade_tables,
 )
-from agent_skills_mcp.atlas.drafting import apply_edits
-from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.ownership import Owner, get_default_base, require_owner, write_stamp
-from agent_skills_mcp.atlas.records import build_server_agent
-from agent_skills_mcp.atlas.setting_store import save_setting
-from agent_skills_mcp.atlas.vocabulary import get_prefix, list_start_terms
 
 
 class NoDatabase(FileNotFoundError):
@@ -90,16 +85,6 @@ def update_database(engine: Engine, path: Path) -> None:
             check_foreign_keys(connection)
 
 
-def create_atlas(connection: Connection, base: str, now: datetime) -> None:
-    save_setting(connection, "base", base)
-    apply_edits(
-        connection,
-        build_server_agent(),
-        [Create(prefix=get_prefix(start), label=label) for start, label in list_start_terms()],
-        now,
-    )
-
-
 def create_database(path: Path, timeout_seconds: float, retry_seconds: float) -> bool:
     require_folder(path.parent)
     engine = build_engine(path, "rwc", timeout_seconds)
@@ -113,5 +98,5 @@ def create_database(path: Path, timeout_seconds: float, retry_seconds: float) ->
                 return False
             write_stamp(connection)
             create_tables(connection)
-            create_atlas(connection, f"{get_default_base()}{uuid.uuid4()}:", datetime.now(UTC))
+            connection.execute(insert(orm.Setting).values(name="base", value=f"{get_default_base()}{uuid.uuid4()}:"))
     return True

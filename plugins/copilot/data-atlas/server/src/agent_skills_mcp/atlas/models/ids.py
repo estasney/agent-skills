@@ -1,0 +1,31 @@
+from enum import Enum
+from typing import Annotated
+
+from pydantic import GetCoreSchemaHandler, PlainSerializer
+from pydantic_core import CoreSchema, core_schema
+
+
+class Letter(Enum):
+    ENTITY = "Q"
+    ITEM = "M"
+    RANGE = "R"
+
+    def format_id(self, number: int) -> str:
+        return f"{self.value}{number}"
+
+    def parse_id(self, sent: str) -> int:
+        return int(sent.removeprefix(self.value))
+
+    def __get_pydantic_core_schema__(self, source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
+        return core_schema.no_info_after_validator_function(
+            self.parse_id, core_schema.str_schema(pattern=f"^{self.value}[1-9][0-9]*$")
+        )
+
+
+SentEntity = Annotated[int, Letter.ENTITY]
+SentItem = Annotated[int, Letter.ITEM]
+SentRange = Annotated[int, Letter.RANGE]
+
+EntityId = Annotated[int, PlainSerializer(Letter.ENTITY.format_id)]
+ItemId = Annotated[int, PlainSerializer(Letter.ITEM.format_id)]
+RangeId = Annotated[int, PlainSerializer(Letter.RANGE.format_id)]
