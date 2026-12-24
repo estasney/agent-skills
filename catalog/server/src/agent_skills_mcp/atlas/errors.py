@@ -281,7 +281,8 @@ class EntityExists(DecisionRefused):
         held = Letter.ENTITY.format_id(entity)
         super().__init__(
             f"{held} already has this label and description",
-            f"a match on {held}. Send {match}. Or use a create whose label or description tells the new entity apart",
+            f'a match on {held}. Send {{"match":{{"item":…,"entity":"{held}"}}}}. '
+            "Or use a create whose label or description tells the new entity apart",
         )
 
 

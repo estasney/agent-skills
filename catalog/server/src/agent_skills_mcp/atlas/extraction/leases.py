@@ -23,39 +23,21 @@ class ReadableChunk:
     text: str
 
 
-@dataclass(frozen=True)
-class Search:
-    chunk: ReadableChunk | None
-    passed_over: dict[int, State]
-
-
 def lease_chunk(connection: Connection, settings: RangeSearchSettings, now: datetime) -> Leased | NothingLeft:
-    search = find_readable_chunk(connection, now)
+    chunk, passed_over = find_readable_chunk(connection, now)
     execute_each(
         connection,
         update(orm.File).where(orm.File.entity == bindparam("passed_over")).values(state=bindparam("found")),
-        [{"passed_over": file, "found": state} for file, state in search.passed_over.items()],
+        [{"passed_over": file, "found": state} for file, state in passed_over.items()],
     )
-    if search.chunk is None:
-        return NothingLeft()
-    leased = connection.execute(
-        insert(orm.Lease)
-        .values(chunk=search.chunk.id, held_until=settings.compute_lease_end(now))
-        .returning(orm.Lease.id)
-    ).scalar_one()
-    items = connection.scalars(
-        select(orm.Item.id).where(orm.Item.chunk == search.chunk.id, orm.Item.committed.is_(True)).order_by(orm.Item.id)
-    ).all()
-    return Leased(
-        range=leased,
-        stage=search.chunk.stage,
-        path=search.chunk.path,
-        text=search.chunk.text,
-        items=build_items(connection, settings, items),
-    )
+    match chunk:
+        case NothingLeft():
+            return chunk
+        case ReadableChunk():
+            return insert_lease(connection, settings, chunk, now)
 
 
-def find_readable_chunk(connection: Connection, now: datetime) -> Search:
+def find_readable_chunk(connection: Connection, now: datetime) -> tuple[ReadableChunk | NothingLeft, dict[int, State]]:
     passed_over: dict[int, State] = {}
     for row in connection.execute(
         select(
@@ -79,11 +61,25 @@ def find_readable_chunk(connection: Connection, now: datetime) -> Search:
             case State() as state:
                 passed_over[row.entity] = state
             case whole:
-                return Search(
-                    chunk=ReadableChunk(id=row.id, stage=row.stage, path=row.path, text=whole[row.start : row.stop]),
-                    passed_over=passed_over,
-                )
-    return Search(chunk=None, passed_over=passed_over)
+                chunk = ReadableChunk(id=row.id, stage=row.stage, path=row.path, text=whole[row.start : row.stop])
+                return chunk, passed_over
+    return NothingLeft(), passed_over
+
+
+def insert_lease(connection: Connection, settings: RangeSearchSettings, chunk: ReadableChunk, now: datetime) -> Leased:
+    leased = connection.execute(
+        insert(orm.Lease).values(chunk=chunk.id, held_until=settings.compute_lease_end(now)).returning(orm.Lease.id)
+    ).scalar_one()
+    items = connection.scalars(
+        select(orm.Item.id).where(orm.Item.chunk == chunk.id, orm.Item.committed.is_(True)).order_by(orm.Item.id)
+    ).all()
+    return Leased(
+        range=leased,
+        stage=chunk.stage,
+        path=chunk.path,
+        text=chunk.text,
+        items=build_items(connection, settings, items),
+    )
 
 
 def count_chunks(connection: Connection, now: datetime) -> Counts:

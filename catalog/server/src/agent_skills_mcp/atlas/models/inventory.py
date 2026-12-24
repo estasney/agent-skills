@@ -1,4 +1,4 @@
-from enum import StrEnum
+from enum import Enum, StrEnum
 
 from agent_skills_mcp.atlas.models.base import Closed
 
@@ -8,7 +8,7 @@ class Kind(StrEnum):
     DIRECTORY = "directory"
 
 
-class State(StrEnum):
+class State(Enum):
     LISTED = "listed"
     UNLISTED = "unlisted"
     CHANGED = "changed"

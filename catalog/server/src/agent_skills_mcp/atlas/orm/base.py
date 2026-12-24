@@ -1,5 +1,5 @@
 from datetime import datetime
-from enum import StrEnum
+from enum import Enum
 from typing import ClassVar, override
 
 from pydantic import TypeAdapter
@@ -30,7 +30,7 @@ class JSONSQLAdapter[T](TypeDecorator[T]):
         return self.adapter.validate_json(value)
 
 
-class EnumSQLAdapter[T: StrEnum](TypeDecorator[T]):
+class EnumSQLAdapter[T: Enum](TypeDecorator[T]):
     impl = Text
     cache_ok = True
 
