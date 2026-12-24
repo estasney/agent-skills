@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import git, orm
-from agent_skills_mcp.atlas.errors import FileMissing
+from agent_skills_mcp.atlas.errors.extraction import FileMissing
 from agent_skills_mcp.atlas.mcp import (
     count_ranges,
     edit_entity,

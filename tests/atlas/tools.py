@@ -3,7 +3,6 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from functools import partial
 from inspect import signature
 from pathlib import Path
 from tempfile import gettempdir
@@ -21,7 +20,15 @@ from agent_skills_mcp.atlas.deps import ReadingEngine
 from agent_skills_mcp.atlas.mcp import build_atlas_server, list_inventory
 from agent_skills_mcp.atlas.models.inventory import Survey
 from agent_skills_mcp.atlas.opening import create_database
-from agent_skills_mcp.atlas.settings import DatabaseSettings, RangeSearchSettings, SearchSettings, load_settings
+from agent_skills_mcp.atlas.settings import (
+    DatabaseSettings,
+    RangeSearchSettings,
+    SearchSettings,
+    get_variable_name,
+    load_settings,
+)
+from agent_skills_mcp.models.settings import AtlasSettings
+from agent_skills_mcp.plain_errors import PlainErrors
 from tests.replies import join_text
 
 
@@ -35,8 +42,16 @@ def run_tool[**P, R](database: Path, function: Callable[P, R], *args: P.args, **
     return function(*args, **kwargs)
 
 
+def read_environment_settings() -> RangeSearchSettings:
+    fields = [name.removeprefix("atlas_") for name in AtlasSettings.model_fields]
+    chosen = {field: os.environ[name] for field in fields if (name := get_variable_name(field)) in os.environ}
+    return load_settings(RangeSearchSettings, **chosen)
+
+
 def build_environment_server() -> FastMCP:
-    return build_atlas_server(partial(load_settings, RangeSearchSettings), Path(gettempdir()) / "data-atlas")
+    server = build_atlas_server(read_environment_settings, Path(gettempdir()) / "data-atlas")
+    server.add_middleware(PlainErrors())
+    return server
 
 
 def limit_candidates(limit: int) -> SearchSettings:

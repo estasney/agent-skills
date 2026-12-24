@@ -12,9 +12,9 @@ from sqlalchemy import Connection, select
 from time_machine import Traveller
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.errors import (
+from agent_skills_mcp.atlas.errors.base import ListRefused
+from agent_skills_mcp.atlas.errors.extraction import (
     EntityExists,
-    ListRefused,
     MarkClosed,
     MarkOpen,
     RangeDone,

@@ -16,26 +16,8 @@ from agent_skills_mcp.atlas.db import (
     read_scripts,
     upgrade_tables,
 )
+from agent_skills_mcp.atlas.errors.database import NoDatabase, NoFolder, UnknownRevision
 from agent_skills_mcp.atlas.ownership import Owner, get_default_base, require_owner, write_stamp
-
-
-class NoDatabase(FileNotFoundError):
-    def __init__(self, path: Path) -> None:
-        super().__init__(path)
-        self.path = path
-
-
-class NoFolder(FileNotFoundError):
-    def __init__(self, path: Path) -> None:
-        super().__init__(path)
-        self.path = path
-
-
-class UnknownRevision(LookupError):
-    def __init__(self, path: Path, revision: str | None) -> None:
-        super().__init__(path, revision)
-        self.path = path
-        self.revision = revision
 
 
 def read_mode(path: Path) -> int | None:
@@ -52,7 +34,7 @@ def require_database(path: Path) -> None:
 
 
 def require_folder(path: Path) -> None:
-    mode = read_mode(path)
+    mode = read_mode(path.parent)
     if mode is None or not S_ISDIR(mode):
         raise NoFolder(path)
 
@@ -82,11 +64,11 @@ def update_database(engine: Engine, path: Path) -> None:
         require_contents(connection, path)
         if not is_current(connection, path):
             upgrade_tables(connection)
-            check_foreign_keys(connection)
+            check_foreign_keys(connection, path)
 
 
 def create_database(path: Path, timeout_seconds: float, retry_seconds: float) -> bool:
-    require_folder(path.parent)
+    require_folder(path)
     engine = build_engine(path, "rwc", timeout_seconds)
     with engine.execution_options(begin="BEGIN").begin() as connection:
         if require_owner(path, connection) is not Owner.EMPTY:

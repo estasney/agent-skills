@@ -8,11 +8,11 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import execute_each
 from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.entities.names import add_names, create_entities, find_same_terms, find_targets, normalize
-from agent_skills_mcp.atlas.errors import (
+from agent_skills_mcp.atlas.errors.base import ListRefused
+from agent_skills_mcp.atlas.errors.extraction import (
     CreatedInCall,
     DecisionRefused,
     EntityExists,
-    ListRefused,
     MarkOpen,
     NoItem,
     NotCommitted,

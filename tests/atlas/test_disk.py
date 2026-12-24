@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 
 from agent_skills_mcp.atlas import git
+from agent_skills_mcp.atlas.errors.inventory import ClosedRules
 from agent_skills_mcp.atlas.inventory.disk import find_disk_paths, list_shadowed
-from agent_skills_mcp.atlas.inventory.listing import ClosedRules, list_entries, resolve_location
+from agent_skills_mcp.atlas.inventory.listing import list_entries, resolve_location
 from agent_skills_mcp.atlas.mcp import count_ranges, mark_range, tag_inventory
 from agent_skills_mcp.atlas.models.inventory import Reason, Row, Tag
 
@@ -255,4 +256,4 @@ def test_a_closed_gitignore_above_is_found_when_git_spells_its_folder_in_another
     with pytest.raises(ClosedRules) as refused:
         survey_location(folded_path / "atlas.sqlite3", str(location / inner))
 
-    assert refused.value.paths == [location / ".gitignore"]
+    assert refused.value.wrong == ClosedRules([location / ".gitignore"]).wrong

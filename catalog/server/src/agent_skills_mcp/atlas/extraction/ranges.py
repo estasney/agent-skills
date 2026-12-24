@@ -5,7 +5,7 @@ from pathlib import Path
 from sqlalchemy import Connection, select, update
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.errors import (
+from agent_skills_mcp.atlas.errors.extraction import (
     FileChanged,
     FileMissing,
     FileUnreadable,

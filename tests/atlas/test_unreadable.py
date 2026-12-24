@@ -3,10 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from agent_skills_mcp.atlas.errors import FileUnreadable
+from agent_skills_mcp.atlas.errors.extraction import FileUnreadable
 from agent_skills_mcp.atlas.mcp import commit_range, count_ranges, lease_range, mark_range
 from agent_skills_mcp.atlas.models.extraction import Counts, NothingLeft
-from agent_skills_mcp.atlas.refusals import list_problems
 
 from .files import block_read, survey_files
 from .ranges import lease_next_range
@@ -122,7 +121,7 @@ def test_a_mark_in_an_unreadable_file_is_refused_with_its_name(
         with pytest.raises(FileUnreadable) as refused:
             run_tool(database, mark_range, leased, [directive])
 
-    [problem] = list_problems(refused.value, {"range": leased}, {})
+    [problem] = refused.value.list_problems({"range": leased})
     assert problem.wrong == f"{location / name} {said}"
 
 

@@ -12,11 +12,11 @@ from hypothesis import strategies as st
 from pydantic import JsonValue
 from time_machine import Traveller
 
-from agent_skills_mcp.atlas.errors import FileChanged, FileMissing, LeaseEnded, ListRefused, MarkClosed, UnknownRange
+from agent_skills_mcp.atlas.errors.base import ListRefused
+from agent_skills_mcp.atlas.errors.extraction import FileChanged, FileMissing, LeaseEnded, MarkClosed, UnknownRange
+from agent_skills_mcp.atlas.errors.settings import BadRuntimeSettings
 from agent_skills_mcp.atlas.mcp import commit_range, count_ranges, lease_range, mark_range
 from agent_skills_mcp.atlas.models.extraction import Counts, Leased, NothingLeft, Stage
-from agent_skills_mcp.atlas.refusals import explain_settings
-from agent_skills_mcp.atlas.settings import BadRuntimeSettings, get_variable_name
 
 from .files import survey_files, write_files
 from .ranges import lease_every_range, lease_next_range
@@ -627,7 +627,7 @@ def test_a_bad_limit_is_refused(
     with pytest.raises(BadRuntimeSettings) as refused:
         lease_next_range(database)
 
-    assert [each.name for each in explain_settings(refused.value, get_variable_name)] == [name]
+    assert [each.name for each in refused.value.problems] == [name]
 
 
 def run_worker(database: Path) -> list[str]:

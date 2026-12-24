@@ -5,6 +5,7 @@ from collections.abc import Callable
 from itertools import takewhile
 from pathlib import Path
 
+from agent_skills_mcp.atlas.errors.inventory import GitMissing, GitRefused
 from agent_skills_mcp.atlas.inventory.disk import find_disk_paths
 from agent_skills_mcp.atlas.models.base import Closed
 
@@ -15,20 +16,6 @@ class Listing(Closed):
     files: frozenset[str]
     repositories: frozenset[Path]
     ignored: frozenset[Path]
-
-
-class GitRefused(RuntimeError):
-    def __init__(self, location: Path, code: int, output: str) -> None:
-        super().__init__(location, code, output)
-        self.location = location
-        self.code = code
-        self.output = output
-
-
-class GitMissing(RuntimeError):
-    def __init__(self, location: Path) -> None:
-        super().__init__(location)
-        self.location = location
 
 
 def run_git(location: Path, *args: str) -> subprocess.CompletedProcess[bytes]:

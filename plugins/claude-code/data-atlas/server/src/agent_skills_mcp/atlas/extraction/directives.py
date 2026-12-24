@@ -3,11 +3,11 @@ from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from urllib.parse import unquote_to_bytes
 
-from agent_skills_mcp.atlas.errors import (
+from agent_skills_mcp.atlas.errors.base import ListRefused
+from agent_skills_mcp.atlas.errors.extraction import (
     DirectiveRefused,
     EdgeSpace,
     EmptyTerm,
-    ListRefused,
     MatchedTwice,
     NoStartTerm,
     NoTextPrefix,

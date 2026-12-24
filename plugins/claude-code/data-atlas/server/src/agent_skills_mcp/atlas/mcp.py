@@ -8,12 +8,12 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import FunctionTool, ToolResult
 from pydantic import Field, JsonValue, TypeAdapter
 from sqlalchemy import Engine
-from sqlalchemy.exc import StatementError
 
 from agent_skills_mcp.atlas.deps import CallSettings, ReadingEngine, WritingEngine, build_atlas_lifespan
 from agent_skills_mcp.atlas.entities import merges
 from agent_skills_mcp.atlas.entities.edits import edit_terms
 from agent_skills_mcp.atlas.entities.search import read_entities, read_mentions, search_names
+from agent_skills_mcp.atlas.errors.base import Refusal
 from agent_skills_mcp.atlas.extraction.decisions import resolve_items, revise_items
 from agent_skills_mcp.atlas.extraction.leases import count_chunks, lease_chunk
 from agent_skills_mcp.atlas.extraction.marks import mark_directives
@@ -36,7 +36,6 @@ from agent_skills_mcp.atlas.models.extraction import (
 )
 from agent_skills_mcp.atlas.models.ids import SentEntity, SentRange
 from agent_skills_mcp.atlas.models.inventory import Checked, Survey, Tag
-from agent_skills_mcp.atlas.refusals import list_problems
 from agent_skills_mcp.atlas.settings import RangeSearchSettings
 from agent_skills_mcp.atlas.tools import ToolText, describe_parameters, read_tool_texts
 from agent_skills_mcp.atlas.trimming import Lean
@@ -44,28 +43,22 @@ from agent_skills_mcp.problems import Problems
 from agent_skills_mcp.schema import compact_schema
 
 
-def explain_failure(error: Exception, arguments: dict[str, object], schema: JsonValue) -> Exception:
-    if found := list_problems(error, arguments, schema):
-        return ToolError(str(Problems(found)))
-    match error:
-        case RuntimeError(__cause__=Exception() as cause):
-            return explain_failure(cause, arguments, schema)
-        case StatementError(orig=Exception() as original):
-            return original
-        case _:
-            return error
-
-
 class AtlasTool(FunctionTool):
     async def run(self, arguments: dict[str, object]) -> ToolResult:
         try:
+            return await self.run_unwrapped(arguments)
+        except Refusal as refusal:
+            raise ToolError(str(Problems(refusal.list_problems(arguments)))) from refusal
+
+    async def run_unwrapped(self, arguments: dict[str, object]) -> ToolResult:
+        try:
             return await super().run(arguments)
-        except Exception as error:
-            match explain_failure(error, arguments, self.parameters):
-                case failure if failure is error:
+        except RuntimeError as error:
+            match error.__cause__:
+                case Exception() as cause:
+                    raise cause from cause.__cause__
+                case _:
                     raise
-                case failure:
-                    raise failure from failure.__cause__
 
 
 def list_inventory(

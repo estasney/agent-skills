@@ -5,28 +5,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from agent_skills_mcp.atlas import git
+from agent_skills_mcp.atlas.errors.inventory import ClosedRules, DatabaseLocation, NoHome, NoLocation
 from agent_skills_mcp.atlas.inventory.disk import find_disk_paths, find_state, list_shadowed
 from agent_skills_mcp.atlas.models.base import Closed
 from agent_skills_mcp.atlas.models.inventory import State
-from agent_skills_mcp.models.base import expand_home
-
-
-class NoLocation(FileNotFoundError):
-    def __init__(self, location: Path) -> None:
-        super().__init__(location)
-        self.location = location
-
-
-class DatabaseLocation(ValueError):
-    def __init__(self, location: Path) -> None:
-        super().__init__(location)
-        self.location = location
-
-
-class ClosedRules(PermissionError):
-    def __init__(self, paths: list[Path]) -> None:
-        super().__init__(paths)
-        self.paths = paths
+from agent_skills_mcp.models.base import UnknownHome, expand_home
 
 
 class Walked(Closed):
@@ -41,7 +24,10 @@ class Entries(Closed):
 
 
 def resolve_location(location: Path) -> Path:
-    path = expand_home(location).resolve()
+    try:
+        path = expand_home(location).resolve()
+    except UnknownHome as error:
+        raise NoHome(location) from error
     return find_disk_paths([path])[path]
 
 

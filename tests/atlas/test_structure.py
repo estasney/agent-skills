@@ -11,6 +11,7 @@ from sqlalchemy import Engine, event
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import build_engine, build_migration_config, open_migration, upgrade_tables
+from agent_skills_mcp.atlas.errors.database import ForeignDatabase
 from agent_skills_mcp.atlas.mcp import (
     commit_range,
     count_ranges,
@@ -27,7 +28,7 @@ from agent_skills_mcp.atlas.mcp import (
 )
 from agent_skills_mcp.atlas.models.extraction import Decision
 from agent_skills_mcp.atlas.models.inventory import Reason, Tag
-from agent_skills_mcp.atlas.ownership import ForeignDatabase, get_application_id
+from agent_skills_mcp.atlas.ownership import get_application_id
 
 from .files import survey_files, write_files
 from .ranges import build_create, build_match, fill_database, lease_next_range

@@ -8,7 +8,7 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import execute_each, return_each
 from agent_skills_mcp.atlas.entities.names import normalize
 from agent_skills_mcp.atlas.entities.search import find_candidates
-from agent_skills_mcp.atlas.errors import MarkClosed
+from agent_skills_mcp.atlas.errors.extraction import MarkClosed
 from agent_skills_mcp.atlas.extraction.directives import Position, find_positions
 from agent_skills_mcp.atlas.extraction.ranges import HeldRange, read_held_range, renew_lease
 from agent_skills_mcp.atlas.models.extraction import Item, Stage

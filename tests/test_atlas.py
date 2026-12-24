@@ -10,7 +10,7 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas.errors import DirectiveRefused
+from agent_skills_mcp.atlas.errors.extraction import DirectiveRefused
 from agent_skills_mcp.atlas.extraction.directives import Directive, parse_directive
 from agent_skills_mcp.atlas.mount import read_atlas_settings
 from agent_skills_mcp.atlas.settings import get_variable_name

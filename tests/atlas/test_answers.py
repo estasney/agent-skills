@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas.errors import UnknownEntity
+from agent_skills_mcp.atlas.errors.entities import UnknownEntity
 from agent_skills_mcp.atlas.mcp import get_mentions, search_entities
 from agent_skills_mcp.atlas.models.ids import Letter
 

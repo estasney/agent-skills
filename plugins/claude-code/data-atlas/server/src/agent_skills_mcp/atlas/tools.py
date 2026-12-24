@@ -48,7 +48,3 @@ def add_text(schema: JsonValue, text: str | None) -> JsonValue:
             return {**schema, "description": text}
         case _:
             return schema
-
-
-def read_first_sentence(text: str) -> str:
-    return text.partition("\n")[0].removesuffix(".")

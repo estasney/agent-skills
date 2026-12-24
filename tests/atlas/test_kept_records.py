@@ -7,7 +7,8 @@ import pytest
 from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.errors import FileMissing, PathTaken
+from agent_skills_mcp.atlas.errors.extraction import FileMissing
+from agent_skills_mcp.atlas.errors.inventory import PathTaken
 from agent_skills_mcp.atlas.inventory.survey import create_entries
 from agent_skills_mcp.atlas.mcp import (
     commit_range,

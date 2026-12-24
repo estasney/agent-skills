@@ -10,7 +10,8 @@ import pytest
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas import opening
-from agent_skills_mcp.atlas.db import BrokenKey, build_engine, read_revision
+from agent_skills_mcp.atlas.db import build_engine, read_revision
+from agent_skills_mcp.atlas.errors.database import BrokenKey
 from agent_skills_mcp.atlas.inventory.survey import record_survey
 from agent_skills_mcp.atlas.mcp import count_ranges, get_mentions, search_entities
 from agent_skills_mcp.atlas.settings import DatabaseSettings
@@ -18,7 +19,7 @@ from agent_skills_mcp.atlas.settings import DatabaseSettings
 from .later import read_revisions_in
 from .ranges import fill_database
 from .reads import list_rows
-from .tools import call_store, open_store, run_tool, watch_write_lock
+from .tools import call_store, call_tool, open_store, run_tool, watch_write_lock
 
 type Release = Callable[..., Path]
 
@@ -165,8 +166,42 @@ def test_a_revision_that_breaks_a_key_is_taken_back(
     with pytest.raises(BrokenKey) as refused:
         open_store(database)
 
-    assert refused.value.table == table
+    assert f"the table {table} points" in str(refused.value)
     assert dump_database(database) == before
+
+
+@pytest.mark.parametrize(("variable", "tool"), [("DATA_ATLAS_DATABASE", "status")])
+@pytest.mark.parametrize(
+    ("broken", "said"),
+    [
+        (
+            "INSERT INTO mention (item, lease, start, stop, line, quote) VALUES (99, 1, 0, 1, 1, 'a')",
+            "Error calling tool 'status': {database} cannot be used. "
+            "Row 3 of the table mention points at a row that is not there",
+        )
+    ],
+)
+def test_a_tool_names_the_database_with_a_broken_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    release_revision: Release,
+    variable: str,
+    tool: str,
+    broken: str,
+    said: str,
+) -> None:
+    """
+    Arrange: a database, and a later version whose revision adds a mention of an item that is not there.
+    Act: call a tool of the later version.
+    Assert: the reply is an error that names the database, the table and the row.
+    """
+    database, _ = fill_database(tmp_path)
+    release_revision(broken)
+    monkeypatch.setenv(variable, str(database))
+
+    failed, _, message = call_tool(tool, {})
+
+    assert (failed, message) == (True, said.format(database=database))
 
 
 def release_in_worker(folder: Path) -> None:

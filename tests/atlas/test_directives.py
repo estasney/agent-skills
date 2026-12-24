@@ -5,7 +5,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from agent_skills_mcp.atlas.errors import DirectiveRefused, EdgeSpace, MatchedTwice, Unmatched
+from agent_skills_mcp.atlas.errors.extraction import DirectiveRefused, EdgeSpace, MatchedTwice, Unmatched
 from agent_skills_mcp.atlas.extraction.directives import Position, find_position
 
 

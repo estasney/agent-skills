@@ -4,22 +4,17 @@ from pathlib import Path
 from fastmcp.exceptions import ToolError
 from fastmcp.utilities.logging import get_logger
 
-from agent_skills_mcp.atlas.db import DatabaseFailure
-from agent_skills_mcp.atlas.opening import NoFolder, create_database
-from agent_skills_mcp.atlas.ownership import ForeignDatabase
-from agent_skills_mcp.atlas.refusals import explain_settings
-from agent_skills_mcp.atlas.settings import BadRuntimeSettings, DatabaseSettings, get_setting_name
-from agent_skills_mcp.atlas.wording import describe_failure
-from agent_skills_mcp.problems import Problems
+from agent_skills_mcp.atlas.errors.base import AtlasError
+from agent_skills_mcp.atlas.opening import create_database
+from agent_skills_mcp.atlas.settings import DatabaseSettings
+from agent_skills_mcp.problems import Problems, end_sentence
 
 
 def read_start_settings(read_settings: Callable[[], DatabaseSettings]) -> DatabaseSettings | None:
     logger = get_logger(__name__)
     try:
         return read_settings()
-    except BadRuntimeSettings as error:
-        logger.warning("%s", Problems(explain_settings(error, get_setting_name)))
-    except (ToolError, Problems, OSError) as error:
+    except (AtlasError, ToolError, Problems, OSError) as error:
         logger.warning("%s", error)
     return None
 
@@ -34,8 +29,8 @@ def create_first_database(settings: DatabaseSettings, data_folder: Path) -> None
     try:
         make_data_folder(data_folder, settings.database)
         created = create_database(settings.database, settings.start_timeout_seconds, settings.write_ahead_retry_seconds)
-    except (ForeignDatabase, NoFolder, DatabaseFailure, OSError) as error:
-        logger.warning("%s", describe_failure(error, settings.database))
+    except (AtlasError, OSError) as error:
+        logger.warning("%s", end_sentence(str(error)))
     else:
         if created:
             logger.info("Data Atlas made a new database at %s.", settings.database)

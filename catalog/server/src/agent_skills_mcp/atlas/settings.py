@@ -1,16 +1,21 @@
+from collections.abc import Collection
 from datetime import datetime
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
 
-from pydantic import Field, PositiveFloat, PositiveInt, ValidationError, field_validator
+from pydantic import Field, JsonValue, PositiveFloat, PositiveInt, TypeAdapter, ValidationError, field_validator
 from pydantic_core import ErrorDetails, PydanticCustomError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.db import build_engine
+from agent_skills_mcp.atlas.errors.settings import BadRuntimeSettings
 from agent_skills_mcp.atlas.opening import read_mode, require_database, update_database
 from agent_skills_mcp.models.base import expand_home
-from agent_skills_mcp.models.settings import AtlasSettings, describe_atlas_database
+from agent_skills_mcp.models.settings import describe_atlas_database
+from agent_skills_mcp.problems import Problem
+from agent_skills_mcp.schema import compact_schema
+from agent_skills_mcp.validation import explain_validation_error
 
 
 def get_variable_prefix() -> str:
@@ -78,13 +83,6 @@ class RangeSearchSettings(DatabaseSettings, RangeSettings, SearchSettings):
     pass
 
 
-class BadRuntimeSettings(ValueError):
-    def __init__(self, kind: type[RuntimeSettings], errors: list[ErrorDetails]) -> None:
-        super().__init__(kind, errors)
-        self.kind = kind
-        self.errors = errors
-
-
 def is_database_file(path: Path) -> bool:
     header = b"SQLite format 3\x00"
     with path.open("rb") as file:
@@ -96,13 +94,21 @@ def get_variable_name(field: str) -> str:
     return f"{get_variable_prefix()}{field}".upper()
 
 
-def get_setting_name(field: str) -> str:
-    name = f"atlas_{field}"
-    return name if name in AtlasSettings.model_fields else get_variable_name(field)
+def explain_setting(kind: type[RuntimeSettings], error: ErrorDetails, chosen: Collection[str]) -> Problem:
+    problem = explain_validation_error(
+        error, compact_schema(TypeAdapter(JsonValue).validate_python(kind.model_json_schema()))
+    )
+    field = problem.name
+    return problem.model_copy(
+        update={
+            "name": f"atlas_{field}" if field in chosen else get_variable_name(field),
+            "accepted": kind.model_fields[field].description or problem.accepted,
+        }
+    )
 
 
 def load_settings[Kind: RuntimeSettings](kind: type[Kind], **chosen: object) -> Kind:
     try:
         return kind.model_validate(chosen)
     except ValidationError as error:
-        raise BadRuntimeSettings(kind, error.errors()) from error
+        raise BadRuntimeSettings([explain_setting(kind, each, chosen) for each in error.errors()]) from error
