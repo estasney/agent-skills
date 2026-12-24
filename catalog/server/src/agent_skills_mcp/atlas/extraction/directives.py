@@ -1,78 +1,37 @@
 import unicodedata
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
+from dataclasses import dataclass
 from urllib.parse import unquote_to_bytes
 
-from agent_skills_mcp.atlas.records import Closed
+from agent_skills_mcp.atlas.errors import (
+    DirectiveRefused,
+    EdgeSpace,
+    EmptyTerm,
+    ListRefused,
+    MatchedTwice,
+    NoStartTerm,
+    NoTextPrefix,
+    TooManyMiddleTerms,
+    TooManyTerms,
+    UndecodableTerm,
+    UnencodedCharacters,
+    UnencodedHyphen,
+    Unmatched,
+)
 
 
-class Directive(Closed):
+@dataclass(frozen=True)
+class Directive:
     prefix: str | None
     start: str
     end: str | None
     suffix: str | None
 
 
-class Position(Closed):
+@dataclass(frozen=True)
+class Position:
     start: int
-    end: int
-
-
-class BadDirective(ValueError):
-    pass
-
-
-class NoTextPrefix(BadDirective):
-    pass
-
-
-class TooManyTerms(BadDirective):
-    pass
-
-
-class NoStartTerm(BadDirective):
-    pass
-
-
-class TooManyMiddleTerms(BadDirective):
-    pass
-
-
-class EmptyTerm(BadDirective):
-    pass
-
-
-class UnencodedHyphen(BadDirective):
-    def __init__(self, term: str) -> None:
-        super().__init__(term)
-        self.term = term
-
-
-class UndecodableTerm(BadDirective):
-    def __init__(self, term: str) -> None:
-        super().__init__(term)
-        self.term = term
-
-
-class UnencodedCharacters(BadDirective):
-    def __init__(self, characters: list[str]) -> None:
-        super().__init__(characters)
-        self.characters = characters
-
-
-class Unmatched(ValueError):
-    def __init__(self, places: int) -> None:
-        super().__init__(places)
-        self.places = places
-
-
-class Blank(ValueError):
-    pass
-
-
-class Refused(ValueError):
-    def __init__(self, failures: dict[str, BadDirective | Unmatched | Blank]) -> None:
-        super().__init__(failures)
-        self.failures = failures
+    stop: int
 
 
 def is_noncharacter(each: str) -> bool:
@@ -142,7 +101,7 @@ def find_ends(text: str, end: str | None, at: int) -> Generator[int]:
 
 def find_matches(text: str, wanted: Directive) -> list[Position]:
     return [
-        Position(start=start, end=stop)
+        Position(start=start, stop=stop)
         for start in find_occurrences(text, wanted.start)
         if wanted.prefix is None or text.endswith(wanted.prefix, 0, start)
         for stop in [
@@ -166,24 +125,24 @@ def has_edge_space(wanted: Directive) -> bool:
 def find_position(text: str, sent: str) -> Position:
     wanted = parse_directive(sent)
     if has_edge_space(wanted):
-        raise Blank
+        raise EdgeSpace
     match find_matches(text, wanted):
         case [one]:
             return one
         case []:
-            raise Unmatched(0)
+            raise Unmatched
         case many:
-            raise Unmatched(len(many))
+            raise MatchedTwice(len(many))
 
 
-def find_positions(text: str, sent: list[str]) -> list[Position]:
-    failed: dict[str, BadDirective | Unmatched | Blank] = {}
+def find_positions(text: str, sent: Sequence[str]) -> list[Position]:
+    refusals: dict[int, DirectiveRefused] = {}
     found: dict[Position, None] = {}
-    for each in sent:
+    for index, each in enumerate(sent):
         try:
             found[find_position(text, each)] = None
-        except (BadDirective, Unmatched, Blank) as why:
-            failed[each] = why
-    if failed:
-        raise Refused(failed)
+        except DirectiveRefused as why:
+            refusals[index] = why
+    if refusals:
+        raise ListRefused(refusals)
     return list(found)
