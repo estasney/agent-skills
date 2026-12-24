@@ -10,6 +10,7 @@ ignores:
   - catalog/server/src/agent_skills_mcp/atlas/orm/entities.py
   - catalog/server/src/agent_skills_mcp/atlas/orm/history.py
   - catalog/server/src/agent_skills_mcp/atlas/database/ownership.py
+  - catalog/server/src/agent_skills_mcp/atlas/database/revisions.py
   - catalog/server/src/agent_skills_mcp/atlas/database/migrations/**
   - tests/atlas/test_opening.py
   - tests/atlas/test_structure.py

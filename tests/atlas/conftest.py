@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import time_machine
 
-from agent_skills_mcp.atlas.database import engine
+from agent_skills_mcp.atlas.database import revisions
 from agent_skills_mcp.atlas.settings import RangeSettings, SearchSettings, get_variable_name
 from agent_skills_mcp.models.settings import UserSettings
 
@@ -87,4 +87,4 @@ def build_release_revision(tmp_path_factory: pytest.TempPathFactory) -> Generato
             return folder
 
         yield release
-    engine.read_scripts.cache_clear()
+    revisions.read_scripts.cache_clear()

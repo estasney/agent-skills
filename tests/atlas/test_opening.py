@@ -10,8 +10,9 @@ from fastmcp import Client
 from sqlalchemy import Connection, event
 
 from agent_skills_mcp.atlas.database import opening
-from agent_skills_mcp.atlas.database.engine import adapt_uri, build_engine, enable_write_ahead, upgrade_tables
+from agent_skills_mcp.atlas.database.engine import adapt_uri, build_engine, enable_write_ahead
 from agent_skills_mcp.atlas.database.opening import create_database
+from agent_skills_mcp.atlas.database.revisions import upgrade_tables
 from agent_skills_mcp.atlas.errors.database import DatabaseFailure, ForeignDatabase, NoDatabase, UnknownRevision
 from agent_skills_mcp.atlas.settings import DatabaseSettings
 from agent_skills_mcp.models.settings import UserSettings
