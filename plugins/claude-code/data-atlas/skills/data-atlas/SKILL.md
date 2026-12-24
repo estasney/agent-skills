@@ -10,8 +10,6 @@ allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_invent
 2. Give each listed entry its reason with `atlas_tag_inventory`. Repeat until `done` is true.
 3. Name each path in `unopened` to the person. Data Atlas has nothing new from these paths until the person opens them and you survey the location again.
 
-When a tool says that there is no database, show the person the path. They correct `atlas_database` or restart the server to make a new database there.
-
 ## Workers
 
 You may start `data-atlas:atlas-worker` subagents with the Agent tool. Each one marks and resolves names until no range is left. Its final line counts what it did.

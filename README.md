@@ -54,14 +54,16 @@ embedding_repo_id: sentence-transformers/multi-qa-MiniLM-L6-cos-v1
 device: auto  # auto, cpu or cuda
 ```
 
-The data-atlas plugin reads `settings.yaml` in both harnesses. Its own `update_settings` tool changes these keys. The next call uses the change.
+The data-atlas plugin reads `settings.yaml` in both harnesses. Its own `update_settings` tool changes these keys. A change counts after the server starts again.
 
 - `atlas_database` is the database file. A relative path starts at the data directory.
 - `atlas_range_max` is the most code points of file text in one range.
 - `atlas_lease_seconds` is how long a range stays held after each successful call.
 - `atlas_trigram_threshold` is the lowest similarity for a similar name in search. It is above 0 and at most 1.
 
-The server still starts when `settings.yaml` is wrong. A call that needs a setting names the wrong key or line. `update_settings` repairs the file. Pass a correct value or name an unknown key in `remove`.
+A server with Data Atlas does not start when `settings.yaml` is wrong. The error of the start names the wrong key or line. Correct the file and start the server again.
+
+A server without Data Atlas still starts. A call that needs a setting names the wrong key or line. `update_settings` repairs the file. Pass a correct value or name an unknown key in `remove`.
 
 A server checks only the settings of the tools it serves.
 
