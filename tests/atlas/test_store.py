@@ -13,7 +13,7 @@ from hypothesis import strategies as st
 from sqlalchemy import Connection, Nullable, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.models.changes import build_worker_agent
+from agent_skills_mcp.atlas.models.changes import WORKER_AGENT
 from agent_skills_mcp.atlas.models.extraction import Counts
 from agent_skills_mcp.atlas.models.inventory import Kind, Row, Survey
 from agent_skills_mcp.atlas.tools.extraction import count_ranges
@@ -79,9 +79,9 @@ def survey_apart(database: Path, location: str) -> Survey:
 def write_until_killed(database: Path, batch: int, writing: Event) -> None:
     store = build_settings(database).engine
     entities = [(f"name {index}", "thing", [f"alias {index}"]) for index in range(batch)]
-    call_store(store, insert_entities, build_worker_agent(), entities)
+    call_store(store, insert_entities, WORKER_AGENT, entities)
     with store.begin() as connection:
-        insert_entities(connection, build_worker_agent(), entities)
+        insert_entities(connection, WORKER_AGENT, entities)
         writing.set()
         signal.pause()
 

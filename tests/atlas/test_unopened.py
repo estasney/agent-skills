@@ -12,8 +12,8 @@ from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import run_git, write_files
 from .ranges import lease_every_range
-from .reads import read_inventory, select_changes
-from .tools import build_settings, call_store, call_tool, create_database, run_tool, survey_location
+from .reads import read_inventory
+from .tools import build_settings, call_tool, create_database, run_tool, survey_location
 
 type Close = Callable[[Path], Callable[[], None]]
 
@@ -49,13 +49,6 @@ def tag_entries(settings: Settings, location: Path, entries: list[str]) -> Check
         pytest.param({"a.txt": "a", "x/b.txt": "b"}, "x", ["a.txt"], ["x"], id="folder"),
         pytest.param({"a.txt": "a", "x/y/b.txt": "b", "x/c.txt": "c"}, "x/y", ["a.txt", "x/c.txt"], ["x/y"], id="deep"),
         pytest.param({"a.txt": "a", "x/b.txt": "b"}, "x/b.txt", ["a.txt"], ["x/b.txt"], id="file"),
-        pytest.param(
-            {"a.txt": "a", "x/.gitignore": "*.key\n", "x/b.key": "b", "x/y/c.txt": "c"},
-            "x/.gitignore",
-            ["a.txt"],
-            ["x", "x/.gitignore"],
-            id="rules-below",
-        ),
     ],
 )
 def test_a_survey_lists_what_it_can_read_and_names_the_rest(
@@ -217,29 +210,6 @@ def test_a_location_in_an_ignored_folder_holds_nothing(user_path: Path, contents
     result = survey_location(build_settings(user_path / "atlas.sqlite3"), str(location / inner))
 
     assert (result.result, result.unopened) == ([], [])
-
-
-@pytest.mark.parametrize("said", ["cannot tell what git ignores"])
-@pytest.mark.parametrize("inner", [".", "x"])
-@pytest.mark.parametrize("contents", [{".gitignore": "*.key\n", "x/a.txt": "a", "x/b.key": "b"}])
-def test_closed_rules_at_the_location_or_above_it_refuse_the_survey(
-    user_path: Path, close_path: Close, contents: dict[str, str], inner: str, said: str
-) -> None:
-    """
-    Arrange: a repository whose top .gitignore is closed.
-    Act: survey the repository, or a folder in it.
-    Assert: the survey is refused with the path of the .gitignore, and nothing is recorded.
-    """
-    location = write_files(user_path / "repo", contents)
-    make_repository(location, [])
-    close_path(location / ".gitignore")
-    settings = build_settings(user_path / "atlas.sqlite3")
-
-    with pytest.raises(Refusal, match=said) as refused:
-        survey_location(settings, str(location / inner))
-
-    assert str(location / ".gitignore") in refused.value.wrong
-    assert not call_store(settings.engine, select_changes)
 
 
 def write_rules_link(rules: Path) -> None:
@@ -477,25 +447,6 @@ def test_the_reply_has_result_and_unopened_when_they_are_empty(
     assert reply == expected
 
 
-@pytest.mark.parametrize("contents", [{".gitignore": "*.key\n", "a.txt": "a"}])
-def test_closed_rules_are_refused_in_plain_words(user_path: Path, close_path: Close, contents: dict[str, str]) -> None:
-    """
-    Arrange: a location whose .gitignore is closed.
-    Act: call list_inventory on the server.
-    Assert: the reply is a refusal of the location that names the .gitignore.
-    """
-    location = write_files(user_path / "repo", contents)
-    close_path(location / ".gitignore")
-
-    failed, _, said = call_tool(
-        build_settings(user_path / "atlas.sqlite3"), "list_inventory", {"location": str(location)}
-    )
-
-    assert failed
-    assert "- location is" in said
-    assert f"cannot open {location / '.gitignore'}" in said
-
-
 @pytest.mark.parametrize("closed", ["x", "x/b.txt"])
 @pytest.mark.parametrize("contents", [{"a.txt": "alpha\n", "x/b.txt": "beta\n"}])
 def test_status_and_a_lease_pass_over_a_closed_path(
@@ -517,7 +468,7 @@ def test_status_and_a_lease_pass_over_a_closed_path(
     assert run_tool(settings, count_ranges).files_unreadable == 1
 
 
-@pytest.mark.parametrize("mode", [0o400, 0o100])
+@pytest.mark.parametrize("mode", [0o100])
 @pytest.mark.parametrize("make", [make_folder, make_repository, make_tracked_repository])
 @pytest.mark.parametrize(("contents", "closed"), [({"a.txt": "a", "x/b.txt": "b", "x/y/c.txt": "c"}, "x")])
 def test_a_half_closed_folder_is_named_alone(
@@ -529,7 +480,7 @@ def test_a_half_closed_folder_is_named_alone(
     mode: int,
 ) -> None:
     """
-    Arrange: a folder with only read permission or only enter permission, and another folder in it.
+    Arrange: a folder with only enter permission, and another folder in it.
     Act: survey the location.
     Assert: the folder is named, and no path below it is.
     """

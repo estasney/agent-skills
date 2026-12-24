@@ -5,11 +5,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
-from fastmcp import Client, FastMCP
+from fastmcp import Client
 from fastmcp.exceptions import ToolError
-from fastmcp.server import create_proxy
-from fastmcp.server.middleware import Middleware
-from fastmcp.server.providers.proxy import FastMCPProxy
 from mcp.types import TextContent
 
 from agent_skills_mcp.models.settings import UserSettings
@@ -17,12 +14,12 @@ from agent_skills_mcp.processes import Ended, Outcome
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from agent_skills_mcp.tools.update_settings import build_settings_file_tools
-from agent_skills_mcp.user_settings.errors import BadRemoval, BadSettings
+from agent_skills_mcp.user_settings.errors import BadSettings
 from agent_skills_mcp.user_settings.find import find_settings_file, find_user_settings
 from agent_skills_mcp.user_settings.groups import list_group_settings
 from agent_skills_mcp.user_settings.load import load_user_settings
 from agent_skills_mcp.user_settings.save import save_user_settings
-from agent_skills_mcp.vexicon import mount, proxy
+from agent_skills_mcp.vexicon import mount
 from agent_skills_mcp.vexicon.command import VexiconCommand, build_vexicon_command
 from agent_skills_mcp.vexicon.install import create_vexicon_folders
 from agent_skills_mcp.vexicon.paths import build_vexicon_paths
@@ -144,7 +141,7 @@ def test_save_keeps_an_invalid_file(tmp_path: Path) -> None:
     path.write_text("devise: cpu\n")
 
     with pytest.raises(BadSettings):
-        save_user_settings(path, {"lessons_space": "notes"}, (), ToolGroup)
+        save_user_settings(path, {"lessons_space": "notes"}, ToolGroup)
 
     assert path.read_text() == "devise: cpu\n"
 
@@ -431,12 +428,10 @@ def test_update_settings_saves_the_atlas_settings(
     [
         pytest.param(
             ToolGroup.atlas,
-            {"atlas_database", "atlas_range_max", "atlas_lease_seconds", "atlas_trigram_threshold", "remove"},
+            {"atlas_database", "atlas_range_max", "atlas_lease_seconds", "atlas_trigram_threshold"},
             id="atlas",
         ),
-        pytest.param(
-            ToolGroup.vexicon, {"lessons_space", "embedding_repo_id", "device", "vexicon", "remove"}, id="vexicon"
-        ),
+        pytest.param(ToolGroup.vexicon, {"lessons_space", "embedding_repo_id", "device", "vexicon"}, id="vexicon"),
     ],
 )
 @pytest.mark.parametrize("tool", ["update_settings"])
@@ -446,7 +441,7 @@ def test_update_settings_takes_only_the_settings_of_the_groups_served(
     """
     Arrange: a server that serves one tool group.
     Act: list its tools.
-    Assert: update_settings takes the settings of that group, the keys to remove, and no other.
+    Assert: update_settings takes the settings of that group and no other.
     """
 
     async def call() -> set[str]:
@@ -456,44 +451,6 @@ def test_update_settings_takes_only_the_settings_of_the_groups_served(
             return set(found.input_schema["properties"])
 
     assert asyncio.run(call()) == expected
-
-
-@pytest.mark.parametrize(("wrong", "changes"), [("device: [cpu\n", {"lessons_space": "notes"})])
-def test_a_repair_keeps_the_file_that_is_not_yaml(tmp_path: Path, wrong: str, changes: dict[str, object]) -> None:
-    """
-    Arrange: a settings file that is not valid YAML.
-    Act: save a setting.
-    Assert: the old text is kept in another file, and the settings file holds the saved setting.
-    """
-    path = tmp_path / "settings.yaml"
-    path.write_text(wrong)
-
-    kept = save_user_settings(path, changes, (), ToolGroup)
-
-    assert kept is not None
-    assert kept.read_text() == wrong
-    assert load_user_settings(path, ToolGroup) == UserSettings.model_validate(changes)
-
-
-@pytest.mark.parametrize("wrong", ["device: [cpu\n"])
-@pytest.mark.parametrize(
-    ("changes", "remove", "error"), [({"device": "tpu"}, [], BadSettings), ({"device": "cpu"}, ["devise"], BadRemoval)]
-)
-def test_a_refused_repair_leaves_the_broken_file_where_it_was(
-    tmp_path: Path, wrong: str, changes: dict[str, object], remove: list[str], error: type[ValueError]
-) -> None:
-    """
-    Arrange: a settings file that is not valid YAML.
-    Act: save a wrong value, or remove a key that is not in the file.
-    Assert: the save is refused, and the folder has the same one file with the same text.
-    """
-    path = tmp_path / "settings.yaml"
-    path.write_text(wrong)
-
-    with pytest.raises(error):
-        save_user_settings(path, changes, remove, ToolGroup)
-
-    assert {each: each.read_text() for each in tmp_path.iterdir()} == {path: wrong}
 
 
 async def call_server(settings: ServerSettings, name: str, arguments: dict[str, object]) -> tuple[bool, str]:
@@ -632,52 +589,6 @@ def test_a_data_folder_that_cannot_be_made_stops_the_start_of_data_atlas(tmp_pat
         build_server(settings)
 
 
-@pytest.mark.parametrize(
-    ("wrong", "changes", "taken", "expected"),
-    [
-        pytest.param("device: [cpu\n", {"device": "cpu"}, {}, "settings.yaml.broken", id="first"),
-        pytest.param(
-            "device: [cpu\n",
-            {"device": "cpu"},
-            {"settings.yaml.broken": "older\n", "settings.yaml.broken1": "old\n"},
-            "settings.yaml.broken2",
-            id="two-names-taken",
-        ),
-    ],
-)
-def test_a_repair_takes_the_first_free_name(
-    tmp_path: Path, wrong: str, changes: dict[str, object], taken: dict[str, str], expected: str
-) -> None:
-    """
-    Arrange: a settings file that is not valid YAML, and files that earlier repairs kept.
-    Act: save a setting.
-    Assert: the old text is under the first free name, and the files of earlier repairs hold the same text as before.
-    """
-    path = tmp_path / "settings.yaml"
-    path.write_text(wrong)
-    for name, text in taken.items():
-        (tmp_path / name).write_text(text)
-
-    kept = save_user_settings(path, changes, (), ToolGroup)
-
-    assert kept == tmp_path / expected
-    assert (tmp_path / expected).read_text() == wrong
-    assert {name: (tmp_path / name).read_text() for name in taken} == taken
-
-
-@pytest.mark.parametrize(("text", "expected"), [("atlas_database: null\n", UserSettings())])
-def test_a_null_atlas_database_means_the_default(tmp_path: Path, text: str, expected: UserSettings) -> None:
-    """
-    Arrange: a settings file whose atlas_database is null.
-    Act: load the settings.
-    Assert: they are the defaults.
-    """
-    path = tmp_path / "settings.yaml"
-    path.write_text(text)
-
-    assert load_user_settings(path, ToolGroup) == expected
-
-
 @pytest.mark.parametrize("name", ["atlas_range_max", "atlas_lease_seconds", "atlas_trigram_threshold"])
 @pytest.mark.parametrize("text", ["{name}: null\n"])
 def test_a_null_atlas_number_is_refused(tmp_path: Path, name: str, text: str) -> None:
@@ -709,97 +620,6 @@ def test_a_wrong_setting_of_another_group_is_not_read(tmp_path: Path, wrong: str
     assert load_user_settings(path, {group}) == UserSettings()
 
 
-@pytest.mark.parametrize(("wrong", "tool", "said"), [("device: tpu\n", "vexicon_probe", 'device is "tpu"')])
-def test_a_wrong_setting_keeps_the_vexicon_tools_listed(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch, wrong: str, tool: str, said: str
-) -> None:
-    """
-    Arrange: a settings file with a wrong device, and an installed vexicon that has one tool.
-    Act: list the tools and call the vexicon tool.
-    Assert: it is listed, and the call is an error that names the setting.
-    """
-    (data_dir / "settings.yaml").write_text(wrong)
-    probe = FastMCP("vexicon")
-
-    @probe.tool(name="probe")
-    def answer_probe() -> str:
-        return "ran"
-
-    def report_installed(command: VexiconCommand, seconds: float) -> Outcome:
-        return Ended(command.requirement, 0)
-
-    def create_local_proxy(target: object, *, name: str, middleware: list[Middleware]) -> FastMCPProxy:
-        return create_proxy(probe, name=name, middleware=middleware)
-
-    monkeypatch.setattr(mount, "check_vexicon_install", report_installed)
-    monkeypatch.setattr(proxy, "create_proxy", create_local_proxy)
-    settings = ServerSettings(
-        data_dir=data_dir, vexicon_requirement="vexicon[mcp]==0.0.0", tool_groups=frozenset({ToolGroup.vexicon})
-    )
-
-    async def call() -> tuple[list[str], bool, str]:
-        async with Client(build_server(settings)) as client:
-            names = [each.name for each in await client.list_tools()]
-            result = await client.call_tool(tool, {}, raise_on_error=False)
-            return names, result.is_error, join_text(result.content)
-
-    names, failed, text = asyncio.run(call())
-
-    assert tool in names
-    assert failed
-    assert said in text
-
-
-@pytest.mark.parametrize("group", [ToolGroup.vexicon])
-@pytest.mark.parametrize("tool", ["update_settings"])
-@pytest.mark.parametrize(
-    ("text", "arguments", "said", "after"),
-    [
-        pytest.param(
-            "device: cpu\natlas_range_max: 5\n",
-            {"remove": ["device"]},
-            "device is a setting",
-            "device: cpu\natlas_range_max: 5\n",
-            id="known-key",
-        ),
-        pytest.param(
-            "device: cpu\nold: 1\n",
-            {"remove": ["old", "atlas_range_max"]},
-            "atlas_range_max is a setting",
-            "device: cpu\nold: 1\n",
-            id="unknown-and-known-key",
-        ),
-        pytest.param(
-            "device: cpu\n", {"remove": ["old"]}, "- old is not in the file.", "device: cpu\n", id="absent-key"
-        ),
-        pytest.param(
-            "device: cpu\nold: 1\n", {"remove": ["old"]}, "Removed old from", "device: cpu\n", id="unknown-key"
-        ),
-    ],
-)
-def test_remove_deletes_only_keys_that_are_not_settings(
-    data_dir: Path, group: ToolGroup, tool: str, text: str, arguments: dict[str, object], said: str, after: str
-) -> None:
-    """
-    Arrange: a server of one tool group, and a settings file with settings of either group and unknown keys.
-    Act: call update_settings to remove keys.
-    Assert: a call that names a setting or an absent key is refused and leaves the file as it was. An unknown key goes.
-    """
-    path = data_dir / "settings.yaml"
-    path.write_text(text)
-    settings = ServerSettings(data_dir=data_dir, tool_groups=frozenset({group}))
-
-    async def call() -> str:
-        async with Client(build_server(settings)) as client:
-            result = await client.call_tool(tool, arguments, raise_on_error=False)
-            return join_text(result.content)
-
-    reply = asyncio.run(call())
-
-    assert said in reply
-    assert path.read_text() == after
-
-
 @pytest.mark.parametrize(
     ("group", "tool", "arguments", "expected"),
     [
@@ -826,7 +646,7 @@ def test_remove_deletes_only_keys_that_are_not_settings(
             "update_settings",
             {"atlas_range_max": 5},
             [
-                "- atlas_range_max is 5. This field is not accepted here. Use only remove, lessons_space, "
+                "- atlas_range_max is 5. This field is not accepted here. Use only lessons_space, "
                 "embedding_repo_id, device, vexicon."
             ],
             id="setting-of-another-group",
@@ -938,5 +758,5 @@ def test_update_settings_describes_each_setting_as_the_model_does(data_dir: Path
 
     [tool] = build_settings_file_tools(settings)
 
-    found = {name: each["description"] for name, each in tool.parameters["properties"].items() if name != "remove"}
+    found = {name: each["description"] for name, each in tool.parameters["properties"].items()}
     assert found == {name: UserSettings.model_fields[name].description for name in list_group_settings(group)}

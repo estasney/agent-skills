@@ -8,20 +8,17 @@ from sqlalchemy.dialects import sqlite
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.database.rows import execute_each, return_each
 from agent_skills_mcp.atlas.entities.history import append_changes
-from agent_skills_mcp.atlas.entities.names import add_names, create_entities, find_same_terms, normalize
-from agent_skills_mcp.atlas.errors import Refusal
+from agent_skills_mcp.atlas.entities.names import add_names, create_entities, normalize
 from agent_skills_mcp.atlas.inventory.disk import Content, find_state, read_file
 from agent_skills_mcp.atlas.inventory.listing import Entries, list_entries
 from agent_skills_mcp.atlas.inventory.tags import list_untagged
 from agent_skills_mcp.atlas.models import inventory
 from agent_skills_mcp.atlas.models.changes import Agent, Created, KindChanged, Rehashed
 from agent_skills_mcp.atlas.models.extraction import Stage
-from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.models.inventory import Kind, Reason, State
 from agent_skills_mcp.atlas.queries.locations import build_location_condition
 from agent_skills_mcp.atlas.queries.sets import build_set
 from agent_skills_mcp.atlas.settings import Settings
-from agent_skills_mcp.problems import format_value
 
 type Known = Row[int, str, Kind, Reason | None, State | None, str | None]
 
@@ -38,7 +35,6 @@ def survey_location(
     new = {path: kind for path, kind in kinds.items() if path not in known}
     changed = {path: kind for path, kind in kinds.items() if path in known and known[path].kind != kind}
 
-    refuse_taken_paths(connection, {**new, **changed})
     entities = {
         **{path: row.entity for path, row in known.items()},
         **create_entries(connection, agent, new, now),
@@ -106,26 +102,6 @@ def read_known(connection: Connection, location: Path) -> dict[Path, Known]:
 
 def build_terms(path: Path, kind: Kind) -> Created:
     return Created(label=str(path), description=f"{kind} in the inventory")
-
-
-def refuse_taken_paths(connection: Connection, kinds: Mapping[Path, Kind]) -> None:
-    same = find_same_terms(connection, [build_terms(path, kind) for path, kind in kinds.items()])
-    files = set(
-        connection.scalars(
-            select(orm.File.entity).where(orm.File.entity.in_(build_set("entities", list[int]))),
-            {"entities": [entity for holders in same.values() for entity in holders]},
-        )
-    )
-    for terms, holders in same.items():
-        if others := set(holders) - files:
-            held = Letter.ENTITY.format_id(min(others))
-            raise Refusal(
-                "location",
-                f"{held} already has the label {format_value(terms.label)} and the description "
-                f"{format_value(terms.description)}, which the inventory gives to that path",
-                f"this location again after edit_entity gives {held} another label or description. "
-                "Or use a location without that path",
-            )
 
 
 def create_entries(connection: Connection, agent: Agent, kinds: Mapping[Path, Kind], now: datetime) -> dict[Path, int]:

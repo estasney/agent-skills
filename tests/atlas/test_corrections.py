@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue
 
-from agent_skills_mcp.atlas.models.changes import Created, Described, build_worker_agent
+from agent_skills_mcp.atlas.models.changes import WORKER_AGENT, Created, Described
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import (
@@ -16,9 +16,8 @@ from agent_skills_mcp.atlas.tools.entities import (
     search_entities,
 )
 from agent_skills_mcp.atlas.tools.extraction import commit, mark, resolve
-from agent_skills_mcp.problems import format_value
 
-from .files import create_location, survey_files
+from .files import survey_files
 from .ranges import build_create, lease_next_range
 from .reads import find_inventoried, list_changes, read_history
 from .tools import call_store, call_tool, run_tool
@@ -128,7 +127,7 @@ def test_correction_replies_with_the_resulting_entity(
 
     assert not failed
     assert result == expected
-    assert list_changes(settings)[-1].agent == build_worker_agent()
+    assert list_changes(settings)[-1].agent == WORKER_AGENT
 
 
 @pytest.mark.parametrize(
@@ -447,34 +446,3 @@ def test_merge_of_a_merged_pair_refused(
 
     assert failed
     assert said in message
-
-
-@pytest.mark.parametrize(("name", "text", "description"), [("orders.sql", "select 1;\n", "file in the inventory")])
-@pytest.mark.parametrize("rewrite", ["script that reads orders"])
-def test_survey_refused_by_a_duplicate_names_the_path_and_the_way_out(
-    tmp_path: Path, name: str, text: str, description: str, rewrite: str
-) -> None:
-    """
-    Arrange: a folder with one file, and an entity that has the file's path and the inventory's description.
-    Act: call list_inventory on the folder, then edit the entity as the error says and call it again.
-    Assert: the first call names the location, the entity and the path, and stores nothing. The second call succeeds.
-    """
-    settings, location = create_location(tmp_path, {name: text})
-    label = str(location / name)
-    entity = create_entity(create_store(tmp_path).engine, label, description, [])
-    holder = Letter.ENTITY.format_id(entity)
-    before = list_changes(settings)
-
-    failed, _, message = call_tool(settings, "list_inventory", {"location": str(location)})
-    unchanged = list_changes(settings)
-    run_tool(settings, edit_entity, entity, description=rewrite)
-    failed_again, _, _ = call_tool(settings, "list_inventory", {"location": str(location)})
-
-    assert failed
-    assert message.splitlines()[1:] == [
-        f"- location is {format_value(str(location))}. {holder} already has the label {format_value(label)} and the "
-        f'description "{description}", which the inventory gives to that path. Use this location again after '
-        f"edit_entity gives {holder} another label or description. Or use a location without that path."
-    ]
-    assert unchanged == before
-    assert not failed_again

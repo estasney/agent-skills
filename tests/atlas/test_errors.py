@@ -175,20 +175,12 @@ def arrange_values(tmp_path: Path, name: str, text: str) -> tuple[Settings, dict
                     "R9223372036854775807",
                     "not a range that lease_range returned. Use an R id that lease_range returned",
                 ),
-                ("R9223372036854775808", "larger than any id can be. Use a string matching ^R[1-9][0-9]*$"),
             ]
             for tool, rest in [
                 ("commit", {}),
                 ("mark", {"directives": ["text=a"]}),
                 ("resolve", {"decisions": [{"match": {"item": "M1", "entity": "Q1"}}]}),
             ]
-        ),
-        pytest.param(
-            "revise",
-            {"decisions": [{"match": {"item": "M9999999999999999999999999", "entity": "Q1"}}]},
-            '- decisions[0].match.item is "M9999999999999999999999999". '
-            "M9999999999999999999999999 is larger than any id can be. Use a string matching ^M[1-9][0-9]*$.",
-            id="revise with an item id that no database holds",
         ),
         pytest.param(
             "resolve",

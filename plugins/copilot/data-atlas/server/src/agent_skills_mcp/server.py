@@ -13,16 +13,8 @@ from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from agent_skills_mcp.tools.get_settings import get_settings
 from agent_skills_mcp.tools.handoffs import HANDOFF_TOOLS
 from agent_skills_mcp.tools.update_settings import build_settings_file_tools
-from agent_skills_mcp.user_settings.errors import BadSettings
 from agent_skills_mcp.user_settings.find import find_user_settings
 from agent_skills_mcp.vexicon.mount import mount_vexicon
-
-
-def read_user_settings(settings: ServerSettings) -> tuple[UserSettings, str | None]:
-    try:
-        return find_user_settings(settings), None
-    except (OSError, BadSettings) as error:
-        return UserSettings(), str(error)
 
 
 def add_tools(mcp: FastMCP, tools: Sequence[Tool]) -> None:
@@ -30,33 +22,34 @@ def add_tools(mcp: FastMCP, tools: Sequence[Tool]) -> None:
         mcp.add_tool(tool.model_copy(update={"tags": {"agent-skills"}}))
 
 
-def add_tool_group(mcp: FastMCP, group: ToolGroup, settings: ServerSettings) -> None:
+def add_tool_group(mcp: FastMCP, group: ToolGroup, settings: ServerSettings, user: UserSettings) -> None:
     match group:
         case ToolGroup.atlas:
             from agent_skills_mcp.atlas.server import build_atlas_server
             from agent_skills_mcp.atlas.settings import read_settings
 
             settings.data_dir.mkdir(parents=True, exist_ok=True)
-            mcp.mount(build_atlas_server(read_settings(settings)), namespace="atlas")
+            mcp.mount(build_atlas_server(read_settings(settings, user)), namespace="atlas")
         case ToolGroup.handoffs:
             add_tools(mcp, HANDOFF_TOOLS)
         case ToolGroup.vexicon:
-            mount_vexicon(mcp, settings, *read_user_settings(settings))
+            mount_vexicon(mcp, settings, user)
         case _:
             assert_never(group)
 
 
 def build_server(settings: ServerSettings) -> FastMCP:
+    user = find_user_settings(settings)
     mcp = FastMCP(
         "agent-skills",
-        lifespan=build_server_lifespan(settings, HandoffStore(settings.data_dir / settings.handoffs_dir)),
+        lifespan=build_server_lifespan(settings, user, HandoffStore(settings.data_dir / settings.handoffs_dir)),
         middleware=[PlainErrors()],
     )
     add_tools(mcp, [get_settings])
     if settings.user_settings is None:
         add_tools(mcp, build_settings_file_tools(settings))
     for group in sorted(settings.tool_groups):
-        add_tool_group(mcp, group, settings)
+        add_tool_group(mcp, group, settings, user)
     return mcp
 
 

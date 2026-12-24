@@ -46,7 +46,7 @@ Every setting is optional.
 
 In Claude Code, the lessons plugin asks for its settings when you enable it. Change them later with `/plugin configure lessons@estasney-skills`. The server then ignores `settings.yaml` for that plugin.
 
-Copilot has no plugin settings. There the lessons plugin reads `settings.yaml` in the data directory. Its `update_settings` tool changes the file.
+Copilot has no plugin settings. There the lessons plugin reads `settings.yaml` in the data directory. Its `update_settings` tool changes the file. A change counts after the server starts again.
 
 ```yaml
 lessons_space: lessons
@@ -61,9 +61,7 @@ The data-atlas plugin reads `settings.yaml` in both harnesses. Its own `update_s
 - `atlas_lease_seconds` is how long a range stays held after each successful call.
 - `atlas_trigram_threshold` is the lowest similarity for a similar name in search. It is above 0 and at most 1.
 
-A server with Data Atlas does not start when `settings.yaml` is wrong. The error of the start names the wrong key or line. Correct the file and start the server again.
-
-A server without Data Atlas still starts. A call that needs a setting names the wrong key or line. `update_settings` repairs the file. Pass a correct value or name an unknown key in `remove`.
+A server does not start when `settings.yaml` is wrong. The error of the start names the wrong key or line. Correct the file and start the server again.
 
 A server checks only the settings of the tools it serves.
 

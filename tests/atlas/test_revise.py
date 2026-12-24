@@ -66,7 +66,7 @@ def test_a_match_corrected_and_corrected_back_keeps_the_full_history(
         (each.agent, each.body) for each in list_changes(settings)[start:] if isinstance(each.body, changes.Decided)
     ]
     assert made == [
-        (changes.build_worker_agent(), changes.Decided(item=item, before=before, after=after))
+        (changes.WORKER_AGENT, changes.Decided(item=item, before=before, after=after))
         for before, after in ((None, first), (first, second), (second, first))
     ]
 

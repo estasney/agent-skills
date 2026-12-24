@@ -9,7 +9,7 @@ from agent_skills_mcp.atlas.entities import merges
 from agent_skills_mcp.atlas.entities.edits import edit_terms
 from agent_skills_mcp.atlas.entities.search import read_entities, read_mentions, search_names
 from agent_skills_mcp.atlas.models.base import Results, Text
-from agent_skills_mcp.atlas.models.changes import build_worker_agent
+from agent_skills_mcp.atlas.models.changes import WORKER_AGENT
 from agent_skills_mcp.atlas.models.entities import Found, Hit, Mentioned
 from agent_skills_mcp.atlas.models.ids import SentEntities, SentEntity
 from agent_skills_mcp.atlas.settings import Settings
@@ -69,7 +69,7 @@ def merge_entities(
     A file or folder in the inventory cannot be merged.
     """
     with engine.begin() as connection:
-        kept = merges.merge_entities(connection, build_worker_agent(), entities, datetime.now(UTC))
+        kept = merges.merge_entities(connection, WORKER_AGENT, entities, datetime.now(UTC))
         [found] = read_entities(connection, [kept])
     return found
 
@@ -91,6 +91,6 @@ def edit_entity(
     A file or folder in the inventory takes new aliases only.
     """
     with engine.begin() as connection:
-        edit_terms(connection, build_worker_agent(), entity, label, description, aliases, datetime.now(UTC))
+        edit_terms(connection, WORKER_AGENT, entity, label, description, aliases, datetime.now(UTC))
         [found] = read_entities(connection, [entity])
     return found

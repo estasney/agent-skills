@@ -2,7 +2,6 @@ import asyncio
 import json
 import os
 import shutil
-import subprocess
 from collections.abc import Callable, Iterable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
@@ -56,16 +55,6 @@ def mark_stale(folder: Path, marker: str | None) -> None:
             (folder / get_git_directory()).write_text(text)
 
 
-def read_git_error(folder: Path) -> str:
-    return subprocess.run(
-        ["git", "-C", str(folder), "ls-files", "--others"],
-        capture_output=True,
-        check=False,
-        text=True,
-        env={**os.environ, "LC_ALL": "C"},
-    ).stderr.strip()
-
-
 def get_exclude_file() -> str:
     return f"{get_git_directory()}/info/exclude"
 
@@ -78,10 +67,6 @@ def commit_files(repo: Path) -> Path:
 def stage_file(repo: Path, path: str) -> Path:
     run_git(repo, "add", path)
     return repo
-
-
-def set_format_version(repo: Path, version: str) -> None:
-    run_git(repo, "config", "core.repositoryformatversion", version)
 
 
 def survey_entries(settings: Settings, location: Path) -> list[str]:
@@ -385,55 +370,6 @@ def test_folder_below_stale_git_marker_listed_as_plain_folder(
     assert survey_entries(settings, repo / inner) == expected
 
 
-@pytest.mark.parametrize("said", ["git ended with exit code"])
-@pytest.mark.parametrize("marker", ["gitdir: /missing\n", "junk\n", "gitdir: \n"])
-@pytest.mark.parametrize(
-    ("files", "inner"),
-    [
-        pytest.param({"a.py": "a", "sub/b.py": "b"}, "sub", id="child"),
-        pytest.param({"x/y/c.md": "c"}, "x/y", id="deep"),
-    ],
-)
-def test_broken_git_file_inside_repository_refused(
-    tmp_path: Path, marker: str, files: dict[str, str], inner: str, said: str
-) -> None:
-    """
-    Arrange: a git repository with a subdirectory that holds a broken .git file.
-    Act: survey the subdirectory.
-    Assert: the survey raises GitRefused with git's own output, and nothing is recorded.
-    """
-    settings, repo = create_location(tmp_path, files)
-    track_files(repo, list(files))
-    mark_stale(repo / inner, marker)
-    with pytest.raises(Refusal, match=said) as refused:
-        survey_location(settings, str(repo / inner))
-    said = read_git_error(repo / inner)
-    assert said
-    assert refused.value.wrong.endswith(said)
-    assert list_changes(settings) == []
-
-
-@pytest.mark.parametrize("said", ["git ended with exit code"])
-@pytest.mark.parametrize("name", ["bare.git", "store"])
-@pytest.mark.parametrize("inner", [".", "refs", "objects/info"])
-def test_bare_repository_refused(tmp_path: Path, name: str, inner: str, said: str) -> None:
-    """
-    Arrange: a bare git repository.
-    Act: survey the repository or a directory inside it.
-    Assert: the survey raises GitRefused with git's own output, and nothing is recorded.
-    """
-    settings, _ = create_location(tmp_path, {})
-    bare = tmp_path / name
-    bare.mkdir()
-    run_git(bare, "init", "-q", "--bare")
-    with pytest.raises(Refusal, match=said) as refused:
-        survey_location(settings, str(bare / inner))
-    said = read_git_error(bare / inner)
-    assert said
-    assert refused.value.wrong.endswith(said)
-    assert list_changes(settings) == []
-
-
 @pytest.mark.parametrize(
     ("files", "mount", "inner", "expected"),
     [
@@ -632,61 +568,6 @@ def test_location_owned_by_another_user_is_trusted(
         shutil.chown(path, owner)
     assert survey_entries(settings, repo) == expected
     assert survey_entries(build_settings(tmp_path / inner), repo / inner) == expected_inner
-
-
-@pytest.mark.parametrize("said", ["git ended with exit code"])
-@pytest.mark.parametrize(
-    ("files", "version", "message"),
-    [
-        pytest.param({"a.py": "a"}, "99", "git ended with exit code 128", id="far-future"),
-        pytest.param({"a.py": "a", "b/c.md": "c"}, "2", "git ended with exit code 128", id="next"),
-    ],
-)
-def test_refused_repository_fails_without_fallback(
-    tmp_path: Path, files: dict[str, str], version: str, message: str, said: str
-) -> None:
-    """
-    Arrange: a git repository with a repository format version that git refuses.
-    Act: survey the repository.
-    Assert: the survey raises GitRefused, and nothing is recorded.
-    """
-    settings, repo = create_location(tmp_path, files)
-    track_files(repo, list(files))
-    set_format_version(repo, version)
-    with pytest.raises(Refusal, match=said) as refused:
-        survey_location(settings, str(repo))
-    assert message in str(refused.value)
-    assert list_changes(settings) == []
-
-
-@pytest.mark.parametrize("said", ["git is not installed"])
-@pytest.mark.parametrize(
-    ("files", "message", "variable", "value"),
-    [
-        pytest.param({"a.py": "a"}, "not installed", "PATH", "", id="empty-path"),
-        pytest.param({"a.py": "a"}, "not installed", "PATH", "/nonexistent", id="no-git-on-path"),
-    ],
-)
-def test_missing_git_fails_in_repository(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    files: dict[str, str],
-    message: str,
-    variable: str,
-    value: str,
-    said: str,
-) -> None:
-    """
-    Arrange: a git repository and a PATH where git cannot be found.
-    Act: survey the repository.
-    Assert: the survey raises GitMissing, and its text says git is not installed.
-    """
-    settings, repo = create_location(tmp_path, files)
-    track_files(repo, list(files))
-    monkeypatch.setenv(variable, value)
-    with pytest.raises(Refusal, match=said) as refused:
-        survey_location(settings, str(repo))
-    assert message in str(refused.value)
 
 
 @pytest.mark.parametrize(

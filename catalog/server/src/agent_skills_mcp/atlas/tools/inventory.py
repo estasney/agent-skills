@@ -8,7 +8,7 @@ from sqlalchemy import Engine
 from agent_skills_mcp.atlas.deps import GetEngineDep, GetSettingsDep
 from agent_skills_mcp.atlas.inventory.survey import survey_location
 from agent_skills_mcp.atlas.inventory.tags import tag_files
-from agent_skills_mcp.atlas.models.changes import build_server_agent, build_worker_agent
+from agent_skills_mcp.atlas.models.changes import SERVER_AGENT, WORKER_AGENT
 from agent_skills_mcp.atlas.models.inventory import Checked, Survey, Tag
 from agent_skills_mcp.atlas.settings import Settings
 
@@ -30,7 +30,7 @@ def list_inventory(
     """
     root = Path(location).expanduser().resolve()
     with engine.begin() as connection:
-        return survey_location(connection, build_server_agent(), settings, root, datetime.now(UTC))
+        return survey_location(connection, SERVER_AGENT, settings, root, datetime.now(UTC))
 
 
 def tag_inventory(
@@ -48,4 +48,4 @@ def tag_inventory(
     """
     root = Path(location).expanduser().resolve()
     with engine.begin() as connection:
-        return tag_files(connection, build_worker_agent(), root, tags, datetime.now(UTC))
+        return tag_files(connection, WORKER_AGENT, root, tags, datetime.now(UTC))

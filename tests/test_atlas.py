@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
@@ -16,7 +17,7 @@ from agent_skills_mcp.atlas.settings import read_settings
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from agent_skills_mcp.user_settings.errors import BadSettings
-from agent_skills_mcp.user_settings.find import find_settings_file
+from agent_skills_mcp.user_settings.find import find_settings_file, find_user_settings
 from agent_skills_mcp.uv_commands import build_sync_command
 from skillbuild.build import build_catalog
 from skillbuild.catalog import load_harnesses
@@ -95,7 +96,6 @@ def test_the_server_of_each_plugin_can_be_built(
     ("chosen", "expected"),
     [
         pytest.param("{{}}", "{data_dir}/data-atlas.sqlite3", id="default"),
-        pytest.param("atlas_database: null", "{data_dir}/data-atlas.sqlite3", id="null"),
         pytest.param("atlas_database: {tmp_path}/elsewhere/atlas.db", "{tmp_path}/elsewhere/atlas.db", id="absolute"),
         pytest.param("atlas_database: atlas.db", "{data_dir}/atlas.db", id="relative"),
         pytest.param("atlas_database: sub/atlas.db", "{data_dir}/sub/atlas.db", id="relative-folder"),
@@ -105,11 +105,11 @@ def test_the_atlas_database_comes_from_the_settings_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chosen: str, expected: str
 ) -> None:
     """
-    Arrange: atlas_database unset, null, absolute or relative in the settings file, and a working directory other than
+    Arrange: atlas_database unset, absolute or relative in the settings file, and a working directory other than
     the data directory.
     Act: read the Data Atlas settings.
     Assert: the database is an absolute path. It is the chosen file, or a relative choice under the data directory. It
-    is data-atlas.sqlite3 in the data directory when the setting is unset or null.
+    is data-atlas.sqlite3 in the data directory when the setting is unset.
     """
     data_dir = tmp_path / "data"
     elsewhere = tmp_path / "project"
@@ -119,7 +119,7 @@ def test_the_atlas_database_comes_from_the_settings_file(
     settings = ServerSettings(data_dir=data_dir)
     find_settings_file(settings).write_text(chosen.format(tmp_path=tmp_path))
 
-    found = read_settings(settings)
+    found = read_settings(settings, find_user_settings(settings))
 
     assert found.database == Path(expected.format(tmp_path=tmp_path, data_dir=data_dir))
 
@@ -144,7 +144,7 @@ def test_the_atlas_limits_come_from_the_settings_file(tmp_path: Path, text: str,
     settings = ServerSettings(data_dir=tmp_path)
     find_settings_file(settings).write_text(text)
 
-    found = read_settings(settings)
+    found = read_settings(settings, find_user_settings(settings))
 
     assert {name: getattr(found, name) for name in expected} == expected
 
@@ -208,23 +208,23 @@ def test_the_directives_text_lists_the_characters_to_percent_encode(
 
 
 @pytest.mark.parametrize(
-    "wrong",
+    ("wrong", "error"),
     [
-        pytest.param("atlas_range_max: 0\n", id="value"),
-        pytest.param("atlas_rage_max: 5\n", id="key"),
-        pytest.param("a: 1\nb: [\n", id="yaml"),
+        pytest.param("atlas_range_max: 0\n", BadSettings, id="value"),
+        pytest.param("atlas_rage_max: 5\n", BadSettings, id="key"),
+        pytest.param("a: 1\nb: [\n", yaml.YAMLError, id="yaml"),
     ],
 )
-def test_a_wrong_settings_file_stops_the_start(tmp_path: Path, wrong: str) -> None:
+def test_a_wrong_settings_file_stops_the_start(tmp_path: Path, wrong: str, error: type[Exception]) -> None:
     """
     Arrange: a settings file with a wrong value, key or line.
     Act: build the server with Data Atlas.
-    Assert: it raises the error of the settings file.
+    Assert: it raises the error of the settings file or of the YAML parser.
     """
     settings = ServerSettings(data_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
     find_settings_file(settings).write_text(wrong)
 
-    with pytest.raises(BadSettings):
+    with pytest.raises(error):
         build_server(settings)
 
 

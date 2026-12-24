@@ -15,7 +15,7 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
 from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.export.terms import Spaces
-from agent_skills_mcp.atlas.models.changes import Agent, build_worker_agent
+from agent_skills_mcp.atlas.models.changes import WORKER_AGENT, Agent
 from agent_skills_mcp.atlas.models.extraction import Decision, Item, Leased, Matched, Stage
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.settings import Settings
@@ -885,6 +885,6 @@ def test_decisions_are_recorded_under_the_worker(
 
     run_tool(settings, resolve, leased.range, [build_match(item, other)])
 
-    worker = build_worker_agent()
+    worker = WORKER_AGENT
     assert read_agents(settings, first.entity) == [worker, worker]
     assert read_agents(settings, other)[1:] == [worker]
