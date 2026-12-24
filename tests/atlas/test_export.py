@@ -13,7 +13,7 @@ from rdflib.namespace import PROV
 
 from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.export.terms import Property
-from agent_skills_mcp.atlas.models.changes import Agent, build_server_agent, build_worker_agent
+from agent_skills_mcp.atlas.models.changes import SERVER_AGENT, WORKER_AGENT, Agent
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.models.inventory import Kind, Reason, Tag
 from agent_skills_mcp.atlas.settings import Settings
@@ -91,7 +91,7 @@ def test_the_export_command_writes_every_fact_of_a_file(
         path: graph.value(predicate=RDFS.label, object=Literal(str(path))) for path in (location, file.parent, file)
     }
     kinds = {kind: URIRef(f"{base}{kind}") for kind in Kind}
-    server = build_server_agent()
+    server = SERVER_AGENT
     assert read_facts(graph, base, URIRef(str(nodes[file]))) == {
         Property.INSTANCE_OF: build_fact(kinds[Kind.FILE], file, server),
         Property.PART_OF: build_fact(URIRef(str(nodes[file.parent])), file, server),
@@ -99,7 +99,7 @@ def test_the_export_command_writes_every_fact_of_a_file(
         Property.CONTENT_HASH: build_fact(
             Literal(sha256(text.encode()).hexdigest(), datatype=XSD.string), file, server
         ),
-        Property.INVENTORY_REASON: build_fact(Literal(reason.value, datatype=XSD.string), file, build_worker_agent()),
+        Property.INVENTORY_REASON: build_fact(Literal(reason.value, datatype=XSD.string), file, WORKER_AGENT),
     }
     assert read_facts(graph, base, URIRef(str(nodes[location]))) == {
         Property.INSTANCE_OF: build_fact(kinds[Kind.DIRECTORY], location, server),

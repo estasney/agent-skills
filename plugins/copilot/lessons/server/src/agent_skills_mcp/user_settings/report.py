@@ -1,7 +1,7 @@
 from agent_skills_mcp.models.reports import SettingsReport, UsedSettings
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
-from agent_skills_mcp.user_settings.find import find_atlas_database, find_settings_file, find_user_settings
+from agent_skills_mcp.user_settings.find import find_atlas_database, find_settings_file
 from agent_skills_mcp.user_settings.groups import list_served_settings
 from agent_skills_mcp.vexicon.paths import build_vexicon_paths
 
@@ -17,8 +17,7 @@ def select_used_settings(settings: ServerSettings, current: UserSettings) -> Use
     )
 
 
-def build_settings_report(settings: ServerSettings) -> SettingsReport:
-    current = find_user_settings(settings)
+def build_settings_report(settings: ServerSettings, current: UserSettings) -> SettingsReport:
     return SettingsReport(
         settings_file=None if settings.user_settings is not None else str(find_settings_file(settings)),
         data_dir=str(settings.data_dir),

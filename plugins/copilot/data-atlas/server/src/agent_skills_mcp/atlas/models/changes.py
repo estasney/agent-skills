@@ -11,12 +11,8 @@ class Agent(Closed):
     name: Annotated[str, StringConstraints(min_length=1)]
 
 
-def build_server_agent() -> Agent:
-    return Agent(kind="SoftwareAgent", name="data-atlas")
-
-
-def build_worker_agent() -> Agent:
-    return Agent(kind="SoftwareAgent", name="model")
+SERVER_AGENT = Agent(kind="SoftwareAgent", name="data-atlas")
+WORKER_AGENT = Agent(kind="SoftwareAgent", name="model")
 
 
 class Created(Closed):

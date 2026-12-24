@@ -14,7 +14,7 @@ from rdflib.namespace import OWL, RDFS, SKOS
 from agent_skills_mcp.atlas.entities.names import normalize, split_words
 from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
 from agent_skills_mcp.atlas.export.graph import build_graph
-from agent_skills_mcp.atlas.models.changes import Described, build_server_agent
+from agent_skills_mcp.atlas.models.changes import SERVER_AGENT, Described
 from agent_skills_mcp.atlas.models.entities import Candidate
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.settings import Settings
@@ -540,7 +540,7 @@ def test_export_has_terms_and_redirects(
     owl:sameAs to the kept entity.
     """
     store = create_store(tmp_path).engine
-    first, second = call_store(store, insert_entities, build_server_agent(), [kept, gone])
+    first, second = call_store(store, insert_entities, SERVER_AGENT, [kept, gone])
     write_merge(store, [first, second])
     graph = call_store(store, build_graph)
     subject, redirect = (URIRef(f"{base}{Letter.ENTITY.format_id(each)}") for each in (first, second))

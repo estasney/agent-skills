@@ -10,7 +10,7 @@ from agent_skills_mcp.vexicon.paths import build_vexicon_paths
 from agent_skills_mcp.vexicon.proxy import build_vexicon_proxy
 
 
-def mount_vexicon(mcp: FastMCP, settings: ServerSettings, user_settings: VexiconSettings, problem: str | None) -> None:
+def mount_vexicon(mcp: FastMCP, settings: ServerSettings, user_settings: VexiconSettings) -> None:
     if not user_settings.vexicon or not settings.vexicon_requirement:
         return
     paths = build_vexicon_paths(settings)
@@ -18,7 +18,7 @@ def mount_vexicon(mcp: FastMCP, settings: ServerSettings, user_settings: Vexicon
     create_vexicon_folders(command, paths)
     why = describe_failure(check_vexicon_install(command, settings.vexicon_check_seconds))
     if why is None:
-        mcp.mount(build_vexicon_proxy(command, problem), namespace="vexicon")
+        mcp.mount(build_vexicon_proxy(command), namespace="vexicon")
     else:
         get_logger(__name__).warning("Vexicon is not installed yet. %s. The install has started.", why)
         start_vexicon_install(command)

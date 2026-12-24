@@ -10,7 +10,7 @@ from agent_skills_mcp.atlas.extraction.leases import count_chunks, lease_chunk
 from agent_skills_mcp.atlas.extraction.marks import mark_directives
 from agent_skills_mcp.atlas.extraction.ranges import commit_stage
 from agent_skills_mcp.atlas.models.base import Results
-from agent_skills_mcp.atlas.models.changes import build_worker_agent
+from agent_skills_mcp.atlas.models.changes import WORKER_AGENT
 from agent_skills_mcp.atlas.models.extraction import (
     Committed,
     Counts,
@@ -84,7 +84,7 @@ def resolve(
     Call it again to decide more items or to change a decision.
     """
     with engine.begin() as connection:
-        return resolve_items(connection, build_worker_agent(), settings, range, decisions, datetime.now(UTC))
+        return resolve_items(connection, WORKER_AGENT, settings, range, decisions, datetime.now(UTC))
 
 
 def commit(
@@ -116,7 +116,7 @@ def revise(
     The old decision stays in the history.
     """
     with engine.begin() as connection:
-        return Results(result=revise_items(connection, build_worker_agent(), decisions, datetime.now(UTC)))
+        return Results(result=revise_items(connection, WORKER_AGENT, decisions, datetime.now(UTC)))
 
 
 def count_ranges(

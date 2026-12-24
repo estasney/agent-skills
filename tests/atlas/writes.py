@@ -7,7 +7,7 @@ from sqlalchemy import Connection, Engine, func, insert, select, update
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.database.rows import execute_each
 from agent_skills_mcp.atlas.entities import merges, names
-from agent_skills_mcp.atlas.models.changes import Agent, Created, build_server_agent, build_worker_agent
+from agent_skills_mcp.atlas.models.changes import SERVER_AGENT, WORKER_AGENT, Agent, Created
 from agent_skills_mcp.atlas.models.extraction import Stage
 from agent_skills_mcp.atlas.models.inventory import Kind, State
 from agent_skills_mcp.atlas.settings import Settings
@@ -73,7 +73,7 @@ def insert_entities(
 
 
 def insert_matched_entities(connection: Connection, entities: Sequence[tuple[str, str, Sequence[str]]]) -> list[int]:
-    made = insert_entities(connection, build_server_agent(), entities)
+    made = insert_entities(connection, SERVER_AGENT, entities)
     insert_items(connection, made)
     return made
 
@@ -94,12 +94,12 @@ def create_entities(store: Engine, terms: Sequence[tuple[str, str]]) -> list[int
 
 def create_loose_entity(store: Engine, label: str, description: str) -> int:
     """Create an entity that no item is matched to, as a later decision leaves one."""
-    [entity] = call_store(store, insert_entities, build_server_agent(), [(label, description, [])])
+    [entity] = call_store(store, insert_entities, SERVER_AGENT, [(label, description, [])])
     return entity
 
 
 def write_merge(store: Engine, entities: Sequence[int]) -> int:
-    return call_store(store, merges.merge_entities, build_worker_agent(), entities, datetime.now(UTC))
+    return call_store(store, merges.merge_entities, WORKER_AGENT, entities, datetime.now(UTC))
 
 
 def end_leases(settings: Settings) -> None:

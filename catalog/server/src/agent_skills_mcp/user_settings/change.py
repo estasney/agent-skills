@@ -12,13 +12,8 @@ from agent_skills_mcp.user_settings.groups import list_served_settings
 class SettingsChange(Model):
     model_config = ConfigDict(extra="forbid")
 
-    remove: list[str] | None = Field(
-        default=None,
-        description="Keys to delete from the file because they are not settings, such as a misspelled one.",
-    )
-
     def list_changes(self) -> dict[str, object]:
-        return self.model_dump(exclude={"remove"}, exclude_none=True)
+        return self.model_dump(exclude_none=True)
 
 
 def build_settings_change(groups: Collection[ToolGroup]) -> type[SettingsChange]:

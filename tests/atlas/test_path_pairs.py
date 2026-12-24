@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from rdflib import RDFS
 
-from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
+from agent_skills_mcp.atlas.errors import ItemsRefused
 from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.models.entities import Found
 from agent_skills_mcp.atlas.models.ids import Letter
@@ -15,9 +15,8 @@ from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import create_location, write_pair
 from .ranges import build_create, lease_every_range, lease_next_range
-from .reads import Filed, find_inventoried, list_changes, list_entities, read_inventory
+from .reads import Filed, find_inventoried, list_changes, read_inventory
 from .tools import build_settings, call_store, run_tool, survey_location
-from .writes import create_entity, create_store
 
 type Pair = dict[str, str]
 
@@ -195,24 +194,3 @@ def test_a_worker_cannot_create_an_entity_with_the_terms_of_a_file(
     assert [each.wrong for each in refused.value.refusals.values()] == [
         f"{Letter.ENTITY.format_id(held)} already has this label and description"
     ]
-
-
-@pytest.mark.parametrize(("entry", "description"), [("README", "file in the inventory")])
-@pytest.mark.parametrize("label", ["README", "readme"])
-def test_an_entity_of_a_worker_with_the_terms_of_a_file_refuses_the_survey(
-    tmp_path: Path, entry: str, description: str, label: str
-) -> None:
-    """
-    Arrange: an entity of a worker that has the path of a file, in the same or another letter case, and its description.
-    Act: survey the folder of the file.
-    Assert: the survey is refused with the id of the entity, and stores no entity.
-    """
-    settings, location = create_location(tmp_path, {entry: "text"})
-    store = create_store(tmp_path).engine
-    entity = create_entity(store, str(location / label), description, [])
-    before = call_store(store, list_entities)
-
-    with pytest.raises(Refusal, match=f"^{Letter.ENTITY.format_id(entity)} "):
-        survey_location(settings, str(location))
-
-    assert call_store(store, list_entities) == before

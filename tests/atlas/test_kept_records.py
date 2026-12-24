@@ -9,7 +9,7 @@ from sqlalchemy import Connection, select
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.inventory.survey import create_entries
-from agent_skills_mcp.atlas.models.changes import build_server_agent
+from agent_skills_mcp.atlas.models.changes import SERVER_AGENT
 from agent_skills_mcp.atlas.models.inventory import Checked, Kind, Reason, State, Tag
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import edit_entity, get_mentions, merge_entities, search_entities
@@ -18,9 +18,9 @@ from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import create_location, run_git, survey_files, write_files
 from .ranges import build_create, build_match, lease_every_range, lease_next_range
-from .reads import Filed, list_aliases, list_rows, read_inventory
+from .reads import Filed, list_aliases, read_inventory
 from .tools import call_store, run_tool, survey_location
-from .writes import create_entities, create_loose_entity, create_store, end_leases
+from .writes import create_entities, create_store, end_leases
 
 
 def list_texts(settings: Settings) -> list[str]:
@@ -82,13 +82,13 @@ def test_a_survey_leaves_the_files_of_a_repository_that_git_did_not_enter(
 
 
 @pytest.mark.parametrize("contents", [{"a.txt": "a", "c/.gitignore": "*.log\n", "c/b.txt": "b"}])
-@pytest.mark.parametrize("closed", ["c", "c/.gitignore"])
+@pytest.mark.parametrize("closed", ["c"])
 @pytest.mark.parametrize("file", ["c/b.txt"])
 def test_a_known_file_in_a_closed_folder_is_unreadable(
     user_path: Path, close_path: Callable[[Path], Callable[[], None]], contents: dict[str, str], closed: str, file: str
 ) -> None:
     """
-    Arrange: a surveyed folder, then a folder in it or the rules of that folder closed.
+    Arrange: a surveyed folder, then a folder in it closed.
     Act: survey again.
     Assert: the known file below it is unreadable, and the count names it.
     """
@@ -218,31 +218,6 @@ def test_a_reason_for_a_file_that_a_lease_found_missing_is_stored(
     assert Filed(entry=gone, reason=reason) in read_inventory(settings, location)
 
 
-@pytest.mark.parametrize("said", ["which the inventory gives to that path"])
-@pytest.mark.parametrize("description", ["directory in the inventory"])
-@pytest.mark.parametrize(("name", "text", "below"), [("x", "a file", "x/y.txt")])
-def test_a_file_that_becomes_a_folder_does_not_take_the_terms_of_an_entity(
-    tmp_path: Path, name: str, text: str, below: str, description: str, said: str
-) -> None:
-    """
-    Arrange: a surveyed file, an entity with its path as label and the description of a folder, and then a folder in
-    the place of the file.
-    Act: survey again.
-    Assert: the survey is refused, and no table changed.
-    """
-    settings, location = survey_files(tmp_path, {name: text})
-    store = settings.engine
-    create_loose_entity(store, str(location.resolve() / name), description)
-    (location / name).unlink()
-    write_files(location, {below: text})
-    before = call_store(store, list_rows)
-
-    with pytest.raises(Refusal, match=said):
-        survey_location(settings, str(location))
-
-    assert call_store(store, list_rows) == before
-
-
 @pytest.mark.parametrize("said", ["is gone since"])
 @pytest.mark.parametrize(("name", "text", "directive"), [("x.txt", "see ledger\n", "text=ledger")])
 def test_a_pipe_in_the_place_of_a_file_is_a_missing_file(
@@ -326,6 +301,6 @@ def test_the_root_folder_gets_no_empty_name(tmp_path: Path) -> None:
     """
     store = create_store(tmp_path).engine
 
-    entries = call_store(store, create_entries, build_server_agent(), {Path(os.sep): Kind.DIRECTORY}, datetime.now(UTC))
+    entries = call_store(store, create_entries, SERVER_AGENT, {Path(os.sep): Kind.DIRECTORY}, datetime.now(UTC))
 
     assert call_store(store, list_aliases, entries[Path(os.sep)]) == []

@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import ConfigDict, Field, PositiveInt, field_validator
+from pydantic import ConfigDict, Field, PositiveInt
 
 from agent_skills_mcp.models.base import Model
 
@@ -53,11 +53,6 @@ class AtlasSettings(Model):
         description="Lowest trigram similarity, above 0 and at most 1, at which Data Atlas search gives a similar "
         "name. A higher value gives fewer names. Takes effect on restart.",
     )
-
-    @field_validator("atlas_database", mode="before")
-    @classmethod
-    def replace_null(cls, sent: object) -> object:
-        return cls.model_fields["atlas_database"].default if sent is None else sent
 
 
 class UserSettings(AtlasSettings, VexiconSettings):
