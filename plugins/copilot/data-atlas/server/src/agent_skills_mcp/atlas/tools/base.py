@@ -12,19 +12,9 @@ from agent_skills_mcp.schema import compact_schema
 class AtlasTool(FunctionTool):
     async def run(self, arguments: dict[str, object]) -> ToolResult:
         try:
-            return await self.run_unwrapped(arguments)
+            return await super().run(arguments)
         except Refusal as refusal:
             raise ToolError(str(Problems(refusal.list_problems(arguments)))) from refusal
-
-    async def run_unwrapped(self, arguments: dict[str, object]) -> ToolResult:
-        try:
-            return await super().run(arguments)
-        except RuntimeError as error:
-            match error.__cause__:
-                case Exception() as cause:
-                    raise cause from cause.__cause__
-                case _:
-                    raise
 
 
 def build_tool(function: Callable[..., object]) -> FunctionTool:

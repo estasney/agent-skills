@@ -8,10 +8,9 @@ from sqlalchemy import Connection, Engine, select
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.entities.names import normalize_words, split_trigrams
 from agent_skills_mcp.atlas.entities.search import search_names
-from agent_skills_mcp.atlas.errors.settings import BadRuntimeSettings
 from agent_skills_mcp.atlas.queries.trigrams import build_similar_select
-from agent_skills_mcp.atlas.settings import SearchSettings, load_settings
-from agent_skills_mcp.atlas.tools.entities import edit_entity, search_entities
+from agent_skills_mcp.atlas.tools.entities import edit_entity
+from agent_skills_mcp.models.settings import UserSettings
 
 from .reads import search_candidates
 from .tools import call_store, find_database, limit_candidates, run_tool
@@ -196,9 +195,7 @@ def test_names_that_contain_the_search_come_before_similar_names(
 
     result = [each.label for each in call_store(store, search_names, limit_candidates(limit), sent)]
 
-    assert call_store(store, find_by_trigrams, sent, load_settings(SearchSettings).trigram_threshold) == [
-        (ids[0], labels[0])
-    ]
+    assert call_store(store, find_by_trigrams, sent, UserSettings().atlas_trigram_threshold) == [(ids[0], labels[0])]
     assert {*result[: len(expected)]} == expected
     assert result[len(expected) :] == [labels[0]]
 
@@ -233,7 +230,7 @@ def test_trigrams_of_two_names_are_not_added_up(tmp_path: Path, names: list[str]
     wanted = split_trigrams(sent)
     together = {gram for name in names for gram in split_trigrams(name)}
 
-    assert len(wanted & together) / len(wanted) >= load_settings(SearchSettings).trigram_threshold
+    assert len(wanted & together) / len(wanted) >= UserSettings().atlas_trigram_threshold
     assert call_store(store, search_names, limit_candidates(limit), sent) == []
 
 
@@ -253,28 +250,6 @@ def test_the_most_similar_name_of_an_entity_is_the_match(
     assert [(each.id, each.match) for each in call_store(store, search_names, limit_candidates(limit), sent)] == [
         (entity, names[1])
     ]
-
-
-@pytest.mark.parametrize("value", ["0", "-1", "1.01", "nan", "some"])
-@pytest.mark.parametrize(("name", "sent"), [("DATA_ATLAS_TRIGRAM_THRESHOLD", "status")])
-@pytest.mark.parametrize("accepted", ["a number above 0 and at most 1"])
-def test_a_bad_threshold_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, name: str, sent: str, accepted: str
-) -> None:
-    """
-    Arrange: a threshold that is not a number above 0 and at most 1.
-    Act: search.
-    Assert: the call is refused, and the plain-language line names the setting, the value and what is accepted.
-    """
-    store = create_store(tmp_path)
-    monkeypatch.setenv(name, value)
-
-    with pytest.raises(BadRuntimeSettings) as error:
-        run_tool(find_database(store), search_entities, sent)
-
-    [problem] = error.value.problems
-    assert (problem.name, problem.accepted) == (name, accepted)
-    assert value in problem.sent
 
 
 @pytest.mark.parametrize(
@@ -415,6 +390,6 @@ def test_similar_names_have_the_order_of_the_version_before_sqlalchemy(
     names = generate_names(seed, count)
     create_named_entities(store, [(names[at], names[at], names[at + 1 : at + each]) for at in range(0, count, each)])
 
-    found = call_store(store, find_by_trigrams, sent, load_settings(SearchSettings).trigram_threshold)
+    found = call_store(store, find_by_trigrams, sent, UserSettings().atlas_trigram_threshold)
 
     assert (len(found), found[: len(expected)]) == (total, expected)

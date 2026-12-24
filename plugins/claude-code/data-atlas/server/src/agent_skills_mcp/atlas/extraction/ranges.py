@@ -17,7 +17,7 @@ from agent_skills_mcp.atlas.errors.extraction import (
 from agent_skills_mcp.atlas.inventory.disk import read_version
 from agent_skills_mcp.atlas.models.extraction import Committed, Stage
 from agent_skills_mcp.atlas.models.inventory import State
-from agent_skills_mcp.atlas.settings import RangeSettings
+from agent_skills_mcp.atlas.settings import Settings
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,7 @@ class HeldRange:
     line: int
 
 
-def commit_stage(connection: Connection, settings: RangeSettings, leased: int, now: datetime) -> Committed:
+def commit_stage(connection: Connection, settings: Settings, leased: int, now: datetime) -> Committed:
     held = read_held_range(connection, leased, now)
     match held.stage:
         case Stage.DONE:
@@ -105,7 +105,7 @@ def list_undecided(connection: Connection, held: HeldRange) -> list[int]:
     )
 
 
-def renew_lease(connection: Connection, settings: RangeSettings, held: HeldRange, now: datetime) -> None:
+def renew_lease(connection: Connection, settings: Settings, held: HeldRange, now: datetime) -> None:
     connection.execute(
         update(orm.Lease).where(orm.Lease.id == held.lease).values(held_until=settings.compute_lease_end(now))
     )

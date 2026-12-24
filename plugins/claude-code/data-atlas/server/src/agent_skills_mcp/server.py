@@ -1,6 +1,5 @@
 import argparse
 from collections.abc import Sequence
-from functools import partial
 from typing import assert_never
 
 from fastmcp import FastMCP
@@ -34,10 +33,11 @@ def add_tools(mcp: FastMCP, tools: Sequence[Tool]) -> None:
 def add_tool_group(mcp: FastMCP, group: ToolGroup, settings: ServerSettings) -> None:
     match group:
         case ToolGroup.atlas:
-            from agent_skills_mcp.atlas.deps import read_atlas_settings
             from agent_skills_mcp.atlas.server import build_atlas_server
+            from agent_skills_mcp.atlas.settings import read_settings
 
-            mcp.mount(build_atlas_server(partial(read_atlas_settings, settings), settings.data_dir), namespace="atlas")
+            settings.data_dir.mkdir(parents=True, exist_ok=True)
+            mcp.mount(build_atlas_server(read_settings(settings)), namespace="atlas")
         case ToolGroup.handoffs:
             add_tools(mcp, HANDOFF_TOOLS)
         case ToolGroup.vexicon:

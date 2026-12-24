@@ -5,11 +5,10 @@ import pytest
 from sqlalchemy import Connection, event, insert, select, update
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.database.engine import execute_each
+from agent_skills_mcp.atlas.database.rows import execute_each
 from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.models.extraction import Leased, Stage
 from agent_skills_mcp.atlas.models.inventory import Reason, Survey, Tag
-from agent_skills_mcp.atlas.settings import DatabaseSettings
 from agent_skills_mcp.atlas.tools.entities import get_entities, get_mentions, merge_entities, search_entities
 from agent_skills_mcp.atlas.tools.extraction import count_ranges, revise
 from agent_skills_mcp.atlas.tools.inventory import list_inventory, tag_inventory
@@ -28,7 +27,7 @@ def count_statements(database: Path, act: Callable[[], object]) -> int:
     def keep(_connection: Connection, _cursor: object, statement: str, *_rest: object) -> None:
         sent.append(statement)
 
-    engine = DatabaseSettings(database=database).get_engine()
+    engine = open_store(database)
     event.listen(engine, "before_cursor_execute", keep)
     try:
         act()

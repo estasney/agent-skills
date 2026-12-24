@@ -582,16 +582,14 @@ def test_first_call_works_without_a_data_folder(
 
 
 @pytest.mark.parametrize("name", ["data"])
-def test_get_settings_names_a_data_folder_that_cannot_be_made(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
+def test_get_settings_names_a_data_folder_that_cannot_be_made(tmp_path: Path, name: str) -> None:
     """
-    Arrange: a file where the parent of the data folder has to be, and no vexicon.
+    Arrange: a file where the parent of the data folder has to be, and a server for handoffs.
     Act: build the server and call get_settings.
     Assert: the server starts, and the report names the data folder.
     """
     (tmp_path / name).write_text(name)
-    settings = choose_named_folder(tmp_path / name, monkeypatch)
+    settings = ServerSettings(data_dir=tmp_path / name / "agent-skills", tool_groups=frozenset({ToolGroup.handoffs}))
 
     failed, said = asyncio.run(call_server(settings, "get_settings", {}))
 
@@ -601,29 +599,37 @@ def test_get_settings_names_a_data_folder_that_cannot_be_made(
 
 @pytest.mark.parametrize("name", ["data"])
 @pytest.mark.parametrize(
-    ("tool", "arguments"),
-    [
-        ("update_settings", {"atlas_range_max": 100}),
-        ("save_handoff", {"project_dir": "/work/shop", "slug": "first", "content": "note"}),
-        ("atlas_list_inventory", {"location": "{repo}"}),
-    ],
+    ("tool", "arguments"), [("save_handoff", {"project_dir": "/work/shop", "slug": "first", "content": "note"})]
 )
 def test_a_write_says_that_the_data_folder_cannot_be_made(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, tool: str, arguments: dict[str, object]
+    tmp_path: Path, name: str, tool: str, arguments: dict[str, object]
 ) -> None:
     """
-    Arrange: a file where the parent of the data folder has to be, and no vexicon.
+    Arrange: a file where the parent of the data folder has to be, and a server for handoffs.
     Act: call a tool that writes.
     Assert: the call fails and names that file.
     """
-    (tmp_path / "repo").mkdir()
     (tmp_path / name).write_text(name)
-    settings = choose_named_folder(tmp_path / name, monkeypatch)
+    settings = ServerSettings(data_dir=tmp_path / name / "agent-skills", tool_groups=frozenset({ToolGroup.handoffs}))
 
-    failed, said = asyncio.run(call_server(settings, tool, fill_location(arguments, tmp_path / "repo")))
+    failed, said = asyncio.run(call_server(settings, tool, arguments))
 
     assert failed
     assert str(tmp_path / name) in said
+
+
+@pytest.mark.parametrize("name", ["data"])
+def test_a_data_folder_that_cannot_be_made_stops_the_start_of_data_atlas(tmp_path: Path, name: str) -> None:
+    """
+    Arrange: a file where the parent of the data folder has to be.
+    Act: build the server with Data Atlas.
+    Assert: it raises the error of the system.
+    """
+    (tmp_path / name).write_text(name)
+    settings = ServerSettings(data_dir=tmp_path / name / "agent-skills", tool_groups=frozenset({ToolGroup.atlas}))
+
+    with pytest.raises(NotADirectoryError):
+        build_server(settings)
 
 
 @pytest.mark.parametrize(
@@ -744,7 +750,7 @@ def test_a_wrong_setting_keeps_the_vexicon_tools_listed(
     assert said in text
 
 
-@pytest.mark.parametrize("group", [ToolGroup.atlas, ToolGroup.vexicon])
+@pytest.mark.parametrize("group", [ToolGroup.vexicon])
 @pytest.mark.parametrize("tool", ["update_settings"])
 @pytest.mark.parametrize(
     ("text", "arguments", "said", "after"),

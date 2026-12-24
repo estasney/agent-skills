@@ -14,7 +14,6 @@ from time_machine import Traveller
 
 from agent_skills_mcp.atlas.errors.base import ListRefused
 from agent_skills_mcp.atlas.errors.extraction import FileChanged, FileMissing, LeaseEnded, MarkClosed, UnknownRange
-from agent_skills_mcp.atlas.errors.settings import BadRuntimeSettings
 from agent_skills_mcp.atlas.models.extraction import Counts, Leased, NothingLeft, Stage
 from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_range, mark
 
@@ -600,34 +599,6 @@ def test_a_second_survey_gives_ranges_to_new_text_files(
 
     assert run_tool(database, count_ranges) == build_counts(len(texts), len(before), 0, 0, 0)
     assert [each.text for each in lease_every_range(database)] == texts
-
-
-@pytest.mark.parametrize(
-    ("name", "value"),
-    [
-        ("DATA_ATLAS_RANGE_MAX", "0"),
-        ("DATA_ATLAS_RANGE_MAX", "2.5"),
-        ("DATA_ATLAS_RANGE_MAX", "many"),
-        ("DATA_ATLAS_LEASE_SECONDS", "-1"),
-    ],
-)
-@pytest.mark.parametrize("file", ["f.txt"])
-@pytest.mark.parametrize("data", [b"alpha\n"])
-def test_a_bad_limit_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str, file: str, data: bytes
-) -> None:
-    """
-    Arrange: a surveyed folder and a setting that is not a number above 0, or not whole for the range size.
-    Act: ask for a range.
-    Assert: the call is refused and names the setting.
-    """
-    database, _ = survey_files(tmp_path, {file: data})
-    monkeypatch.setenv(name, value)
-
-    with pytest.raises(BadRuntimeSettings) as refused:
-        lease_next_range(database)
-
-    assert [each.name for each in refused.value.problems] == [name]
 
 
 def run_worker(database: Path) -> list[str]:

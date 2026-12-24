@@ -12,14 +12,9 @@ from hypothesis import strategies as st
 from sqlalchemy import Connection, Nullable, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.errors.settings import BadRuntimeSettings
 from agent_skills_mcp.atlas.models.changes import build_worker_agent
 from agent_skills_mcp.atlas.models.extraction import Counts
 from agent_skills_mcp.atlas.models.inventory import Kind, Row
-from agent_skills_mcp.atlas.settings import (
-    DatabaseSettings,
-    load_settings,
-)
 from agent_skills_mcp.atlas.tools.extraction import count_ranges
 from agent_skills_mcp.atlas.tools.inventory import list_inventory
 
@@ -75,22 +70,6 @@ def test_a_new_store_counts_no_ranges(tmp_path: Path, name: str) -> None:
     result = run_tool(tmp_path / name, count_ranges)
 
     assert result == Counts(**dict.fromkeys(Counts.model_fields, 0))
-
-
-@pytest.mark.parametrize("variable", ["DATA_ATLAS_DATABASE"])
-@pytest.mark.parametrize("value", ["", "  "], ids=["empty", "blank"])
-def test_an_empty_database_setting_is_refused(monkeypatch: pytest.MonkeyPatch, variable: str, value: str) -> None:
-    """
-    Arrange: DATA_ATLAS_DATABASE empty or blank.
-    Act: read the database setting.
-    Assert: the refusal names the variable.
-    """
-    monkeypatch.setenv(variable, value)
-
-    with pytest.raises(BadRuntimeSettings) as refused:
-        load_settings(DatabaseSettings)
-
-    assert [each.name for each in refused.value.problems] == [variable]
 
 
 def write_until_killed(database: Path, batch: int, writing: Event) -> None:

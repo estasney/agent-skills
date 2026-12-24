@@ -4,7 +4,7 @@ from datetime import datetime
 from sqlalchemy import Connection, insert
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.database.engine import execute_each
+from agent_skills_mcp.atlas.database.rows import execute_each
 from agent_skills_mcp.atlas.models.changes import Agent, Body
 
 

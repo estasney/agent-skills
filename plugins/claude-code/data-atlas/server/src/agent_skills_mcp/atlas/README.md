@@ -55,19 +55,19 @@ An entity that an agent created is left out of search while it has no mentions.
 
 ## The database
 
-The server makes the database when it starts, if there is no file at the path. It makes the default data folder too. Any other folder must exist. The log names each new database.
+The server makes the database when it starts, if there is no file at the path. It makes the default data folder too. Any other folder must exist.
 
-Nothing else makes a database. A tool and the export refuse a path without one. After you change `atlas_database` to a new path, restart the server.
+The server reads the settings when it starts. After you change a Data Atlas setting, restart the server.
 
 ## Export
 
-The export writes the database as Turtle. Set `DATA_ATLAS_DATABASE` to the path of the database file. The `get_settings` tool shows the path. Then run this command in the plugin's `server` folder.
+The export writes the database as Turtle. The `get_settings` tool shows the path of the database file. Run this command in the plugin's `server` folder.
 
 ```bash
-uv run --frozen --no-dev python -m agent_skills_mcp.atlas.export.command
+uv run --frozen --no-dev python -m agent_skills_mcp.atlas.export.command <database>
 ```
 
-The output is UTF-8. A failure ends with exit code 1 and says what is wrong on stderr.
+The output is UTF-8.
 
 | Data Atlas | RDF |
 | --- | --- |
@@ -81,11 +81,11 @@ Each fact about a file has the agent that recorded it and the file as its source
 
 ## Databases of other versions
 
-A database at a revision that this version does not know is refused and stays unchanged. The refusal names its path.
+The server brings a database of an older version to this version when it starts.
 
 ## Settings
 
-The tools read four settings from `settings.yaml` on every call. The `update_settings` tool changes them. The new value counts on the next call. A new `atlas_database` needs a database at its path. A new `atlas_range_max` counts for the contents that a survey reads after it.
+The server reads four settings when it starts. The `update_settings` tool changes them. A new value counts after a restart of the server. A new `atlas_range_max` counts for the contents that a survey reads after it.
 
 | Setting | Sets |
 | --- | --- |
@@ -94,14 +94,7 @@ The tools read four settings from `settings.yaml` on every call. The `update_set
 | `atlas_lease_seconds` | the lease time |
 | `atlas_trigram_threshold` | the lowest similarity of a similar name |
 
-The other settings are environment variables.
-
-| Variable | Sets | Default |
-| --- | --- | --- |
-| `DATA_ATLAS_CANDIDATE_LIMIT` | the most candidates for a name | in `SearchSettings` |
-| `DATA_ATLAS_BUSY_TIMEOUT_SECONDS` | how long SQLite waits for a lock | in `DatabaseSettings` |
-| `DATA_ATLAS_START_TIMEOUT_SECONDS` | how long the start waits for a lock before it goes on without a new database | in `DatabaseSettings` |
-| `DATA_ATLAS_WRITE_AHEAD_RETRY_SECONDS` | the wait between tries to turn on write-ahead logging | in `DatabaseSettings` |
+The other values have their defaults in `Settings` in `settings.py`.
 
 ## The code
 

@@ -21,7 +21,7 @@ from agent_skills_mcp.atlas.tools.inventory import list_inventory, tag_inventory
 
 from .files import survey_files, write_files
 from .ranges import finish_range, lease_next_range
-from .reads import find_inventoried, read_history, select_changes
+from .reads import find_inventoried, read_history
 from .tools import call_store, open_store, run_tool, survey_location, watch_write_lock
 from .writes import create_entity
 
@@ -499,7 +499,7 @@ def test_a_range_held_while_its_file_turns_into_a_folder_goes_on_when_the_file_i
 @pytest.mark.parametrize(("files", "database"), [({"a.py": "a", "b/c.py": "c"}, "b/atlas.sqlite3")])
 def test_an_open_database_in_the_location_is_never_listed(tmp_path: Path, files: dict[str, str], database: str) -> None:
     """
-    Arrange: a folder that holds the database, and another connection that keeps its side files on disk.
+    Arrange: a folder that holds the database, whose open engine keeps its side files on disk.
     Act: survey the folder twice, before and after the database exists, and ask with tag_inventory after each.
     Assert: neither the surveys nor tag_inventory name the database or its side files.
     """
@@ -507,10 +507,8 @@ def test_an_open_database_in_the_location_is_never_listed(tmp_path: Path, files:
     write_files(repo, files)
     first = survey_location(repo / database, str(repo)).result
     asks = [run_tool(repo / database, tag_inventory, str(repo), [])]
-    with open_store(repo / database).connect().execution_options(begin="BEGIN") as other:
-        select_changes(other)
-        side = sorted(path.name for path in (repo / database).parent.glob(f"{Path(database).name}-*"))
-        second = survey_location(repo / database, str(repo)).result
+    side = sorted(path.name for path in (repo / database).parent.glob(f"{Path(database).name}-*"))
+    second = survey_location(repo / database, str(repo)).result
     asks.append(run_tool(repo / database, tag_inventory, str(repo), []))
 
     assert side

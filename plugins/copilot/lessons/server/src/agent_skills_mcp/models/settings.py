@@ -26,28 +26,24 @@ class VexiconSettings(Model):
     )
 
 
-def describe_atlas_database() -> str:
-    return (
-        "the path of a Data Atlas database file. Restart the server to make a new one at a path with no file. "
-        "The folder must exist and be writable"
-    )
-
-
 class AtlasSettings(Model):
     atlas_database: str = Field(
         default="data-atlas.sqlite3",
         title="Atlas database",
-        description="Data Atlas database file. A relative path is relative to the data directory.",
+        description="Data Atlas database file. A relative path is relative to the data directory. "
+        "The folder must exist. Takes effect on restart.",
     )
     atlas_range_max: PositiveInt = Field(
         default=20_000,
         title="Atlas range size",
-        description="Most code points of file text in one Data Atlas range. A file already cut into ranges keeps them.",
+        description="Most code points of file text in one Data Atlas range. A file already cut into ranges keeps them. "
+        "Takes effect on restart.",
     )
     atlas_lease_seconds: PositiveInt = Field(
         default=600,
         title="Atlas lease time",
-        description="Seconds that a Data Atlas range stays held after each successful call on it.",
+        description="Seconds that a Data Atlas range stays held after each successful call on it. "
+        "Takes effect on restart.",
     )
     atlas_trigram_threshold: float = Field(
         default=0.3,
@@ -55,7 +51,7 @@ class AtlasSettings(Model):
         le=1,
         title="Atlas trigram threshold",
         description="Lowest trigram similarity, above 0 and at most 1, at which Data Atlas search gives a similar "
-        "name. A higher value gives fewer names.",
+        "name. A higher value gives fewer names. Takes effect on restart.",
     )
 
     @field_validator("atlas_database", mode="before")

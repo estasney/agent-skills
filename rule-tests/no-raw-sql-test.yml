@@ -12,6 +12,9 @@ valid:
   - 'message = "SELECT a file and import sqlite3"'
   - from hypothesis.strategies import text
   - from agent_skills_mcp.atlas.names import text
+  - from sqlalchemy import select, text
+  - 'connection.execute(text("BEGIN IMMEDIATE"))'
+  - from sqlalchemy import DDL
 invalid:
   - import sqlite3
   - import os, sqlite3
@@ -19,20 +22,8 @@ invalid:
   - from sqlite3 import connect
   - import sqlite3.dbapi2
   - import aiosqlite
-  - from sqlalchemy import select, text
-  - from sqlalchemy import text as raw
-  - from sqlalchemy.sql import text
-  - from sqlalchemy.sql.expression import literal_column
-  - |
-    from sqlalchemy import (
-        select,
-        DDL,
-    )
-  - from sqlalchemy.schema import DDL
-  - 'sa.text("SELECT 1")'
-  - 'sqlalchemy.text("SELECT 1")'
-  - 'sqlalchemy.sql.text("SELECT 1")'
   - 'connection.exec_driver_sql("SELECT 1")'
   - 'run = connection.exec_driver_sql'
   - engine.raw_connection()
+  - connection.connection.cursor()
   - connection.connection.driver_connection.execute(query)
