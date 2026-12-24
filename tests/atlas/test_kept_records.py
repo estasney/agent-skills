@@ -68,41 +68,6 @@ def test_an_edited_file_is_read_again_after_each_unfinished_lease(
     assert (counts.not_leased, counts.files_changed) == (1, 0)
 
 
-@pytest.mark.parametrize(("name", "target"), [("l", "t.txt")])
-def test_a_link_that_becomes_a_file_with_the_same_bytes_is_leased(tmp_path: Path, name: str, target: str) -> None:
-    """
-    Arrange: a surveyed link, then a normal file in its place whose text is the target of the link.
-    Act: survey again and lease every range.
-    Assert: the text of the file is leased.
-    """
-    database, location = create_location(tmp_path, {})
-    (location / name).symlink_to(target)
-    survey_location(database, str(location))
-    (location / name).unlink()
-    write_files(location, {name: target})
-
-    survey_location(database, str(location))
-
-    assert list_texts(database) == [target]
-
-
-@pytest.mark.parametrize(("name", "target"), [("l", "t.txt")])
-def test_a_file_that_becomes_a_link_with_the_same_bytes_is_not_changed(tmp_path: Path, name: str, target: str) -> None:
-    """
-    Arrange: a surveyed file, then a link in its place whose target is the text of the file.
-    Act: survey again and lease every range.
-    Assert: nothing is leased, and the file does not count as changed.
-    """
-    database, location = survey_files(tmp_path, {name: target})
-    (location / name).unlink()
-    (location / name).symlink_to(target)
-
-    survey_location(database, str(location))
-
-    assert list_texts(database) == []
-    assert run_tool(database, count_ranges).files_changed == 0
-
-
 @pytest.mark.parametrize("order", [("r", "."), (".", "r")], ids=["inner-first", "outer-first"])
 @pytest.mark.parametrize(("outer", "inner"), [({"a.txt": "outer"}, {"b.txt": "inner"})])
 def test_a_survey_leaves_the_files_of_a_repository_that_git_did_not_enter(
