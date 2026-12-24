@@ -72,34 +72,24 @@ def create_entities(
 
 
 def add_names(connection: Connection, agent: Agent, names: Mapping[int, Collection[str]], now: datetime) -> None:
-    held = {
-        (entity, name)
-        for entity, name in connection.execute(
-            select(orm.Name.entity, orm.Name.name).where(orm.Name.entity.in_(build_set("entities", int))),
-            {"entities": list(names)},
-        )
-    }
-    new = {
-        entity: found
-        for entity, sent in names.items()
-        if (found := [name for name in dict.fromkeys(sent) if (entity, name) not in held])
-    }
-    store_names(connection, [(entity, name) for entity, found in new.items() for name in found])
+    new: dict[int, list[str]] = {}
+    for entity, name in store_names(connection, [(entity, name) for entity, sent in names.items() for name in sent]):
+        new.setdefault(entity, []).append(name)
     execute_each(
         connection,
         insert(orm.Change),
         [
-            {"entity": entity, "agent": agent, "at": now.isoformat(), "body": Named(names=found)}
+            {"entity": entity, "agent": agent, "at": now.isoformat(), "body": Named(names=sorted(found))}
             for entity, found in new.items()
         ],
     )
 
 
-def store_names(connection: Connection, names: Sequence[tuple[int, str]]) -> None:
+def store_names(connection: Connection, names: Sequence[tuple[int, str]]) -> list[tuple[int, str]]:
     grams = {name: split_trigrams(normalize_words(name)) for _, name in names}
     stored = return_each(
         connection,
-        insert(orm.Name).returning(orm.Name.id, orm.Name.name),
+        insert(orm.Name).prefix_with("OR IGNORE").returning(orm.Name.id, orm.Name.entity, orm.Name.name),
         [
             {
                 "entity": entity,
@@ -114,8 +104,9 @@ def store_names(connection: Connection, names: Sequence[tuple[int, str]]) -> Non
     execute_each(
         connection,
         insert(orm.Trigram),
-        [{"gram": gram, "name": number} for number, name in stored for gram in grams[name]],
+        [{"gram": gram, "name": number} for number, _, name in stored for gram in grams[name]],
     )
+    return [(entity, name) for _, entity, name in stored]
 
 
 def find_same_terms(connection: Connection, terms: Collection[Created]) -> dict[Created, list[int]]:

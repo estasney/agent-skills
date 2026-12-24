@@ -1,15 +1,16 @@
-from typing import ClassVar, TypeAliasType, override
+from typing import ClassVar, override
 
 from pydantic import TypeAdapter
 from sqlalchemy import REAL, Dialect, Text, TypeDecorator
 from sqlalchemy.orm import DeclarativeBase
+from typing_extensions import TypeForm
 
 
 class JSONSQLAdapter[T](TypeDecorator[T]):
     impl = Text
     cache_ok = True
 
-    def __init__(self, py_type: type[T] | TypeAliasType) -> None:
+    def __init__(self, py_type: TypeForm[T]) -> None:
         super().__init__()
         self.py_type = py_type
         self.adapter: TypeAdapter[T] = TypeAdapter(py_type)

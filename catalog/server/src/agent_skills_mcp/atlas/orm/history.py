@@ -16,7 +16,7 @@ class Change(Base):
     entity: Mapped[int] = mapped_column(ForeignKey("entity.id"))
     agent: Mapped[changes.Agent] = mapped_column(JSONSQLAdapter(changes.Agent))
     at: Mapped[str] = mapped_column()
-    body: Mapped[changes.Body] = mapped_column(JSONSQLAdapter[changes.Body](changes.Body))
+    body: Mapped[changes.Body] = mapped_column(JSONSQLAdapter(changes.Body))
 
 
 class Setting(Base):
