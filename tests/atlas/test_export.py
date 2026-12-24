@@ -3,9 +3,10 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 
+import hypothesis
 import pytest
 import time_machine
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, given
 from hypothesis import strategies as st
 from rdflib import RDF, RDFS, XSD, Graph, Literal, URIRef
 from rdflib.namespace import PROV
@@ -15,11 +16,12 @@ from agent_skills_mcp.atlas.export.terms import Property
 from agent_skills_mcp.atlas.models.changes import Agent, build_server_agent, build_worker_agent
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.models.inventory import Kind, Reason, Tag
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import create_location, write_files
 from .reads import find_inventoried
-from .tools import call_store, open_store, run_export, run_tool, survey_location
+from .tools import build_settings, call_store, create_database, run_export, run_tool, set_base, survey_location
 from .writes import create_loose_entity, create_store
 
 
@@ -76,12 +78,12 @@ def test_the_export_command_writes_every_fact_of_a_file(
     Assert: the file has its kind, the folder that it is in, its path, its hash and its reason. Each stands on the file
     and on a statement, with the file as source and the agent that recorded it. The top folder has its location.
     """
-    database, location = create_location(tmp_path.resolve(), {f"{folder}/{name}": text})
-    open_store(database, base=base)
-    survey_location(database, str(location))
-    run_tool(database, tag_inventory, str(location), [Tag(entry=f"{folder}/{name}", reason=reason)])
+    settings, location = create_location(tmp_path.resolve(), {f"{folder}/{name}": text})
+    call_store(settings.engine, set_base, base)
+    survey_location(settings, str(location))
+    run_tool(settings, tag_inventory, str(location), [Tag(entry=f"{folder}/{name}", reason=reason)])
 
-    done = run_export(database, {})
+    done = run_export(settings.database, {})
 
     graph = Graph().parse(data=done.stdout, format="turtle")
     file = location / folder / name
@@ -113,16 +115,16 @@ def test_the_export_of_a_new_database_has_the_kinds_and_the_properties(tmp_path:
     Act: export it.
     Assert: it has the label of each kind and of each property, and of nothing else.
     """
-    open_store(tmp_path / name)
+    create_database(tmp_path / name)
 
-    graph = export_graph(tmp_path / name)
+    graph = export_graph(build_settings(tmp_path / name))
 
     assert sorted(map(str, graph.objects(None, RDFS.label))) == sorted(
         [*(kind.value for kind in Kind), *(used.value.label for used in Property)]
     )
 
 
-@settings(max_examples=100, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@hypothesis.settings(max_examples=100, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(st.text(min_size=1), st.text(min_size=1))
 def test_any_label_and_description_survive_the_export(
     tmp_path_factory: pytest.TempPathFactory, label: str, description: str
@@ -132,7 +134,7 @@ def test_any_label_and_description_survive_the_export(
     Act: export the database to Turtle and parse it again.
     Assert: the parse gives the same triples, with the label and the description unchanged.
     """
-    store = create_store(tmp_path_factory.mktemp("export"))
+    store = create_store(tmp_path_factory.mktemp("export")).engine
     create_loose_entity(store, label, description)
     graph = call_store(store, build_graph)
 
@@ -142,14 +144,14 @@ def test_any_label_and_description_survive_the_export(
     assert {Literal(label), Literal(description)} <= set(parsed.objects())
 
 
-def export_graph(database: Path) -> Graph:
-    return call_store(open_store(database), build_graph)
+def export_graph(settings: Settings) -> Graph:
+    return call_store(settings.engine, build_graph)
 
 
-def list_times(database: Path, base: str, path: Path) -> dict[Property, datetime]:
-    entity = call_store(open_store(database), find_inventoried, str(path.resolve()))
+def list_times(settings: Settings, base: str, path: Path) -> dict[Property, datetime]:
+    entity = call_store(settings.engine, find_inventoried, str(path.resolve()))
     assert entity is not None
-    graph = export_graph(database)
+    graph = export_graph(settings)
     return {
         used: datetime.fromisoformat(str(at))
         for used in Property
@@ -178,14 +180,14 @@ def test_a_fact_whose_time_is_not_recorded_has_no_time_in_the_export(
     Assert: the kind and the path of the inner folder have the time of the first survey. The folder that it is part of
     and its place as a location have no time.
     """
-    database, location = create_location(tmp_path, contents)
-    open_store(database, base=base)
+    settings, location = create_location(tmp_path, contents)
+    call_store(settings.engine, set_base, base)
     first = datetime.now(UTC)
     for each in order:
-        survey_location(database, str(location / each))
+        survey_location(settings, str(location / each))
         clock.shift(later)
 
-    times = list_times(database, base, location / folder)
+    times = list_times(settings, base, location / folder)
 
     assert times == {Property.INSTANCE_OF: first, Property.PATH: first}
 
@@ -208,16 +210,16 @@ def test_a_fact_has_the_time_of_its_last_change_in_the_export(
     Assert: the kind and the path have the time of the first survey, the content that of the second one, and the reason
     that of the tag.
     """
-    database, location = create_location(tmp_path, {})
-    open_store(database, base=base)
+    settings, location = create_location(tmp_path, {})
+    call_store(settings.engine, set_base, base)
     first = datetime.now(UTC)
     for content in contents:
         write_files(location, {name: content})
-        survey_location(database, str(location))
+        survey_location(settings, str(location))
         clock.shift(later)
-    run_tool(database, tag_inventory, str(location), [Tag(entry=name, reason=reason)])
+    run_tool(settings, tag_inventory, str(location), [Tag(entry=name, reason=reason)])
 
-    times = list_times(database, base, location / name)
+    times = list_times(settings, base, location / name)
 
     assert times == {
         Property.INSTANCE_OF: first,

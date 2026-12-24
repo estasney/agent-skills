@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from .tools import open_store, run_export
+from .tools import build_settings, run_export
 from .writes import create_loose_entity
 
 
@@ -33,7 +33,7 @@ def test_the_export_is_utf_8_in_every_output_encoding(
     Act: run the export command.
     Assert: it ends without an error, and the label is in the UTF-8 text.
     """
-    create_loose_entity(open_store(tmp_path / name), label, description)
+    create_loose_entity(build_settings(tmp_path / name).engine, label, description)
 
     done = run_export(tmp_path / name, variables)
 

@@ -3,8 +3,9 @@ from collections.abc import Callable
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
+import hypothesis
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, given
 from hypothesis import strategies as st
 from pydantic import JsonValue
 from rdflib import Literal, URIRef
@@ -16,6 +17,7 @@ from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.models.changes import Described, build_server_agent
 from agent_skills_mcp.atlas.models.entities import Candidate
 from agent_skills_mcp.atlas.models.ids import Letter
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import edit_entity, get_entities, merge_entities
 
 from .files import create_location, survey_files
@@ -31,7 +33,7 @@ from .reads import (
     read_target,
     search_candidates,
 )
-from .tools import call_store, call_tool, find_database, limit_candidates, open_store, run_tool, survey_location
+from .tools import call_store, call_tool, limit_candidates, run_tool, survey_location
 from .writes import create_entities, create_entity, create_named_entities, create_store, insert_entities, write_merge
 
 
@@ -39,7 +41,7 @@ def draw_white_space() -> st.SearchStrategy[str]:
     return st.text(alphabet=" \t\n\r\u00a0\u2003\u3000", min_size=1, max_size=3)
 
 
-@settings(max_examples=300)
+@hypothesis.settings(max_examples=300)
 @given(st.text())
 def test_normalized_has_single_spaces_and_no_ends(name: str) -> None:
     """
@@ -51,7 +53,7 @@ def test_normalized_has_single_spaces_and_no_ends(name: str) -> None:
     assert result == " ".join(result.split())
 
 
-@settings(max_examples=300)
+@hypothesis.settings(max_examples=300)
 @given(st.lists(st.text(alphabet=st.characters(categories=["L", "N"]), min_size=1), min_size=1), st.data())
 def test_normalized_ignores_white_space_between_words(words: list[str], data: st.DataObject) -> None:
     """
@@ -64,7 +66,7 @@ def test_normalized_ignores_white_space_between_words(words: list[str], data: st
     assert normalize(spaced) == normalize(" ".join(words))
 
 
-@settings(max_examples=300)
+@hypothesis.settings(max_examples=300)
 @given(st.text())
 def test_normalized_ignores_case(name: str) -> None:
     """
@@ -75,7 +77,7 @@ def test_normalized_ignores_case(name: str) -> None:
     assert normalize(name.casefold()) == normalize(name)
 
 
-@settings(max_examples=300)
+@hypothesis.settings(max_examples=300)
 @given(st.text())
 def test_normalized_ignores_compatibility_forms(name: str) -> None:
     """
@@ -98,7 +100,7 @@ def list_styles() -> list[Callable[[list[str]], str]]:
     ]
 
 
-@settings(max_examples=300)
+@hypothesis.settings(max_examples=300)
 @given(
     st.lists(st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=2, max_size=6), min_size=1, max_size=4),
     st.sampled_from(list_styles()),
@@ -129,12 +131,13 @@ def test_rewrite_into_existing_terms_refused(
     Act: rewrite the second description into one that normalizes to the first.
     Assert: the edit is refused with the first entity's id, and no table changed.
     """
-    store = create_store(tmp_path)
+    settings = create_store(tmp_path)
+    store = settings.engine
     kept, other = create_entities(store, [first, second])
     before = call_store(store, list_rows)
 
     with pytest.raises(Refusal, match=said) as refused:
-        run_tool(find_database(store), edit_entity, other, description=rewrite)
+        run_tool(settings, edit_entity, other, description=rewrite)
 
     assert refused.value.wrong.startswith(Letter.ENTITY.format_id(kept))
     assert call_store(store, list_rows) == before
@@ -151,7 +154,6 @@ def test_rewrite_into_existing_terms_refused(
 @pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
 def test_blank_terms_refused(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     label: str,
     description: str,
     argument: str,
@@ -162,12 +164,12 @@ def test_blank_terms_refused(
     Act: edit its label, its description or its aliases with only white space.
     Assert: the call is refused and names the argument, and no table changed.
     """
-    store = create_store(tmp_path)
+    settings = create_store(tmp_path)
+    store = settings.engine
     entity = create_entity(store, label, description, [])
     before = call_store(store, list_rows)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
-    failed, _, message = call_tool("edit_entity", {"entity": Letter.ENTITY.format_id(entity), argument: sent})
+    failed, _, message = call_tool(settings, "edit_entity", {"entity": Letter.ENTITY.format_id(entity), argument: sent})
 
     assert failed
     assert f"- {argument}" in message
@@ -184,11 +186,12 @@ def test_description_rewrites_stay_in_the_history(tmp_path: Path, label: str, de
     Act: rewrite its description with each later one.
     Assert: the entity has the last description, and its history holds every description in order.
     """
-    store = create_store(tmp_path)
+    settings = create_store(tmp_path)
+    store = settings.engine
     entity = create_entity(store, label, descriptions[0], [])
 
     for description in descriptions[1:]:
-        run_tool(find_database(store), edit_entity, entity, description=description)
+        run_tool(settings, edit_entity, entity, description=description)
 
     assert call_store(store, read_description, entity) == descriptions[-1]
     assert call_store(store, read_history, entity)[1:] == [
@@ -209,7 +212,7 @@ def test_entities_with_the_same_label_are_both_found(
     Act: look up candidates for the label.
     Assert: both are found, the older first.
     """
-    store = create_store(tmp_path)
+    store = create_store(tmp_path).engine
     ids = create_entities(store, [(label, description), (label, other_description)])
 
     found = call_store(store, search_candidates, label, limit_candidates(limit))
@@ -300,7 +303,7 @@ def test_candidates_in_tier_order(
     Assert: same normalized label or alias comes first, then full-text matches, then trigram matches, each entity
     once, with its id, label and description.
     """
-    store = create_store(tmp_path)
+    store = create_store(tmp_path).engine
     ids = create_named_entities(store, entities)
     assert call_store(store, search_candidates, name, limit_candidates(limit)) == [
         Candidate(id=ids[index], label=entities[index][0], description=entities[index][1]) for index in expected
@@ -314,7 +317,7 @@ def test_candidates_limited(tmp_path: Path, label: str, count: int, limit: int) 
     Act: look up candidates for that label with a limit.
     Assert: at most the limit is returned, oldest first.
     """
-    store = create_store(tmp_path)
+    store = create_store(tmp_path).engine
     ids = create_entities(store, [(label, f"{label} {index}") for index in range(count)])
     assert [each.id for each in call_store(store, search_candidates, label, limit_candidates(limit))] == ids[:limit]
 
@@ -336,7 +339,7 @@ def draw_pair(data: st.DataObject, ids: list[int]) -> tuple[int, int]:
     return one, other
 
 
-@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@hypothesis.settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(draw_entities(), st.data())
 def test_merge_keeps_lower_id_and_moves_names(
     tmp_path_factory: pytest.TempPathFactory, entities: list[tuple[str, str, list[str]]], data: st.DataObject
@@ -347,7 +350,8 @@ def test_merge_keeps_lower_id_and_moves_names(
     Assert: the lower id keeps its label and description, and its aliases gain the other's label and aliases. Lookup of
     the higher id returns the kept entity. Candidates never return the higher id.
     """
-    store = create_store(tmp_path_factory.mktemp("merge"))
+    settings = create_store(tmp_path_factory.mktemp("merge"))
+    store = settings.engine
     ids = create_named_entities(store, entities)
     one, other = draw_pair(data, ids)
     kept, gone = sorted((one, other))
@@ -364,7 +368,7 @@ def test_merge_keeps_lower_id_and_moves_names(
     assert (call_store(store, read_label, kept), call_store(store, read_description, kept)) == (label, description)
     assert {label, *call_store(store, list_aliases, kept)} == names
     assert call_store(store, read_target, gone) == kept
-    [found] = run_tool(find_database(store), get_entities, [gone]).result
+    [found] = run_tool(settings, get_entities, [gone]).result
     assert (found.id, found.redirected_from) == (kept, gone)
     assert all(
         gone not in [each.id for each in call_store(store, search_candidates, name, limit_candidates(20))]
@@ -376,12 +380,13 @@ def parametrize_chains() -> pytest.MarkDecorator:
     return pytest.mark.parametrize(("label", "description", "count"), [("name", "thing", 3), ("name", "thing", 4)])
 
 
-def create_merged_chain(folder: Path, label: str, description: str, count: int) -> tuple[Path, list[int]]:
-    store = create_store(folder)
+def create_merged_chain(folder: Path, label: str, description: str, count: int) -> tuple[Settings, list[int]]:
+    settings = create_store(folder)
+    store = settings.engine
     ids = create_entities(store, [(f"{label} {index}", f"{description} {index}") for index in range(count)])
     for index in reversed(range(1, count)):
         write_merge(store, [ids[index - 1], ids[index]])
-    return find_database(store), ids
+    return settings, ids
 
 
 @parametrize_chains()
@@ -391,9 +396,9 @@ def test_every_id_of_a_chain_leads_to_the_live_entity(tmp_path: Path, label: str
     Act: look up every id.
     Assert: every id returns the lowest entity, with redirected_from for all but it.
     """
-    database, ids = create_merged_chain(tmp_path, label, description, count)
+    settings, ids = create_merged_chain(tmp_path, label, description, count)
 
-    found = run_tool(database, get_entities, ids).result
+    found = run_tool(settings, get_entities, ids).result
 
     assert [(each.id, each.redirected_from) for each in found] == [
         (ids[0], None),
@@ -410,25 +415,22 @@ def test_a_merge_of_a_merged_id_with_its_live_entity_is_refused(
     Act: merge the highest id with the lowest one.
     Assert: the merge is refused and names the lowest id.
     """
-    database, ids = create_merged_chain(tmp_path, label, description, count)
+    settings, ids = create_merged_chain(tmp_path, label, description, count)
 
     with pytest.raises(Refusal, match=f"leads to {Letter.ENTITY.format_id(ids[0])}$"):
-        run_tool(database, merge_entities, [ids[0], ids[-1]])
+        run_tool(settings, merge_entities, [ids[0], ids[-1]])
 
 
 @pytest.mark.parametrize("entities", [["Q1"], ["Q1", "P2"], ["Q1", 2]], ids=["one-id", "other-letter", "number"])
-def test_merge_of_one_id_or_no_entity_id_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entities: list[str | int]
-) -> None:
+def test_merge_of_one_id_or_no_entity_id_refused(tmp_path: Path, entities: list[str | int]) -> None:
     """
     Arrange: a store.
     Act: call merge_entities with one id, with an id of another kind or with a number.
     Assert: the call is refused and names entities.
     """
-    store = create_store(tmp_path)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
+    settings = create_store(tmp_path)
 
-    failed, _, message = call_tool("merge_entities", {"entities": [*entities]})
+    failed, _, message = call_tool(settings, "merge_entities", {"entities": [*entities]})
 
     assert failed
     assert "- entities" in message
@@ -441,11 +443,12 @@ def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: s
     Act: look up a known id together with an unknown one.
     Assert: the whole lookup is refused and names the unknown id.
     """
-    store = create_store(tmp_path)
+    settings = create_store(tmp_path)
+    store = settings.engine
     entity = create_entity(store, label, description, [])
 
     with pytest.raises(Refusal, match=f"^{Letter.ENTITY.format_id(unknown)} is not an entity"):
-        run_tool(find_database(store), get_entities, [entity, unknown])
+        run_tool(settings, get_entities, [entity, unknown])
 
 
 @pytest.mark.parametrize(
@@ -464,20 +467,19 @@ def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: s
 )
 def test_get_entities_tool_shape(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     entity: tuple[str, str, list[str]],
     expected: dict[str, str | list[str]],
 ) -> None:
     """
-    Arrange: an entity in the database that DATA_ATLAS_DATABASE names.
+    Arrange: an entity in the database.
     Act: call get_entities on the server for its id.
     Assert: the reply is a list of one entity with its id, label, description and aliases.
     """
-    store = create_store(tmp_path)
+    settings = create_store(tmp_path)
+    store = settings.engine
     kept = create_entity(store, *entity)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
-    failed, reply, _ = call_tool("get_entities", {"entities": [Letter.ENTITY.format_id(kept)]})
+    failed, reply, _ = call_tool(settings, "get_entities", {"entities": [Letter.ENTITY.format_id(kept)]})
 
     assert not failed
     assert reply == {"result": [expected]}
@@ -500,21 +502,20 @@ def test_get_entities_tool_shape(
 )
 def test_get_entities_tool_shape_of_a_merged_id(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     entities: list[tuple[str, str, list[str]]],
     expected: dict[str, str | list[str]],
 ) -> None:
     """
-    Arrange: two entities in the database that DATA_ATLAS_DATABASE names. The second is merged into the first.
+    Arrange: two entities in the database. The second is merged into the first.
     Act: call get_entities on the server for the merged id.
     Assert: the reply is a list of the kept entity, with the merged id in redirected_from.
     """
-    store = create_store(tmp_path)
+    settings = create_store(tmp_path)
+    store = settings.engine
     first, second = create_named_entities(store, entities)
     write_merge(store, [first, second])
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
-    failed, reply, _ = call_tool("get_entities", {"entities": [Letter.ENTITY.format_id(second)]})
+    failed, reply, _ = call_tool(settings, "get_entities", {"entities": [Letter.ENTITY.format_id(second)]})
 
     assert not failed
     assert reply == {"result": [expected]}
@@ -538,7 +539,7 @@ def test_export_has_terms_and_redirects(
     Assert: the kept entity has rdfs:label, schema:description and a skos:altLabel per alias. The merged id has only
     owl:sameAs to the kept entity.
     """
-    store = create_store(tmp_path)
+    store = create_store(tmp_path).engine
     first, second = call_store(store, insert_entities, build_server_agent(), [kept, gone])
     write_merge(store, [first, second])
     graph = call_store(store, build_graph)
@@ -556,7 +557,7 @@ def test_words_of_the_export_are_no_candidates(tmp_path: Path, name: str) -> Non
     Act: look up candidates for a word that only the export uses.
     Assert: nothing is found.
     """
-    assert find_candidates(find_database(create_store(tmp_path)), name) == []
+    assert find_candidates(create_store(tmp_path), name) == []
 
 
 @pytest.mark.parametrize(
@@ -595,9 +596,9 @@ def test_inventoried_file_found_by_its_name(
     Assert: the first candidates are the files with that name, each labeled with its own path, with the file
     description and the file name as alias.
     """
-    database, folder = create_location(tmp_path, files)
-    survey_location(database, str(folder))
-    store = open_store(database)
+    settings, folder = create_location(tmp_path, files)
+    survey_location(settings, str(folder))
+    store = settings.engine
     found = call_store(store, search_candidates, name, limit_candidates(limit))[: len(expected)]
     assert [each.label for each in found] == [str(folder.resolve() / path) for path in expected]
     assert {each.description for each in found} == {description}
@@ -630,17 +631,17 @@ def test_nested_surveys_reuse_one_entity_per_path(
     Assert: both surveys are accepted. The shared file is one entity, found by its path. Each location lists its own
     files with paths relative to it.
     """
-    database, folder = create_location(tmp_path, files)
+    settings, folder = create_location(tmp_path, files)
     order = [folder / inner, folder] if first == "inner" else [folder, folder / inner]
     for location in order:
-        survey_location(database, str(location))
-    store = open_store(database)
+        survey_location(settings, str(location))
+    store = settings.engine
     label = str(folder.resolve() / entry)
     assert [each.label for each in call_store(store, search_candidates, label, limit_candidates(limit))].count(
         label
     ) == 1
-    assert [row.entry for row in read_inventory(database, folder)] == outer_entries
-    assert [row.entry for row in read_inventory(database, folder / inner)] == inner_entries
+    assert [row.entry for row in read_inventory(settings, folder)] == outer_entries
+    assert [row.entry for row in read_inventory(settings, folder / inner)] == inner_entries
 
 
 @pytest.mark.parametrize(
@@ -666,15 +667,15 @@ def test_merge_with_inventory_entity_refused(
     Act: merge an inventoried file or directory with the worker's entity, or with another inventoried entity.
     Assert: the merge is refused and names each inventoried id, and nothing is written.
     """
-    database, folder = survey_files(tmp_path, files)
-    store = open_store(database)
+    settings, folder = survey_files(tmp_path, files)
+    store = settings.engine
     paths = [str(folder.resolve() / path) for path in (first, second) if path is not None]
     inventoried = [each for path in paths if (each := call_store(store, find_inventoried, path)) is not None]
     entities = [*inventoried, *([create_entity(store, label, description, [])] if second is None else [])]
     before = call_store(store, list_rows)
 
     with pytest.raises(ItemsRefused) as refused:
-        run_tool(database, merge_entities, entities)
+        run_tool(settings, merge_entities, entities)
 
     assert len(inventoried) == len(paths)
     assert len(refused.value.refusals) == len(inventoried)
@@ -684,18 +685,15 @@ def test_merge_with_inventory_entity_refused(
 
 
 @pytest.mark.parametrize(("unknown", "said"), [("Q999", "- entities is")])
-def test_get_entities_unknown_id_plain_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unknown: str, said: str
-) -> None:
+def test_get_entities_unknown_id_plain_error(tmp_path: Path, unknown: str, said: str) -> None:
     """
-    Arrange: a database that DATA_ATLAS_DATABASE names.
+    Arrange: a database.
     Act: call get_entities on the server with an id the database does not hold.
     Assert: the call fails with one plain-language line that names the entities argument and the id.
     """
-    store = create_store(tmp_path)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
+    settings = create_store(tmp_path)
 
-    failed, _, message = call_tool("get_entities", {"entities": [unknown]})
+    failed, _, message = call_tool(settings, "get_entities", {"entities": [unknown]})
     assert failed
     assert said in message
     assert unknown in message

@@ -6,13 +6,14 @@ from pydantic import JsonValue
 
 from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Tag
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.extraction import count_ranges
 from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import run_git, write_files
 from .ranges import lease_every_range
 from .reads import read_inventory, select_changes
-from .tools import call_store, call_tool, open_store, run_tool, survey_location
+from .tools import build_settings, call_store, call_tool, create_database, run_tool, survey_location
 
 type Close = Callable[[Path], Callable[[], None]]
 
@@ -35,9 +36,9 @@ def build_checked(missing: list[str], unopened: list[str], extra: list[str]) -> 
     return Checked(done=not missing, missing=missing, extra=extra, repeated=[], unopened=unopened)
 
 
-def tag_entries(database: Path, location: Path, entries: list[str]) -> Checked:
+def tag_entries(settings: Settings, location: Path, entries: list[str]) -> Checked:
     return run_tool(
-        database, tag_inventory, str(location), [Tag(entry=entry, reason=Reason.SOURCE) for entry in entries]
+        settings, tag_inventory, str(location), [Tag(entry=entry, reason=Reason.SOURCE) for entry in entries]
     )
 
 
@@ -75,7 +76,7 @@ def test_a_survey_lists_what_it_can_read_and_names_the_rest(
     make(location, list(contents))
     close_path(location / closed)
 
-    result = survey_location(user_path / "atlas.sqlite3", str(location))
+    result = survey_location(build_settings(user_path / "atlas.sqlite3"), str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (listed, unopened)
 
@@ -99,7 +100,7 @@ def test_an_empty_closed_folder_is_named(
     (location / closed).mkdir()
     close_path(location / closed)
 
-    result = survey_location(user_path / "atlas.sqlite3", str(location))
+    result = survey_location(build_settings(user_path / "atlas.sqlite3"), str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (list(contents), [closed])
 
@@ -131,7 +132,7 @@ def test_a_closed_path_that_git_ignores_is_not_named(
     make(location, list(contents))
     close_path(location / closed)
 
-    result = survey_location(user_path / "atlas.sqlite3", str(location))
+    result = survey_location(build_settings(user_path / "atlas.sqlite3"), str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == ([".gitignore"], [])
 
@@ -152,7 +153,7 @@ def test_a_tracked_file_in_an_ignored_folder_names_nothing_beside_it(
     make_tracked_repository(location, [tracked])
     close_path(location / closed)
 
-    result = survey_location(user_path / "atlas.sqlite3", str(location))
+    result = survey_location(build_settings(user_path / "atlas.sqlite3"), str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (listed, [])
 
@@ -177,7 +178,7 @@ def test_a_closed_folder_of_another_repository_is_not_named(
     make_repository(location / inner, [])
     close_path(location / closed)
 
-    result = survey_location(user_path / "atlas.sqlite3", str(location))
+    result = survey_location(build_settings(user_path / "atlas.sqlite3"), str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (["a.txt"], [])
 
@@ -197,7 +198,7 @@ def test_a_tracked_file_that_became_a_folder_names_the_closed_folder_in_it(
     write_files(location, contents)
     close_path(location / closed)
 
-    result = survey_location(user_path / "atlas.sqlite3", str(location))
+    result = survey_location(build_settings(user_path / "atlas.sqlite3"), str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (["f/a.txt"], [closed])
 
@@ -213,7 +214,7 @@ def test_a_location_in_an_ignored_folder_holds_nothing(user_path: Path, contents
     location = write_files(user_path / "repo", contents)
     make_repository(location, [])
 
-    result = survey_location(user_path / "atlas.sqlite3", str(location / inner))
+    result = survey_location(build_settings(user_path / "atlas.sqlite3"), str(location / inner))
 
     assert (result.result, result.unopened) == ([], [])
 
@@ -232,13 +233,13 @@ def test_closed_rules_at_the_location_or_above_it_refuse_the_survey(
     location = write_files(user_path / "repo", contents)
     make_repository(location, [])
     close_path(location / ".gitignore")
-    database = user_path / "atlas.sqlite3"
+    settings = build_settings(user_path / "atlas.sqlite3")
 
     with pytest.raises(Refusal, match=said) as refused:
-        survey_location(database, str(location / inner))
+        survey_location(settings, str(location / inner))
 
     assert str(location / ".gitignore") in refused.value.wrong
-    assert not call_store(open_store(database), select_changes)
+    assert not call_store(settings.engine, select_changes)
 
 
 def write_rules_link(rules: Path) -> None:
@@ -275,15 +276,18 @@ def test_rules_that_are_not_a_file_close_nothing(
     make(location, [])
     write(location / "x" / ".gitignore")
 
-    result = survey_location(user_path / "atlas.sqlite3", str(location))
+    result = survey_location(build_settings(user_path / "atlas.sqlite3"), str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (listed, [])
 
 
-def survey_new_files(folder: Path) -> tuple[Path, Path, str]:
-    database, location = folder / "atlas.sqlite3", write_files(folder / "repo", {"a.sql": "a", "b.sql": "b"})
-    survey_location(database, str(location))
-    return database, location, "b.sql"
+def survey_new_files(folder: Path) -> tuple[Settings, Path, str]:
+    settings, location = (
+        build_settings(folder / "atlas.sqlite3"),
+        write_files(folder / "repo", {"a.sql": "a", "b.sql": "b"}),
+    )
+    survey_location(settings, str(location))
+    return settings, location, "b.sql"
 
 
 @pytest.mark.parametrize("new", ["new.txt"])
@@ -295,17 +299,17 @@ def test_a_known_file_that_is_closed_keeps_its_entry_and_a_new_one_gets_none(
     Act: survey the location again.
     Assert: both files are named and not listed. The inventory still has the known file and does not have the new one.
     """
-    database, location, known = survey_new_files(user_path)
-    before = read_inventory(database, location)
+    settings, location, known = survey_new_files(user_path)
+    before = read_inventory(settings, location)
     write_files(location, {new: new})
     close_path(location / known)
     close_path(location / new)
 
-    result = survey_location(database, str(location))
+    result = survey_location(settings, str(location))
 
     assert result.unopened == [known, new]
     assert not {known, new} & {each.entry for each in result.result}
-    assert read_inventory(database, location) == before
+    assert read_inventory(settings, location) == before
 
 
 def test_a_file_that_is_opened_again_is_asked_for(user_path: Path, close_path: Close) -> None:
@@ -314,17 +318,17 @@ def test_a_file_that_is_opened_again_is_asked_for(user_path: Path, close_path: C
     Act: survey the location again.
     Assert: nothing is named any more, and tag_inventory names nothing.
     """
-    database, location, known = survey_new_files(user_path)
+    settings, location, known = survey_new_files(user_path)
     write_files(location, {known: "other text"})
     open_again = close_path(location / known)
-    named = survey_location(database, str(location)).unopened
+    named = survey_location(settings, str(location)).unopened
     open_again()
 
-    result = survey_location(database, str(location))
+    result = survey_location(settings, str(location))
 
     assert named == [known]
     assert result.unopened == []
-    assert tag_entries(database, location, []).unopened == []
+    assert tag_entries(settings, location, []).unopened == []
 
 
 @pytest.mark.parametrize(("contents", "closed"), [({"a.txt": "a", "x/b.txt": "b"}, "x")])
@@ -338,10 +342,10 @@ def test_tag_inventory_is_done_and_still_names_the_closed_path(
     """
     location = write_files(user_path / "repo", contents)
     close_path(location / closed)
-    database = user_path / "atlas.sqlite3"
-    listed = [each.entry for each in survey_location(database, str(location)).result]
+    settings = build_settings(user_path / "atlas.sqlite3")
+    listed = [each.entry for each in survey_location(settings, str(location)).result]
 
-    result = tag_entries(database, location, listed)
+    result = tag_entries(settings, location, listed)
 
     assert result == build_checked([], [closed], [])
 
@@ -357,11 +361,11 @@ def test_a_finished_inventory_still_names_the_closed_path(
     """
     location = write_files(user_path / "repo", contents)
     close_path(location / closed)
-    database = user_path / "atlas.sqlite3"
-    listed = [each.entry for each in survey_location(database, str(location)).result]
-    tag_entries(database, location, listed)
+    settings = build_settings(user_path / "atlas.sqlite3")
+    listed = [each.entry for each in survey_location(settings, str(location)).result]
+    tag_entries(settings, location, listed)
 
-    result = tag_entries(database, location, [])
+    result = tag_entries(settings, location, [])
 
     assert result == build_checked([], [closed], [])
 
@@ -377,10 +381,10 @@ def test_a_new_closed_file_as_the_whole_location_is_named(
     """
     location = write_files(user_path / "repo", {name: text}) / name
     close_path(location)
-    database = user_path / "atlas.sqlite3"
-    surveyed = survey_location(database, str(location))
+    settings = build_settings(user_path / "atlas.sqlite3")
+    surveyed = survey_location(settings, str(location))
 
-    result = tag_entries(database, location, ["."])
+    result = tag_entries(settings, location, ["."])
 
     assert (surveyed.result, surveyed.unopened) == ([], ["."])
     assert result == build_checked([], ["."], ["."])
@@ -395,10 +399,10 @@ def test_a_location_without_a_survey_is_still_refused(user_path: Path, contents:
     Assert: the call is refused.
     """
     location = write_files(user_path / "repo", contents)
-    open_store(user_path / "atlas.sqlite3")
+    create_database(user_path / "atlas.sqlite3")
 
     with pytest.raises(Refusal, match=said):
-        tag_entries(user_path / "atlas.sqlite3", location, [])
+        tag_entries(build_settings(user_path / "atlas.sqlite3"), location, [])
 
 
 @pytest.mark.parametrize(("contents", "closed"), [({"a.txt": "a", "x/b.txt": "b"}, "x")])
@@ -412,13 +416,13 @@ def test_a_survey_of_the_folder_itself_leaves_it_named_above(
     """
     location = write_files(user_path / "repo", contents)
     open_again = close_path(location / closed)
-    database = user_path / "atlas.sqlite3"
-    survey_location(database, str(location))
+    settings = build_settings(user_path / "atlas.sqlite3")
+    survey_location(settings, str(location))
     open_again()
 
-    survey_location(database, str(location / closed))
+    survey_location(settings, str(location / closed))
 
-    assert tag_entries(database, location, []).unopened == [closed]
+    assert tag_entries(settings, location, []).unopened == [closed]
 
 
 @pytest.mark.parametrize(("contents", "closed"), [({"a.txt": "a", "x/b.txt": "b"}, "x")])
@@ -432,13 +436,13 @@ def test_the_next_survey_of_the_location_clears_its_paths(
     """
     location = write_files(user_path / "repo", contents)
     open_again = close_path(location / closed)
-    database = user_path / "atlas.sqlite3"
-    survey_location(database, str(location))
+    settings = build_settings(user_path / "atlas.sqlite3")
+    survey_location(settings, str(location))
     open_again()
 
-    survey_location(database, str(location))
+    survey_location(settings, str(location))
 
-    assert tag_entries(database, location, []).unopened == []
+    assert tag_entries(settings, location, []).unopened == []
 
 
 @pytest.mark.parametrize(
@@ -452,7 +456,6 @@ def test_the_next_survey_of_the_location_clears_its_paths(
 def test_the_reply_has_result_and_unopened_when_they_are_empty(
     user_path: Path,
     close_path: Close,
-    monkeypatch: pytest.MonkeyPatch,
     contents: dict[str, str],
     closed: list[str],
     expected: JsonValue,
@@ -465,18 +468,17 @@ def test_the_reply_has_result_and_unopened_when_they_are_empty(
     location = write_files(user_path / "repo", contents)
     for name in closed:
         close_path(location / name)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(user_path / "atlas.sqlite3"))
 
-    failed, reply, _ = call_tool("list_inventory", {"location": str(location)})
+    failed, reply, _ = call_tool(
+        build_settings(user_path / "atlas.sqlite3"), "list_inventory", {"location": str(location)}
+    )
 
     assert not failed
     assert reply == expected
 
 
 @pytest.mark.parametrize("contents", [{".gitignore": "*.key\n", "a.txt": "a"}])
-def test_closed_rules_are_refused_in_plain_words(
-    user_path: Path, close_path: Close, monkeypatch: pytest.MonkeyPatch, contents: dict[str, str]
-) -> None:
+def test_closed_rules_are_refused_in_plain_words(user_path: Path, close_path: Close, contents: dict[str, str]) -> None:
     """
     Arrange: a location whose .gitignore is closed.
     Act: call list_inventory on the server.
@@ -484,9 +486,10 @@ def test_closed_rules_are_refused_in_plain_words(
     """
     location = write_files(user_path / "repo", contents)
     close_path(location / ".gitignore")
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(user_path / "atlas.sqlite3"))
 
-    failed, _, said = call_tool("list_inventory", {"location": str(location)})
+    failed, _, said = call_tool(
+        build_settings(user_path / "atlas.sqlite3"), "list_inventory", {"location": str(location)}
+    )
 
     assert failed
     assert "- location is" in said
@@ -504,14 +507,14 @@ def test_status_and_a_lease_pass_over_a_closed_path(
     Assert: the only lease is on the open file, and status counts one unreadable file.
     """
     location = write_files(user_path / "repo", contents)
-    database = user_path / "atlas.sqlite3"
-    survey_location(database, str(location))
+    settings = build_settings(user_path / "atlas.sqlite3")
+    survey_location(settings, str(location))
     close_path(location / closed)
 
-    leased = lease_every_range(database)
+    leased = lease_every_range(settings)
 
     assert [each.path for each in leased] == [str(location / "a.txt")]
-    assert run_tool(database, count_ranges).files_unreadable == 1
+    assert run_tool(settings, count_ranges).files_unreadable == 1
 
 
 @pytest.mark.parametrize("mode", [0o400, 0o100])
@@ -535,6 +538,6 @@ def test_a_half_closed_folder_is_named_alone(
     close_path(location / closed)
     (location / closed).chmod(mode)
 
-    result = survey_location(user_path / "atlas.sqlite3", str(location))
+    result = survey_location(build_settings(user_path / "atlas.sqlite3"), str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (["a.txt"], [closed])

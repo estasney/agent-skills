@@ -4,23 +4,24 @@ import pytest
 
 from agent_skills_mcp.atlas.models.extraction import Created, Leased, Matched, NothingLeft
 from agent_skills_mcp.atlas.models.ids import Letter
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.extraction import commit, lease_range, mark, resolve
 
 from .files import survey_files
 from .tools import run_tool
 
 
-def lease_next_range(database: Path) -> Leased:
-    match run_tool(database, lease_range):
+def lease_next_range(settings: Settings) -> Leased:
+    match run_tool(settings, lease_range):
         case Leased() as leased:
             return leased
         case NothingLeft():
             pytest.fail("No range is left to lease")
 
 
-def lease_every_range(database: Path) -> list[Leased]:
+def lease_every_range(settings: Settings) -> list[Leased]:
     found: list[Leased] = []
-    while isinstance(leased := run_tool(database, lease_range), Leased):
+    while isinstance(leased := run_tool(settings, lease_range), Leased):
         found.append(leased)
     return found
 
@@ -37,28 +38,28 @@ def build_create(item: int, label: str, description: str) -> Created:
     )
 
 
-def mark_once(database: Path, leased: int, directive: str) -> object:
-    return run_tool(database, mark, leased, [directive]).result
+def mark_once(settings: Settings, leased: int, directive: str) -> object:
+    return run_tool(settings, mark, leased, [directive]).result
 
 
-def commit_once(database: Path, leased: int, _directive: str) -> object:
-    return run_tool(database, commit, leased)
+def commit_once(settings: Settings, leased: int, _directive: str) -> object:
+    return run_tool(settings, commit, leased)
 
 
-def finish_range(database: Path, leased: Leased, directives: list[str], entity: int) -> int:
-    [item] = run_tool(database, mark, leased.range, directives).result
-    run_tool(database, commit, leased.range)
-    run_tool(database, resolve, leased.range, [build_match(item.id, entity)])
-    run_tool(database, commit, leased.range)
+def finish_range(settings: Settings, leased: Leased, directives: list[str], entity: int) -> int:
+    [item] = run_tool(settings, mark, leased.range, directives).result
+    run_tool(settings, commit, leased.range)
+    run_tool(settings, resolve, leased.range, [build_match(item.id, entity)])
+    run_tool(settings, commit, leased.range)
     return item.id
 
 
-def resolve_every_range(database: Path, directives: list[str], label: str | None, description: str) -> None:
-    for leased in lease_every_range(database):
+def resolve_every_range(settings: Settings, directives: list[str], label: str | None, description: str) -> None:
+    for leased in lease_every_range(settings):
         found = run_tool(
-            database, mark, leased.range, [each for each in directives if each.split("=")[1] in leased.text]
+            settings, mark, leased.range, [each for each in directives if each.split("=")[1] in leased.text]
         ).result
-        run_tool(database, commit, leased.range)
+        run_tool(settings, commit, leased.range)
         decisions: list[Matched | Created] = []
         for item in found:
             name = label or item.quotes[0]
@@ -67,13 +68,13 @@ def resolve_every_range(database: Path, directives: list[str], label: str | None
                     decisions.append(build_match(item.id, entity))
                 case _:
                     decisions.append(build_create(item.id, name, description))
-        run_tool(database, resolve, leased.range, decisions)
-        run_tool(database, commit, leased.range)
+        run_tool(settings, resolve, leased.range, decisions)
+        run_tool(settings, commit, leased.range)
 
 
-def fill_database(folder: Path) -> tuple[Path, Path]:
-    database, location = survey_files(
+def fill_database(folder: Path) -> tuple[Settings, Path]:
+    settings, location = survey_files(
         folder, {"a.sql": "a\nsee ledger\n", "b.sql": "see orders\n", "c.bin": b"\x00\xff"}
     )
-    resolve_every_range(database, ["text=ledger", "text=orders"], None, "a database table")
-    return database, location
+    resolve_every_range(settings, ["text=ledger", "text=orders"], None, "a database table")
+    return settings, location

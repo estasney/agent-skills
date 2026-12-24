@@ -10,12 +10,15 @@ from agent_skills_mcp.atlas.entities import merges, names
 from agent_skills_mcp.atlas.models.changes import Agent, Created, build_server_agent, build_worker_agent
 from agent_skills_mcp.atlas.models.extraction import Stage
 from agent_skills_mcp.atlas.models.inventory import Kind, State
+from agent_skills_mcp.atlas.settings import Settings
 
-from .tools import call_store, open_store
+from .tools import build_settings, call_store, set_base
 
 
-def create_store(folder: Path) -> Engine:
-    return open_store(folder / "atlas.sqlite3", base="urn:test:")
+def create_store(folder: Path, **chosen: object) -> Settings:
+    settings = build_settings(folder / "atlas.sqlite3", **chosen)
+    call_store(settings.engine, set_base, "urn:test:")
+    return settings
 
 
 def ensure_finished_file(connection: Connection) -> None:
@@ -99,6 +102,6 @@ def write_merge(store: Engine, entities: Sequence[int]) -> int:
     return call_store(store, merges.merge_entities, build_worker_agent(), entities, datetime.now(UTC))
 
 
-def end_leases(database: Path) -> None:
-    with open_store(database).begin() as connection:
+def end_leases(settings: Settings) -> None:
+    with settings.engine.begin() as connection:
         connection.execute(update(orm.Lease).values(held_until=0))

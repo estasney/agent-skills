@@ -4,7 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from .tools import survey_location
+from agent_skills_mcp.atlas.settings import Settings
+
+from .tools import build_settings, survey_location
 
 
 def encode_content(content: str | bytes) -> bytes:
@@ -32,14 +34,14 @@ def write_pair(root: Path, contents: Mapping[str, str | bytes]) -> Path:
     return root
 
 
-def create_location(folder: Path, contents: Mapping[str, str | bytes]) -> tuple[Path, Path]:
-    return folder / "atlas.sqlite3", write_files(folder / "repo", contents)
+def create_location(folder: Path, contents: Mapping[str, str | bytes], **chosen: object) -> tuple[Settings, Path]:
+    return build_settings(folder / "atlas.sqlite3", **chosen), write_files(folder / "repo", contents)
 
 
-def survey_files(folder: Path, contents: Mapping[str, str | bytes]) -> tuple[Path, Path]:
-    database, location = create_location(folder, contents)
-    survey_location(database, str(location))
-    return database, location
+def survey_files(folder: Path, contents: Mapping[str, str | bytes], **chosen: object) -> tuple[Settings, Path]:
+    settings, location = create_location(folder, contents, **chosen)
+    survey_location(settings, str(location))
+    return settings, location
 
 
 def run_git(repo: Path, *args: str) -> None:

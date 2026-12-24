@@ -15,6 +15,7 @@ from agent_skills_mcp.atlas.models.changes import Body, KindChanged
 from agent_skills_mcp.atlas.models.entities import Found
 from agent_skills_mcp.atlas.models.extraction import NothingLeft, Stage
 from agent_skills_mcp.atlas.models.inventory import Checked, Kind, Reason, Row, Tag
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import edit_entity, get_entities, get_mentions
 from agent_skills_mcp.atlas.tools.extraction import count_ranges, lease_range, mark
 from agent_skills_mcp.atlas.tools.inventory import list_inventory, tag_inventory
@@ -22,7 +23,7 @@ from agent_skills_mcp.atlas.tools.inventory import list_inventory, tag_inventory
 from .files import survey_files, write_files
 from .ranges import finish_range, lease_next_range
 from .reads import find_inventoried, read_history
-from .tools import call_store, open_store, run_tool, survey_location, watch_write_lock
+from .tools import build_settings, call_store, run_tool, survey_location, watch_write_lock
 from .writes import create_entity
 
 type Content = str | dict[str, str]
@@ -53,15 +54,15 @@ def find_kind(content: Content) -> Kind:
             return Kind.DIRECTORY
 
 
-def find_entity(database: Path, path: Path) -> int:
-    store = open_store(database)
+def find_entity(settings: Settings, path: Path) -> int:
+    store = settings.engine
     found = call_store(store, find_inventoried, str(path.resolve()))
     assert found is not None
     return found
 
 
-def read_bodies(database: Path, entity: int) -> list[Body]:
-    return call_store(open_store(database), read_history, entity)
+def read_bodies(settings: Settings, entity: int) -> list[Body]:
+    return call_store(settings.engine, read_history, entity)
 
 
 def read_kind(connection: Connection, entity: int) -> tuple[Kind, bool, str]:
@@ -73,8 +74,8 @@ def read_kind(connection: Connection, entity: int) -> tuple[Kind, bool, str]:
     return kind, version is not None, description
 
 
-def read_aliases(database: Path, entity: int) -> list[str]:
-    [found] = run_tool(database, get_entities, [entity]).result
+def read_aliases(settings: Settings, entity: int) -> list[str]:
+    [found] = run_tool(settings, get_entities, [entity]).result
     match found:
         case Found(aliases=held):
             return held
@@ -112,7 +113,7 @@ def test_an_older_listing_never_replaces_a_newer_one(
     Act: ignore a file, start a second survey while the first is held, then let the first one go on.
     Assert: the second survey waits for the first, and tag_inventory asks only for the files of the second listing.
     """
-    database, repo = survey_files(tmp_path, files)
+    settings, repo = survey_files(tmp_path, files)
     listed, released = Event(), Event()
     original = git.find_listing
 
@@ -125,12 +126,12 @@ def test_an_older_listing_never_replaces_a_newer_one(
 
     monkeypatch.setattr(git, lister, hold_listing)
     with ThreadPoolExecutor() as running:
-        first = running.submit(partial(run_tool, database, list_inventory), str(repo))
+        first = running.submit(partial(run_tool, settings, list_inventory), str(repo))
         try:
             started = listed.wait(limit)
             write_files(repo, ignored)
-            asked = watch_write_lock(open_store(database))
-            second = running.submit(partial(run_tool, database, list_inventory), str(repo))
+            asked = watch_write_lock(settings.engine)
+            second = running.submit(partial(run_tool, settings, list_inventory), str(repo))
             asked_second = asked.wait(limit)
             waiting = wait([second], timeout=blocked).not_done
         finally:
@@ -141,7 +142,7 @@ def test_an_older_listing_never_replaces_a_newer_one(
     assert started
     assert asked_second
     assert waiting == {second}
-    assert run_tool(database, tag_inventory, str(repo), []) == build_reply(expected)
+    assert run_tool(settings, tag_inventory, str(repo), []) == build_reply(expected)
 
 
 @pytest.mark.parametrize(
@@ -170,22 +171,22 @@ def test_a_path_that_changes_kind_keeps_its_entity_and_history(
     Assert: it stays one entity with its alias. It has the kind and the description of the last content, and a version
     only as a file. The history has every change of kind and no other.
     """
-    database, path, location = tmp_path / "atlas.sqlite3", tmp_path / "repo" / name, tmp_path / place
+    settings, path, location = build_settings(tmp_path / "atlas.sqlite3"), tmp_path / "repo" / name, tmp_path / place
     replace_path(path, contents[0])
-    survey_location(database, str(location))
-    entity = find_entity(database, path)
-    run_tool(database, edit_entity, entity, aliases=[alias])
+    survey_location(settings, str(location))
+    entity = find_entity(settings, path)
+    run_tool(settings, edit_entity, entity, aliases=[alias])
 
     for content in contents[1:]:
         replace_path(path, content)
-        survey_location(database, str(location))
+        survey_location(settings, str(location))
 
     kinds = [found for found, _ in groupby(find_kind(each) for each in contents)]
-    changed = [each for each in read_bodies(database, entity) if isinstance(each, KindChanged)]
-    assert find_entity(database, path) == entity
-    assert read_aliases(database, entity) == sorted([alias, name])
+    changed = [each for each in read_bodies(settings, entity) if isinstance(each, KindChanged)]
+    assert find_entity(settings, path) == entity
+    assert read_aliases(settings, entity) == sorted([alias, name])
     assert [(each.before, each.after) for each in changed] == list(pairwise(kinds))
-    assert call_store(open_store(database), read_kind, entity) == (
+    assert call_store(settings.engine, read_kind, entity) == (
         kinds[-1],
         kinds[-1] == Kind.FILE,
         f"{kinds[-1]} in the inventory",
@@ -195,28 +196,27 @@ def test_a_path_that_changes_kind_keeps_its_entity_and_history(
 def parametrize_replaced_files() -> pytest.MarkDecorator:
     return pytest.mark.parametrize(
         ("name", "folder", "limit", "text", "directive", "label", "description"),
-        [("thing", {"b.py": ""}, "5", "acct\nmore\n", "text=acct", "ledger", "table of postings")],
+        [("thing", {"b.py": ""}, 5, "acct\nmore\n", "text=acct", "ledger", "table of postings")],
     )
 
 
 def create_half_finished_file(
-    base: Path, name: str, folder: dict[str, str], text: str, directive: str, label: str, description: str
-) -> tuple[Path, Path, int]:
-    database, repo = survey_files(base, {f"{name}/{each}": found for each, found in folder.items()})
+    base: Path, name: str, folder: dict[str, str], text: str, directive: str, label: str, description: str, limit: int
+) -> tuple[Settings, Path, int]:
+    settings, repo = survey_files(base, {f"{name}/{each}": found for each, found in folder.items()}, range_max=limit)
     replace_path(repo / name, text)
-    survey_location(database, str(repo))
-    entity = create_entity(open_store(database), label, description, [])
-    finish_range(database, lease_next_range(database), [directive], entity)
-    return database, repo, entity
+    survey_location(settings, str(repo))
+    entity = create_entity(settings.engine, label, description, [])
+    finish_range(settings, lease_next_range(settings), [directive], entity)
+    return settings, repo, entity
 
 
 @parametrize_replaced_files()
 def test_a_half_finished_file_that_turns_into_a_folder_keeps_its_mention_and_leases_nothing(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     name: str,
     folder: dict[str, str],
-    limit: str,
+    limit: int,
     text: str,
     directive: str,
     label: str,
@@ -227,26 +227,26 @@ def test_a_half_finished_file_that_turns_into_a_folder_keeps_its_mention_and_lea
     Act: replace the file with the folder and survey.
     Assert: the mention stays, and nothing is left to lease.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
-    database, repo, entity = create_half_finished_file(tmp_path, name, folder, text, directive, label, description)
-    before = run_tool(database, get_mentions, [entity]).result
+    settings, repo, entity = create_half_finished_file(
+        tmp_path, name, folder, text, directive, label, description, limit
+    )
+    before = run_tool(settings, get_mentions, [entity]).result
 
     replace_path(repo / name, folder)
-    survey_location(database, str(repo))
+    survey_location(settings, str(repo))
 
     assert before
-    assert run_tool(database, get_mentions, [entity]).result == before
-    assert run_tool(database, lease_range) == NothingLeft()
+    assert run_tool(settings, get_mentions, [entity]).result == before
+    assert run_tool(settings, lease_range) == NothingLeft()
 
 
 @parametrize_replaced_files()
 @pytest.mark.parametrize("rest", ["more\n"])
 def test_a_file_that_was_a_folder_for_a_while_goes_on_with_its_ranges(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     name: str,
     folder: dict[str, str],
-    limit: str,
+    limit: int,
     text: str,
     directive: str,
     label: str,
@@ -258,20 +258,21 @@ def test_a_file_that_was_a_folder_for_a_while_goes_on_with_its_ranges(
     Act: bring the same file back, survey and lease.
     Assert: the mention stays, and only the second range is handed out.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
-    database, repo, entity = create_half_finished_file(tmp_path, name, folder, text, directive, label, description)
-    before = run_tool(database, get_mentions, [entity]).result
+    settings, repo, entity = create_half_finished_file(
+        tmp_path, name, folder, text, directive, label, description, limit
+    )
+    before = run_tool(settings, get_mentions, [entity]).result
     replace_path(repo / name, folder)
-    survey_location(database, str(repo))
+    survey_location(settings, str(repo))
 
     replace_path(repo / name, text)
-    survey_location(database, str(repo))
-    leased = lease_next_range(database)
+    survey_location(settings, str(repo))
+    leased = lease_next_range(settings)
 
     assert before
-    assert run_tool(database, get_mentions, [entity]).result == before
+    assert run_tool(settings, get_mentions, [entity]).result == before
     assert (leased.stage, leased.text) == (Stage.MARK, rest)
-    assert run_tool(database, lease_range) == NothingLeft()
+    assert run_tool(settings, lease_range) == NothingLeft()
 
 
 def parametrize_kind_changes() -> pytest.MarkDecorator:
@@ -284,12 +285,12 @@ def parametrize_kind_changes() -> pytest.MarkDecorator:
     )
 
 
-def replace_surveyed_location(folder: Path, first: Content, second: Content) -> tuple[Path, Path]:
-    database, location = folder / "atlas.sqlite3", folder / "repo"
+def replace_surveyed_location(folder: Path, first: Content, second: Content) -> tuple[Settings, Path]:
+    settings, location = build_settings(folder / "atlas.sqlite3"), folder / "repo"
     replace_path(location, first)
-    survey_location(database, str(location))
+    survey_location(settings, str(location))
     replace_path(location, second)
-    return database, location
+    return settings, location
 
 
 @parametrize_kind_changes()
@@ -301,12 +302,12 @@ def test_a_location_that_changes_kind_asks_only_for_what_is_there(
     Act: survey it again.
     Assert: the survey and tag_inventory ask for the new entries only.
     """
-    database, location = replace_surveyed_location(tmp_path, first, second)
+    settings, location = replace_surveyed_location(tmp_path, first, second)
 
-    rows = survey_location(database, str(location)).result
+    rows = survey_location(settings, str(location)).result
 
     assert rows == [Row(entry=entry) for entry in listed]
-    assert run_tool(database, tag_inventory, str(location), []) == build_reply(listed)
+    assert run_tool(settings, tag_inventory, str(location), []) == build_reply(listed)
 
 
 @parametrize_kind_changes()
@@ -319,10 +320,10 @@ def test_tags_for_a_location_that_changed_kind_complete_the_inventory(
     Act: tag what the last survey lists.
     Assert: nothing more is asked for.
     """
-    database, location = replace_surveyed_location(tmp_path, first, second)
-    survey_location(database, str(location))
+    settings, location = replace_surveyed_location(tmp_path, first, second)
+    survey_location(settings, str(location))
 
-    reply = run_tool(database, tag_inventory, str(location), [Tag(entry=entry, reason=reason) for entry in listed])
+    reply = run_tool(settings, tag_inventory, str(location), [Tag(entry=entry, reason=reason) for entry in listed])
 
     assert reply == build_reply([])
 
@@ -354,24 +355,24 @@ def test_a_file_that_left_the_listing_is_not_asked_for_and_keeps_its_records(
     Assert: tag_inventory no longer asks for it. Its history and its mention are unchanged. Status counts it as missing
     only when it is not on disk.
     """
-    database, repo = survey_files(tmp_path, {name: text})
-    entity = create_entity(open_store(database), label, description, [])
-    finish_range(database, lease_next_range(database), [directive], entity)
-    file = find_entity(database, repo / name)
-    mentions = run_tool(database, get_mentions, [entity]).result
-    history = read_bodies(database, file)
+    settings, repo = survey_files(tmp_path, {name: text})
+    entity = create_entity(settings.engine, label, description, [])
+    finish_range(settings, lease_next_range(settings), [directive], entity)
+    file = find_entity(settings, repo / name)
+    mentions = run_tool(settings, get_mentions, [entity]).result
+    history = read_bodies(settings, file)
     write_files(repo, {**others, **ignored})
     if not ignored:
         (repo / name).unlink()
 
-    survey_location(database, str(repo))
+    survey_location(settings, str(repo))
 
-    assert run_tool(database, tag_inventory, str(repo), []) == build_reply(expected)
+    assert run_tool(settings, tag_inventory, str(repo), []) == build_reply(expected)
     assert mentions
-    assert run_tool(database, get_mentions, [entity]).result == mentions
+    assert run_tool(settings, get_mentions, [entity]).result == mentions
     assert history
-    assert read_bodies(database, file) == history
-    assert run_tool(database, count_ranges).files_missing == int(not ignored)
+    assert read_bodies(settings, file) == history
+    assert run_tool(settings, count_ranges).files_missing == int(not ignored)
 
 
 @pytest.mark.parametrize(("files", "gone", "reason"), [({"a.py": "a", "b.py": "b"}, "b.py", Reason.SOURCE)])
@@ -383,17 +384,17 @@ def test_a_file_that_comes_back_is_asked_for_again_or_keeps_its_reason(
     Act: bring the file back and survey, tag it, then delete it, survey, bring it back and survey once more.
     Assert: it is asked for the first time it is back, and not the second time, because its reason stayed.
     """
-    database, repo = survey_files(tmp_path, files)
-    run_tool(database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason) for entry in files if entry != gone])
+    settings, repo = survey_files(tmp_path, files)
+    run_tool(settings, tag_inventory, str(repo), [Tag(entry=entry, reason=reason) for entry in files if entry != gone])
     asks: list[list[Row]] = []
 
     for _ in files:
         (repo / gone).unlink()
-        assert survey_location(database, str(repo)).result == []
-        assert run_tool(database, tag_inventory, str(repo), []) == build_reply([])
+        assert survey_location(settings, str(repo)).result == []
+        assert run_tool(settings, tag_inventory, str(repo), []) == build_reply([])
         write_files(repo, files)
-        asks.append(survey_location(database, str(repo)).result)
-        run_tool(database, tag_inventory, str(repo), [Tag(entry=row.entry, reason=reason) for row in asks[-1]])
+        asks.append(survey_location(settings, str(repo)).result)
+        run_tool(settings, tag_inventory, str(repo), [Tag(entry=row.entry, reason=reason) for row in asks[-1]])
 
     assert asks == [[Row(entry=gone)], []]
 
@@ -406,11 +407,11 @@ def parametrize_inner_folders() -> pytest.MarkDecorator:
 
 def delete_from_inner_folder(
     folder: Path, files: dict[str, str], inner: str, gone: str
-) -> tuple[Path, Path, list[str]]:
-    database, repo = survey_files(folder, files)
-    listed = [row.entry for row in survey_location(database, str(repo / inner)).result]
+) -> tuple[Settings, Path, list[str]]:
+    settings, repo = survey_files(folder, files)
+    listed = [row.entry for row in survey_location(settings, str(repo / inner)).result]
     (repo / inner / gone).unlink()
-    return database, repo, listed
+    return settings, repo, listed
 
 
 @parametrize_inner_folders()
@@ -422,11 +423,11 @@ def test_a_survey_of_the_outer_folder_counts_for_the_inner_one(
     Act: survey the outer folder.
     Assert: the inner folder no longer asks for the deleted file.
     """
-    database, repo, listed = delete_from_inner_folder(tmp_path, files, inner, gone)
+    settings, repo, listed = delete_from_inner_folder(tmp_path, files, inner, gone)
 
-    survey_location(database, str(repo))
+    survey_location(settings, str(repo))
 
-    assert run_tool(database, tag_inventory, str(repo / inner), []) == build_reply(
+    assert run_tool(settings, tag_inventory, str(repo / inner), []) == build_reply(
         [entry for entry in listed if entry != gone]
     )
 
@@ -440,11 +441,11 @@ def test_a_survey_of_the_inner_folder_replaces_its_listing(
     Act: survey the inner folder.
     Assert: the inner folder no longer asks for the deleted file.
     """
-    database, repo, listed = delete_from_inner_folder(tmp_path, files, inner, gone)
+    settings, repo, listed = delete_from_inner_folder(tmp_path, files, inner, gone)
 
-    survey_location(database, str(repo / inner))
+    survey_location(settings, str(repo / inner))
 
-    assert run_tool(database, tag_inventory, str(repo / inner), []) == build_reply(
+    assert run_tool(settings, tag_inventory, str(repo / inner), []) == build_reply(
         [entry for entry in listed if entry != gone]
     )
 
@@ -455,12 +456,12 @@ def parametrize_held_files() -> pytest.MarkDecorator:
     )
 
 
-def replace_held_file(base: Path, name: str, text: str, folder: dict[str, str]) -> tuple[Path, Path, int]:
-    database, repo = survey_files(base, {name: text})
-    leased = lease_next_range(database)
+def replace_held_file(base: Path, name: str, text: str, folder: dict[str, str]) -> tuple[Settings, Path, int]:
+    settings, repo = survey_files(base, {name: text})
+    leased = lease_next_range(settings)
     replace_path(repo / name, folder)
-    survey_location(database, str(repo))
-    return database, repo, leased.range
+    survey_location(settings, str(repo))
+    return settings, repo, leased.range
 
 
 @parametrize_held_files()
@@ -473,10 +474,10 @@ def test_a_mark_is_refused_while_a_folder_is_in_the_place_of_the_file(
     Act: mark under the lease.
     Assert: the mark is refused because the file is gone.
     """
-    database, _, held = replace_held_file(tmp_path, name, text, folder)
+    settings, _, held = replace_held_file(tmp_path, name, text, folder)
 
     with pytest.raises(Refusal, match=said):
-        run_tool(database, mark, held, [directive])
+        run_tool(settings, mark, held, [directive])
 
 
 @parametrize_held_files()
@@ -488,11 +489,11 @@ def test_a_range_held_while_its_file_turns_into_a_folder_goes_on_when_the_file_i
     Act: mark under the same lease.
     Assert: the mark is stored.
     """
-    database, repo, held = replace_held_file(tmp_path, name, text, folder)
+    settings, repo, held = replace_held_file(tmp_path, name, text, folder)
     replace_path(repo / name, text)
-    survey_location(database, str(repo))
+    survey_location(settings, str(repo))
 
-    [item] = run_tool(database, mark, held, [directive]).result
+    [item] = run_tool(settings, mark, held, [directive]).result
 
     assert "".join(item.quotes) in directive
 
@@ -506,11 +507,12 @@ def test_an_open_database_in_the_location_is_never_listed(tmp_path: Path, files:
     """
     repo = tmp_path / "repo"
     write_files(repo, files)
-    first = survey_location(repo / database, str(repo)).result
-    asks = [run_tool(repo / database, tag_inventory, str(repo), [])]
-    side = sorted(path.name for path in (repo / database).parent.glob(f"{Path(database).name}-*"))
-    second = survey_location(repo / database, str(repo)).result
-    asks.append(run_tool(repo / database, tag_inventory, str(repo), []))
+    settings = build_settings(repo / database)
+    first = survey_location(settings, str(repo)).result
+    asks = [run_tool(settings, tag_inventory, str(repo), [])]
+    side = sorted(path.name for path in settings.database.parent.glob(f"{settings.database.name}-*"))
+    second = survey_location(settings, str(repo)).result
+    asks.append(run_tool(settings, tag_inventory, str(repo), []))
 
     assert side
     assert first == second == [Row(entry=entry) for entry in files]

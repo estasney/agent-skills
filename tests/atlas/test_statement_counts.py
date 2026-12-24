@@ -9,25 +9,26 @@ from agent_skills_mcp.atlas.database.rows import execute_each
 from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.models.extraction import Leased, Stage
 from agent_skills_mcp.atlas.models.inventory import Reason, Survey, Tag
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import get_entities, get_mentions, merge_entities, search_entities
 from agent_skills_mcp.atlas.tools.extraction import count_ranges, revise
 from agent_skills_mcp.atlas.tools.inventory import list_inventory, tag_inventory
 
 from .files import create_location, survey_files, write_files, write_pair
 from .ranges import build_match, lease_next_range
-from .tools import call_store, open_store, run_tool
+from .tools import build_settings, call_store, create_database, run_tool
 from .writes import create_entities
 
 parametrize_sizes = pytest.mark.parametrize(("small", "large"), [pytest.param(3, 300, id="3-and-300")])
 
 
-def count_statements(database: Path, act: Callable[[], object]) -> int:
+def count_statements(settings: Settings, act: Callable[[], object]) -> int:
     sent: list[str] = []
 
     def keep(_connection: Connection, _cursor: object, statement: str, *_rest: object) -> None:
         sent.append(statement)
 
-    engine = open_store(database)
+    engine = settings.engine
     event.listen(engine, "before_cursor_execute", keep)
     try:
         act()
@@ -74,12 +75,12 @@ def store_items(connection: Connection, entity: int, marks: int) -> None:
     )
 
 
-def create_mentioned(folder: Path, files: int, marks: int) -> tuple[Path, int, int]:
-    database, _ = survey_files(folder, build_contents(files))
-    store = open_store(database)
+def create_mentioned(folder: Path, files: int, marks: int) -> tuple[Settings, int, int]:
+    settings, _ = survey_files(folder, build_contents(files))
+    store = settings.engine
     entity, other = create_entities(store, [("ledger", "a table"), ("orders", "a file")])
     call_store(store, store_items, entity, marks)
-    return database, entity, other
+    return settings, entity, other
 
 
 @parametrize_sizes
@@ -91,10 +92,9 @@ def test_first_survey_sends_the_same_number_of_statements(tmp_path: Path, small:
     """
 
     def survey_first(size: int) -> int:
-        database, location = create_location(tmp_path / str(size), build_contents(size))
-        open_store(database)
+        settings, location = create_location(tmp_path / str(size), build_contents(size))
         surveys: list[Survey] = []
-        sent = count_statements(database, lambda: surveys.append(run_tool(database, list_inventory, str(location))))
+        sent = count_statements(settings, lambda: surveys.append(run_tool(settings, list_inventory, str(location))))
         assert [len(each.result) for each in surveys] == [size]
         return sent
 
@@ -114,11 +114,10 @@ def test_surveys_of_pairs_send_the_same_number_of_statements(
 
     def survey_twice(size: int) -> list[int]:
         contents = {f"{number}/{name}": f"{name} {number}" for number in range(size) for name in names}
-        database, location = tmp_path / f"{size}.sqlite3", write_pair(tmp_path / str(size), contents)
-        open_store(database)
+        settings, location = create_database(tmp_path / f"{size}.sqlite3"), write_pair(tmp_path / str(size), contents)
         surveys: list[Survey] = []
         sent = [
-            count_statements(database, lambda: surveys.append(run_tool(database, list_inventory, str(location))))
+            count_statements(settings, lambda: surveys.append(run_tool(settings, list_inventory, str(location))))
             for _ in range(2)
         ]
         assert [len(each.result) for each in surveys] == [len(contents)] * 2
@@ -137,9 +136,9 @@ def test_next_survey_sends_the_same_number_of_statements(tmp_path: Path, small: 
     """
 
     def survey_again(size: int) -> int:
-        database, location = survey_files(tmp_path / str(size), build_contents(size))
+        settings, location = survey_files(tmp_path / str(size), build_contents(size))
         write_files(location, build_contents(size, word))
-        return count_statements(database, lambda: run_tool(database, list_inventory, str(location)))
+        return count_statements(settings, lambda: run_tool(settings, list_inventory, str(location)))
 
     assert survey_again(small) == survey_again(large)
 
@@ -155,9 +154,9 @@ def test_tags_send_the_same_number_of_statements(tmp_path: Path, small: int, lar
 
     def tag_all(size: int) -> int:
         contents = build_contents(size)
-        database, location = survey_files(tmp_path / str(size), contents)
+        settings, location = survey_files(tmp_path / str(size), contents)
         tags = [Tag(entry=entry, reason=reason) for entry in contents]
-        return count_statements(database, lambda: run_tool(database, tag_inventory, str(location), tags))
+        return count_statements(settings, lambda: run_tool(settings, tag_inventory, str(location), tags))
 
     assert tag_all(small) == tag_all(large)
 
@@ -171,9 +170,9 @@ def test_status_sends_the_same_number_of_statements(tmp_path: Path, small: int, 
     """
 
     def ask_status(size: int) -> int:
-        database, _ = survey_files(tmp_path / str(size), build_contents(size))
-        lease_next_range(database)
-        return count_statements(database, lambda: run_tool(database, count_ranges))
+        settings, _ = survey_files(tmp_path / str(size), build_contents(size))
+        lease_next_range(settings)
+        return count_statements(settings, lambda: run_tool(settings, count_ranges))
 
     assert ask_status(small) == ask_status(large)
 
@@ -188,12 +187,12 @@ def test_lease_that_skips_files_sends_the_same_number_of_statements(tmp_path: Pa
 
     def lease_last(size: int) -> int:
         contents = build_contents(size)
-        database, location = survey_files(tmp_path / str(size), contents)
+        settings, location = survey_files(tmp_path / str(size), contents)
         *gone, last = sorted(contents, key=lambda entry: (len(Path(entry).parts), entry))
         for entry in gone:
             (location / entry).unlink()
         leased: list[Leased] = []
-        sent = count_statements(database, lambda: leased.append(lease_next_range(database)))
+        sent = count_statements(settings, lambda: leased.append(lease_next_range(settings)))
         assert [each.path for each in leased] == [str(location / last)]
         return sent
 
@@ -203,19 +202,18 @@ def test_lease_that_skips_files_sends_the_same_number_of_statements(tmp_path: Pa
 @parametrize_sizes
 @pytest.mark.parametrize("name", ["long.txt"])
 def test_lease_of_a_long_file_sends_the_same_number_of_statements(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, small: int, large: int, name: str
+    tmp_path: Path, small: int, large: int, name: str
 ) -> None:
     """
     Arrange: a surveyed file with a few ranges and one with many ranges.
     Act: lease the first range of each.
     Assert: the file is cut into all its ranges, and both calls send the same number of statements.
     """
-    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", "10")
 
     def lease_first(size: int) -> int:
-        database, _ = survey_files(tmp_path / str(size), {name: "ledger 01\n" * size})
-        sent = count_statements(database, lambda: lease_next_range(database))
-        status = run_tool(database, count_ranges)
+        settings, _ = survey_files(tmp_path / str(size), {name: "ledger 01\n" * size}, range_max=10)
+        sent = count_statements(settings, lambda: lease_next_range(settings))
+        status = run_tool(settings, count_ranges)
         assert (status.held, status.not_leased) == (1, size - 1)
         return sent
 
@@ -232,9 +230,9 @@ def test_search_sends_the_same_number_of_statements(tmp_path: Path, small: int, 
     """
 
     def search_name(size: int) -> int:
-        database, _ = survey_files(tmp_path / str(size), build_contents(size))
-        assert len(run_tool(database, search_entities, name).result) == size
-        return count_statements(database, lambda: run_tool(database, search_entities, name).result)
+        settings, _ = survey_files(tmp_path / str(size), build_contents(size))
+        assert len(run_tool(settings, search_entities, name).result) == size
+        return count_statements(settings, lambda: run_tool(settings, search_entities, name).result)
 
     assert search_name(small) == search_name(large)
 
@@ -248,9 +246,9 @@ def test_lookup_of_mentions_sends_the_same_number_of_statements(tmp_path: Path, 
     """
 
     def ask_mentions(size: int) -> int:
-        database, entity, _ = create_mentioned(tmp_path / str(size), files=size, marks=1)
-        assert len(run_tool(database, get_mentions, [entity]).result) == size
-        return count_statements(database, lambda: run_tool(database, get_mentions, [entity]).result)
+        settings, entity, _ = create_mentioned(tmp_path / str(size), files=size, marks=1)
+        assert len(run_tool(settings, get_mentions, [entity]).result) == size
+        return count_statements(settings, lambda: run_tool(settings, get_mentions, [entity]).result)
 
     assert ask_mentions(small) == ask_mentions(large)
 
@@ -264,10 +262,10 @@ def test_lookup_of_entities_sends_the_same_number_of_statements(tmp_path: Path, 
     """
 
     def ask_entities(size: int) -> int:
-        database = tmp_path / str(size) / "atlas.sqlite3"
-        made = create_entities(open_store(database), [(f"name {n}", "a") for n in range(size)])
-        assert [each.id for each in run_tool(database, get_entities, made).result] == made
-        return count_statements(database, lambda: run_tool(database, get_entities, made).result)
+        settings = build_settings(tmp_path / str(size) / "atlas.sqlite3")
+        made = create_entities(settings.engine, [(f"name {n}", "a") for n in range(size)])
+        assert [each.id for each in run_tool(settings, get_entities, made).result] == made
+        return count_statements(settings, lambda: run_tool(settings, get_entities, made).result)
 
     assert ask_entities(small) == ask_entities(large)
 
@@ -284,9 +282,9 @@ def test_a_match_of_many_marks_sends_the_same_number_of_statements(
     """
 
     def match_other(size: int) -> int:
-        database, _, other = create_mentioned(tmp_path / str(size), files=1, marks=size)
-        sent = count_statements(database, lambda: run_tool(database, revise, [build_match(item, other)]).result)
-        assert len(run_tool(database, get_mentions, [other]).result) == size
+        settings, _, other = create_mentioned(tmp_path / str(size), files=1, marks=size)
+        sent = count_statements(settings, lambda: run_tool(settings, revise, [build_match(item, other)]).result)
+        assert len(run_tool(settings, get_mentions, [other]).result) == size
         return sent
 
     assert match_other(small) == match_other(large)
@@ -301,9 +299,9 @@ def test_merge_sends_the_same_number_of_statements(tmp_path: Path, small: int, l
     """
 
     def merge_both(size: int) -> int:
-        database, entity, other = create_mentioned(tmp_path / str(size), files=size, marks=1)
-        sent = count_statements(database, lambda: run_tool(database, merge_entities, [entity, other]))
-        assert len(run_tool(database, get_mentions, [entity]).result) == size
+        settings, entity, other = create_mentioned(tmp_path / str(size), files=size, marks=1)
+        sent = count_statements(settings, lambda: run_tool(settings, merge_entities, [entity, other]))
+        assert len(run_tool(settings, get_mentions, [entity]).result) == size
         return sent
 
     assert merge_both(small) == merge_both(large)
@@ -318,7 +316,7 @@ def test_export_sends_the_same_number_of_statements(tmp_path: Path, small: int, 
     """
 
     def export_all(size: int) -> int:
-        database, _ = survey_files(tmp_path / str(size), build_contents(size))
-        return count_statements(database, lambda: call_store(open_store(database), build_graph))
+        settings, _ = survey_files(tmp_path / str(size), build_contents(size))
+        return count_statements(settings, lambda: call_store(settings.engine, build_graph))
 
     assert export_all(small) == export_all(large)

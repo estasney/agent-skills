@@ -8,6 +8,7 @@ from time_machine import Traveller
 
 from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.inventory import Reason, Tag
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import merge_entities
 from agent_skills_mcp.atlas.tools.extraction import commit, mark, resolve
 from agent_skills_mcp.atlas.tools.inventory import tag_inventory
@@ -15,30 +16,30 @@ from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 from .files import survey_files
 from .ranges import build_create, commit_once, lease_next_range, mark_once
 from .reads import list_changes
-from .tools import open_store, run_tool, survey_location, watch_write_lock
+from .tools import create_database, run_tool, survey_location, watch_write_lock
 
 
-def tag_every_file(database: Path, location: Path) -> None:
-    listed = survey_location(database, str(location)).result
+def tag_every_file(settings: Settings, location: Path) -> None:
+    listed = survey_location(settings, str(location)).result
     run_tool(
-        database,
+        settings,
         tag_inventory,
         str(location),
         [Tag(entry=each.entry, reason=next(iter(Reason))) for each in listed],
     )
 
 
-def merge_every_file_name(database: Path, location: Path) -> None:
-    leased = lease_next_range(database)
-    items = run_tool(database, mark, leased.range, ["text=ledger", "text=orders", "text=items"]).result
-    run_tool(database, commit, leased.range)
+def merge_every_file_name(settings: Settings, location: Path) -> None:
+    leased = lease_next_range(settings)
+    items = run_tool(settings, mark, leased.range, ["text=ledger", "text=orders", "text=items"]).result
+    run_tool(settings, commit, leased.range)
     decided = run_tool(
-        database,
+        settings,
         resolve,
         leased.range,
         [build_create(each.id, each.quotes[0], str(location)) for each in items],
     )
-    run_tool(database, merge_entities, [each.entity for each in decided.decided])
+    run_tool(settings, merge_entities, [each.entity for each in decided.decided])
 
 
 @pytest.mark.parametrize("contents", [{"db/a.sql": "ledger orders items\n", "db/b.sql": "ledger\n"}])
@@ -48,11 +49,11 @@ def test_every_change_of_a_survey_has_one_time(tmp_path: Path, contents: dict[st
     Act: survey a folder.
     Assert: the changes have one time.
     """
-    open_store(tmp_path / "atlas.sqlite3")
+    create_database(tmp_path / "atlas.sqlite3")
 
-    database, _ = survey_files(tmp_path, contents)
+    settings, _ = survey_files(tmp_path, contents)
 
-    assert len({each.at for each in list_changes(database)}) == 1
+    assert len({each.at for each in list_changes(settings)}) == 1
 
 
 @pytest.mark.parametrize("contents", [{"db/a.sql": "ledger orders items\n", "db/b.sql": "ledger\n"}])
@@ -61,19 +62,19 @@ def test_every_change_of_a_survey_has_one_time(tmp_path: Path, contents: dict[st
     [pytest.param(tag_every_file, 1, id="tag"), pytest.param(merge_every_file_name, 2, id="resolve-and-merge")],
 )
 def test_every_change_of_a_call_has_one_time(
-    tmp_path: Path, contents: dict[str, str], work: Callable[[Path, Path], None], calls: int
+    tmp_path: Path, contents: dict[str, str], work: Callable[[Settings, Path], None], calls: int
 ) -> None:
     """
     Arrange: a surveyed folder.
     Act: run calls that each write more than one change.
     Assert: the changes have as many times as there were calls that write to the log.
     """
-    database, location = survey_files(tmp_path, contents)
-    known = len(list_changes(database))
+    settings, location = survey_files(tmp_path, contents)
+    known = len(list_changes(settings))
 
-    work(database, location)
+    work(settings, location)
 
-    made = list_changes(database)[known:]
+    made = list_changes(settings)[known:]
     assert len(made) > calls
     assert len({each.at for each in made}) == calls
 
@@ -97,7 +98,7 @@ def test_a_lease_that_ends_while_the_call_waits_for_the_lock_is_refused(
     blocked: float,
     limit: float,
     later: float,
-    call: Callable[[Path, int, str], object],
+    call: Callable[[Settings, int, str], object],
     said: str,
 ) -> None:
     """
@@ -105,13 +106,13 @@ def test_a_lease_that_ends_while_the_call_waits_for_the_lock_is_refused(
     Act: mark or commit the range while the lock is held.
     Assert: the call waits, and is then refused because the lease ended. Another worker gets the range.
     """
-    database, _ = survey_files(tmp_path, contents)
-    leased = lease_next_range(database)
+    settings, _ = survey_files(tmp_path, contents)
+    leased = lease_next_range(settings)
 
-    with ThreadPoolExecutor() as pool, open_store(database).connect() as other:
+    with ThreadPoolExecutor() as pool, settings.engine.connect() as other:
         held = other.begin()
         asked = watch_write_lock(other.engine)
-        running = pool.submit(call, database, leased.range, directive)
+        running = pool.submit(call, settings, leased.range, directive)
         started = asked.wait(limit)
         waiting = wait([running], timeout=blocked).not_done
         clock.shift(timedelta(seconds=later))
@@ -121,4 +122,4 @@ def test_a_lease_that_ends_while_the_call_waits_for_the_lock_is_refused(
 
     assert started
     assert waiting == {running}
-    assert lease_next_range(database).text == leased.text
+    assert lease_next_range(settings).text == leased.text
