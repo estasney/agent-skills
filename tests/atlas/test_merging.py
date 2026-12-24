@@ -3,35 +3,13 @@ from pathlib import Path
 import pytest
 
 from agent_skills_mcp.atlas.models.changes import Absorbed
-from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import get_entities, get_mentions, merge_entities
-from agent_skills_mcp.atlas.tools.extraction import commit, mark, resolve
 
 from .files import survey_files
-from .ranges import build_create, lease_next_range
+from .ranges import create_mentioned_entities
 from .reads import list_changes, list_rows
 from .tools import build_settings, call_store, call_tool, run_tool
 from .writes import create_entities
-
-
-def dump_tables(settings: Settings) -> dict[str, list[tuple[object, ...]]]:
-    store = settings.engine
-    return call_store(store, list_rows)
-
-
-def create_mentioned_entities(folder: Path, names: list[str], description: str) -> tuple[Settings, list[int]]:
-    settings, _ = survey_files(folder, {"names.txt": " ".join(names)})
-    leased = lease_next_range(settings)
-    items = run_tool(settings, mark, leased.range, [f"text={name}" for name in names]).result
-    run_tool(settings, commit, leased.range)
-    decided = run_tool(
-        settings,
-        resolve,
-        leased.range,
-        [build_create(item.id, name, f"{description} {name}") for item, name in zip(items, names, strict=True)],
-    )
-    run_tool(settings, commit, leased.range)
-    return settings, [each.entity for each in decided.decided]
 
 
 def parametrize_picks() -> pytest.MarkDecorator:
@@ -55,7 +33,8 @@ def test_merge_moves_everything_to_the_lowest_id(
     Assert: the lowest id has every name and mention, its own label and description stay, and every other id leads to
     it.
     """
-    settings, ids = create_mentioned_entities(tmp_path, names, description)
+    settings, _ = survey_files(tmp_path, {"names.txt": " ".join(names)})
+    _, ids = create_mentioned_entities(settings, [(name, f"{description} {name}") for name in names])
 
     result = run_tool(settings, merge_entities, [ids[index] for index in picked])
 
@@ -76,7 +55,7 @@ def test_merge_keeps_the_lowest_number(tmp_path: Path, count: int, sent: list[in
     Assert: the id with the lowest number is kept, which is not the first one as text.
     """
     settings = build_settings(tmp_path / "atlas.sqlite3")
-    create_entities(settings.engine, [(f"{index}", f"{index}") for index in range(count)])
+    create_entities(settings.get_engine(), [(f"{index}", f"{index}") for index in range(count)])
 
     assert run_tool(settings, merge_entities, sent).id == kept
 
@@ -90,7 +69,8 @@ def test_a_kept_entity_merged_again_leads_every_id_to_the_last_one(
     Act: merge the kept one into the oldest.
     Assert: every id leads to the oldest, which has every mention.
     """
-    settings, ids = create_mentioned_entities(tmp_path, names, description)
+    settings, _ = survey_files(tmp_path, {"names.txt": " ".join(names)})
+    _, ids = create_mentioned_entities(settings, [(name, f"{description} {name}") for name in names])
     merged = run_tool(settings, merge_entities, ids[1:])
 
     run_tool(settings, merge_entities, [merged.id, ids[0]])
@@ -108,7 +88,8 @@ def test_merge_records_what_the_kept_entity_takes_from_each_other_one(
     Act: merge the entities.
     Assert: the kept entity has one new change for each other one, with its id, its names and its items.
     """
-    settings, ids = create_mentioned_entities(tmp_path, names, description)
+    settings, _ = survey_files(tmp_path, {"names.txt": " ".join(names)})
+    _, ids = create_mentioned_entities(settings, [(name, f"{description} {name}") for name in names])
     items = {each.entity: each.item for each in run_tool(settings, get_mentions, ids).result}
     known = len(list_changes(settings))
 
@@ -145,8 +126,8 @@ def test_a_refused_merge_names_each_bad_id_and_changes_no_table(
     Assert: the error has one line for each bad id with its place in the list, and every table is as it was.
     """
     settings, _ = survey_files(tmp_path, {name: name})
-    create_entities(settings.engine, entities)
-    before = dump_tables(settings)
+    create_entities(settings.get_engine(), entities)
+    before = call_store(settings.get_engine(), list_rows)
 
     failed, _, message = call_tool(settings, "merge_entities", {"entities": [*sent]})
 
@@ -156,4 +137,4 @@ def test_a_refused_merge_names_each_bad_id_and_changes_no_table(
     for line, (index, entity) in zip(lines, refused.items(), strict=True):
         assert line.startswith(f"- entities[{index}]")
         assert entity in line
-    assert dump_tables(settings) == before
+    assert call_store(settings.get_engine(), list_rows) == before

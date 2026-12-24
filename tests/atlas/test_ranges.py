@@ -1,4 +1,4 @@
-import asyncio
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from functools import partial
@@ -7,7 +7,6 @@ from pathlib import Path
 
 import hypothesis
 import pytest
-from fastmcp import Client
 from hypothesis import HealthCheck, given
 from hypothesis import strategies as st
 from pydantic import JsonValue
@@ -15,13 +14,14 @@ from time_machine import Traveller
 
 from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
 from agent_skills_mcp.atlas.models.extraction import Counts, Leased, NothingLeft, Stage
+from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_range, mark
 
 from .files import survey_files, write_files
-from .ranges import lease_every_range, lease_next_range
+from .ranges import commit_once, lease_every_range, lease_next_range, mark_once
 from .reads import list_items, list_rows
-from .tools import build_server, build_settings, call_store, run_tool, survey_location
+from .tools import build_settings, call_store, call_tool, run_tool, survey_location
 
 
 def build_counts(not_leased: int, held: int, waiting: int, changed: int, missing: int) -> Counts:
@@ -37,7 +37,7 @@ def build_counts(not_leased: int, held: int, waiting: int, changed: int, missing
 
 
 def count_mentions(settings: Settings) -> int:
-    return len(call_store(settings.engine, list_rows)["mention"])
+    return len(call_store(settings.get_engine(), list_rows)["mention"])
 
 
 @pytest.mark.parametrize(
@@ -110,9 +110,9 @@ def test_only_text_files_are_leased(tmp_path: Path, contents: dict[str, bytes], 
 
 
 @pytest.mark.parametrize("text", ["alpha\n"])
-@pytest.mark.parametrize("lease", ["60"])
+@pytest.mark.parametrize("lease", [60])
 @pytest.mark.parametrize("file", ["f.txt"])
-def test_a_held_range_is_not_leased_again(tmp_path: Path, clock: Traveller, text: str, lease: str, file: str) -> None:
+def test_a_held_range_is_not_leased_again(tmp_path: Path, clock: Traveller, text: str, lease: int, file: str) -> None:
     """
     Arrange: a surveyed file of one range, leased once.
     Act: ask for another range before the lease ends.
@@ -127,10 +127,10 @@ def test_a_held_range_is_not_leased_again(tmp_path: Path, clock: Traveller, text
 
 
 @pytest.mark.parametrize("text", ["alpha\n"])
-@pytest.mark.parametrize(("lease", "later"), [("60", 61.0), ("1", 1.0)])
+@pytest.mark.parametrize(("lease", "later"), [(60, 61.0), (1, 1.0)])
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_a_range_whose_lease_ended_is_leased_again_with_a_new_id(
-    tmp_path: Path, clock: Traveller, text: str, lease: str, later: float, file: str
+    tmp_path: Path, clock: Traveller, text: str, lease: int, later: float, file: str
 ) -> None:
     """
     Arrange: a surveyed file of one range, leased once, and the clock moved to the end of the lease.
@@ -149,17 +149,17 @@ def test_a_range_whose_lease_ended_is_leased_again_with_a_new_id(
 
 @pytest.mark.parametrize("said", ["seconds ago"])
 @pytest.mark.parametrize("text", ["alpha beta\n"])
-@pytest.mark.parametrize(("lease", "later"), [("60", 60.0), ("60", 600.0)])
-@pytest.mark.parametrize("call", ["mark", "commit"])
+@pytest.mark.parametrize(("lease", "later"), [(60, 60.0), (60, 600.0)])
+@pytest.mark.parametrize("call", [mark_once, commit_once])
 @pytest.mark.parametrize("directive", ["text=alpha"])
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_a_call_with_an_ended_lease_is_refused(
     tmp_path: Path,
     clock: Traveller,
     text: str,
-    lease: str,
+    lease: int,
     later: float,
-    call: str,
+    call: Callable[[Settings, int, str], object],
     directive: str,
     file: str,
     said: str,
@@ -174,23 +174,19 @@ def test_a_call_with_an_ended_lease_is_refused(
     clock.shift(timedelta(seconds=later))
 
     with pytest.raises(Refusal, match=said):
-        match call:
-            case "mark":
-                run_tool(settings, mark, leased.range, [directive])
-            case _:
-                run_tool(settings, commit, leased.range)
+        call(settings, leased.range, directive)
     assert count_mentions(settings) == 0
 
 
 @pytest.mark.parametrize("text", ["alpha beta\n"])
-@pytest.mark.parametrize(("lease", "step"), [("60", 40.0)])
+@pytest.mark.parametrize(("lease", "step"), [(60, 40.0)])
 @pytest.mark.parametrize("directive", ["text=alpha"])
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_each_successful_call_renews_the_lease(
     tmp_path: Path,
     clock: Traveller,
     text: str,
-    lease: str,
+    lease: int,
     step: float,
     directive: str,
     file: str,
@@ -213,14 +209,14 @@ def test_each_successful_call_renews_the_lease(
 
 @pytest.mark.parametrize("said", ["seconds ago"])
 @pytest.mark.parametrize("text", ["alpha beta\n"])
-@pytest.mark.parametrize(("lease", "step"), [("60", 40.0)])
+@pytest.mark.parametrize(("lease", "step"), [(60, 40.0)])
 @pytest.mark.parametrize("directive", ["text=gamma"])
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_a_refused_call_does_not_renew_the_lease(
     tmp_path: Path,
     clock: Traveller,
     text: str,
-    lease: str,
+    lease: int,
     step: float,
     directive: str,
     file: str,
@@ -245,11 +241,17 @@ def test_a_refused_call_does_not_renew_the_lease(
 @pytest.mark.parametrize("said", ["changed since"])
 @pytest.mark.parametrize("text", ["alpha beta\n"])
 @pytest.mark.parametrize("after", [b"alpha BETA\n", b"alpha beta gamma\n"])
-@pytest.mark.parametrize("call", ["mark", "commit"])
+@pytest.mark.parametrize("call", [mark_once, commit_once])
 @pytest.mark.parametrize("directive", ["text=alpha"])
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_a_call_after_the_file_changed_is_refused(
-    tmp_path: Path, text: str, after: bytes, call: str, directive: str, file: str, said: str
+    tmp_path: Path,
+    text: str,
+    after: bytes,
+    call: Callable[[Settings, int, str], object],
+    directive: str,
+    file: str,
+    said: str,
 ) -> None:
     """
     Arrange: a leased range whose file is then rewritten with other bytes.
@@ -261,11 +263,7 @@ def test_a_call_after_the_file_changed_is_refused(
     (location / file).write_bytes(after)
 
     with pytest.raises(Refusal, match=said):
-        match call:
-            case "mark":
-                run_tool(settings, mark, leased.range, [directive])
-            case _:
-                run_tool(settings, commit, leased.range)
+        call(settings, leased.range, directive)
 
 
 @pytest.mark.parametrize("said", ["is gone since"])
@@ -442,46 +440,81 @@ def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, directive: s
         run_tool(settings, mark, leased.range, [directive])
 
 
-@pytest.mark.parametrize("text", ["ab\ncd\nef\n"])
-@pytest.mark.parametrize("limit", ["3"])
-@pytest.mark.parametrize("later", [10_000.0])
-@pytest.mark.parametrize("file", ["f.txt"])
-@pytest.mark.parametrize(
-    "expected",
-    [
-        [
-            build_counts(3, 0, 0, 0, 0),
-            build_counts(2, 1, 0, 0, 0),
-            build_counts(2, 1, 0, 0, 0),
-            build_counts(2, 0, 1, 0, 0),
-        ]
-    ],
-)
-def test_status_counts_ranges_through_the_mark_stage(
-    tmp_path: Path,
-    clock: Traveller,
-    text: str,
-    limit: str,
-    later: float,
-    expected: list[Counts],
-    file: str,
+def parametrize_three_ranges() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(("file", "text", "limit"), [("f.txt", "ab\ncd\nef\n", 3)])
+
+
+@parametrize_three_ranges()
+@pytest.mark.parametrize("expected", [build_counts(3, 0, 0, 0, 0)])
+def test_status_counts_ranges_before_any_lease(
+    tmp_path: Path, file: str, text: str, limit: int, expected: Counts
 ) -> None:
     """
-    Arrange: a file of three ranges.
-    Act: read the status before any lease, after one lease, after its commit, and after the lease ended.
-    Assert: the counts move from not leased to held to waiting for resolve.
+    Arrange: a surveyed file of three ranges.
+    Act: read the status.
+    Assert: every range counts as not leased.
     """
     settings, _ = survey_files(tmp_path, {file: text.encode()}, range_max=limit)
 
-    fresh = run_tool(settings, count_ranges)
-    leased = lease_next_range(settings)
-    holding = run_tool(settings, count_ranges)
-    run_tool(settings, commit, leased.range)
-    committed = run_tool(settings, count_ranges)
-    clock.shift(timedelta(seconds=later))
-    ended = run_tool(settings, count_ranges)
+    result = run_tool(settings, count_ranges)
 
-    assert [fresh, holding, committed, ended] == expected
+    assert result == expected
+
+
+@parametrize_three_ranges()
+@pytest.mark.parametrize("expected", [build_counts(2, 1, 0, 0, 0)])
+def test_status_counts_a_leased_range_as_held(
+    tmp_path: Path, file: str, text: str, limit: int, expected: Counts
+) -> None:
+    """
+    Arrange: a surveyed file of three ranges, one of them leased.
+    Act: read the status.
+    Assert: one range counts as held and two as not leased.
+    """
+    settings, _ = survey_files(tmp_path, {file: text.encode()}, range_max=limit)
+    lease_next_range(settings)
+
+    result = run_tool(settings, count_ranges)
+
+    assert result == expected
+
+
+@parametrize_three_ranges()
+@pytest.mark.parametrize("expected", [build_counts(2, 1, 0, 0, 0)])
+def test_status_counts_a_range_as_held_after_its_mark_commit(
+    tmp_path: Path, file: str, text: str, limit: int, expected: Counts
+) -> None:
+    """
+    Arrange: a surveyed file of three ranges, one of them leased with its mark stage committed.
+    Act: read the status.
+    Assert: the range still counts as held, because its lease has not ended.
+    """
+    settings, _ = survey_files(tmp_path, {file: text.encode()}, range_max=limit)
+    run_tool(settings, commit, lease_next_range(settings).range)
+
+    result = run_tool(settings, count_ranges)
+
+    assert result == expected
+
+
+@parametrize_three_ranges()
+@pytest.mark.parametrize("later", [10_000.0])
+@pytest.mark.parametrize("expected", [build_counts(2, 0, 1, 0, 0)])
+def test_status_counts_a_range_as_waiting_for_resolve_when_its_lease_ended_after_the_mark_commit(
+    tmp_path: Path, clock: Traveller, file: str, text: str, limit: int, later: float, expected: Counts
+) -> None:
+    """
+    Arrange: a surveyed file of three ranges. One had its mark stage committed, and its lease has ended.
+    Act: read the status.
+    Assert: the range counts as waiting for resolve.
+    """
+    settings, _ = survey_files(tmp_path, {file: text.encode()}, range_max=limit)
+    run_tool(settings, commit, lease_next_range(settings).range)
+    clock.shift(timedelta(seconds=later))
+
+    result = run_tool(settings, count_ranges)
+
+    assert result == expected
 
 
 @pytest.mark.parametrize("contents", [{"a.txt": b"a\n", "b.txt": b"b\n", "c.txt": b"c\n"}])
@@ -519,12 +552,12 @@ def parametrize_nested() -> pytest.MarkDecorator:
 
 @parametrize_nested()
 @pytest.mark.parametrize("contents", [{"r/b/x.txt": b"ab\ncd\n", "r/b/c/y.txt": b"ef\ngh\n"}])
-@pytest.mark.parametrize("limit", ["3"])
+@pytest.mark.parametrize("limit", [3])
 def test_nested_surveys_lease_every_range(
     tmp_path: Path,
     locations: tuple[str, ...],
     contents: dict[str, bytes],
-    limit: str,
+    limit: int,
 ) -> None:
     """
     Arrange: nested folders with files of two ranges each, every folder surveyed, in each order.
@@ -566,15 +599,15 @@ def test_nested_surveys_count_no_file_as_missing(
 @pytest.mark.parametrize(
     ("contents", "added", "limit", "texts"),
     [
-        pytest.param({"a.txt": b"ab\n"}, {"b.txt": b"cd\nef\n"}, "3", ["cd\n", "ef\n"], id="two-ranges"),
-        pytest.param({"a.txt": b"ab\n"}, {"c/d.txt": b"gh\n", "c/e.bin": b"\xff"}, "9", ["gh\n"], id="new-folder"),
+        pytest.param({"a.txt": b"ab\n"}, {"b.txt": b"cd\nef\n"}, 3, ["cd\n", "ef\n"], id="two-ranges"),
+        pytest.param({"a.txt": b"ab\n"}, {"c/d.txt": b"gh\n", "c/e.bin": b"\xff"}, 9, ["gh\n"], id="new-folder"),
     ],
 )
 def test_a_second_survey_gives_ranges_to_new_text_files(
     tmp_path: Path,
     contents: dict[str, bytes],
     added: dict[str, bytes],
-    limit: str,
+    limit: int,
     texts: list[str],
 ) -> None:
     """
@@ -604,9 +637,9 @@ def run_worker(settings: Settings) -> list[str]:
 
 
 @pytest.mark.parametrize(("files", "lines", "workers"), [(6, 5, 4), (12, 2, 8)])
-@pytest.mark.parametrize("limit", ["12"])
+@pytest.mark.parametrize("limit", [12])
 def test_parallel_workers_each_take_a_range_once(
-    tmp_path: Path, files: int, lines: int, workers: int, limit: str
+    tmp_path: Path, files: int, lines: int, workers: int, limit: int
 ) -> None:
     """
     Arrange: a surveyed folder of several files of several lines, and a small range size.
@@ -627,62 +660,83 @@ def test_parallel_workers_each_take_a_range_once(
     assert run_tool(settings, count_ranges) == build_counts(0, total, 0, 0, 0)
 
 
-async def run_mcp_round(settings: Settings, directives: list[str]) -> tuple[JsonValue, JsonValue, JsonValue]:
-    async with Client(build_server(settings)) as client:
-        leased = await client.call_tool("lease_range", {})
-        match leased.structured_content:
-            case {"range": str(bound)}:
-                marked = await client.call_tool("mark", {"range": bound, "directives": directives})
-            case other:
-                pytest.fail(f"unexpected reply {other}")
-        counted = await client.call_tool("count_ranges", {})
-        return leased.structured_content, marked.structured_content, counted.structured_content
+def parametrize_served_files() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(("file", "text"), [("f.txt", "cust_acct = CUST_ACCT\n")])
 
 
-@pytest.mark.parametrize(("text", "directives"), [("cust_acct = CUST_ACCT\n", ["text=cust_acct", "text=CUST_ACCT"])])
-@pytest.mark.parametrize("file", ["f.txt"])
-@pytest.mark.parametrize(
-    ("bound", "stage", "replied", "status_after"),
-    [
-        (
-            "R1",
-            "mark",
-            [{"id": "M1", "quotes": ["CUST_ACCT", "cust_acct"], "candidates": []}],
-            {
-                "not_leased": 0,
-                "held": 1,
-                "waiting_for_resolve": 0,
-                "done": 0,
-                "files_changed": 0,
-                "files_missing": 0,
-                "files_unreadable": 0,
-            },
-        )
-    ],
-)
-def test_the_tools_reply_through_the_server(
-    tmp_path: Path,
-    text: str,
-    directives: list[str],
-    file: str,
-    bound: str,
-    stage: str,
-    replied: list[JsonValue],
-    status_after: dict[str, int],
-) -> None:
+@parametrize_served_files()
+@pytest.mark.parametrize(("bound", "stage"), [("R1", "mark")])
+def test_lease_range_replies_through_the_server(tmp_path: Path, file: str, text: str, bound: str, stage: str) -> None:
     """
-    Arrange: a surveyed file and the database setting.
-    Act: lease a range, mark it and read the status through the MCP server.
-    Assert: the lease has an R id, stage, path, text and an empty list of items. The mark reply has one M item with both quotes. The status
-    gives counts only, with the one range held.
+    Arrange: a surveyed file.
+    Act: call lease_range through the MCP server.
+    Assert: the reply has an R id, the stage, the path, the text and an empty list of items.
     """
     settings, location = survey_files(tmp_path, {file: text.encode()})
 
-    leased, marked, counted = asyncio.run(run_mcp_round(settings, directives))
+    failed, reply, said = call_tool(settings, "lease_range", {})
 
-    assert leased == {"range": bound, "stage": stage, "path": str(location / file), "text": text, "items": []}
-    assert marked == {"result": replied}
-    assert counted == status_after
+    assert not failed, said
+    assert reply == {"range": bound, "stage": stage, "path": str(location / file), "text": text, "items": []}
+
+
+@parametrize_served_files()
+@pytest.mark.parametrize(
+    ("directives", "expected"),
+    [
+        (
+            ["text=cust_acct", "text=CUST_ACCT"],
+            {"result": [{"id": "M1", "quotes": ["CUST_ACCT", "cust_acct"], "candidates": []}]},
+        )
+    ],
+)
+def test_mark_replies_through_the_server(
+    tmp_path: Path, file: str, text: str, directives: list[JsonValue], expected: JsonValue
+) -> None:
+    """
+    Arrange: a surveyed file with a leased range.
+    Act: call mark through the MCP server with two spellings of one name.
+    Assert: the reply has one M item with both quotes and no candidates.
+    """
+    settings, _ = survey_files(tmp_path, {file: text.encode()})
+    leased = lease_next_range(settings)
+
+    failed, reply, said = call_tool(
+        settings, "mark", {"range": Letter.RANGE.format_id(leased.range), "directives": directives}
+    )
+
+    assert not failed, said
+    assert reply == expected
+
+
+@parametrize_served_files()
+@pytest.mark.parametrize(
+    "expected",
+    [
+        {
+            "not_leased": 0,
+            "held": 1,
+            "waiting_for_resolve": 0,
+            "done": 0,
+            "files_changed": 0,
+            "files_missing": 0,
+            "files_unreadable": 0,
+        }
+    ],
+)
+def test_count_ranges_replies_through_the_server(tmp_path: Path, file: str, text: str, expected: JsonValue) -> None:
+    """
+    Arrange: a surveyed file with a leased range.
+    Act: call count_ranges through the MCP server.
+    Assert: the reply gives counts only, with the one range held.
+    """
+    settings, _ = survey_files(tmp_path, {file: text.encode()})
+    lease_next_range(settings)
+
+    failed, reply, said = call_tool(settings, "count_ranges", {})
+
+    assert not failed, said
+    assert reply == expected
 
 
 @pytest.mark.parametrize(

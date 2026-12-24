@@ -5,11 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from skillbuild.bump import Part, bump_plugin_file, bump_plugins, bump_version, list_changed_plugins
+from skillbuild.bump import Part, bump_plugin_file, bump_version, list_changed_plugins, main
 
 
-@pytest.fixture(name="plugins_dirs")
-def list_plugins_dirs() -> list[Path]:
+@pytest.fixture
+def repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def plugins_dirs() -> list[Path]:
     return [Path("plugins/claude-code"), Path("plugins/copilot")]
 
 
@@ -25,7 +30,7 @@ def test_changed_paths_name_plugins_across_harnesses(plugins_dirs: list[Path]) -
         "plugins/claude-code/repo-tree/skills/repo-tree/SKILL.md",
     ]
 
-    changed = list_changed_plugins(paths, plugins_dirs, {})
+    changed = list_changed_plugins(paths, plugins_dirs)
 
     assert changed == ["handoff", "repo-tree"]
 
@@ -45,7 +50,7 @@ def test_paths_outside_plugin_folders_are_ignored(plugins_dirs: list[Path]) -> N
         "plugins/claude-code/README.md",
     ]
 
-    changed = list_changed_plugins(paths, plugins_dirs, {})
+    changed = list_changed_plugins(paths, plugins_dirs)
 
     assert changed == []
 
@@ -62,7 +67,7 @@ def test_shared_file_names_only_plugins_whose_built_copy_changed(plugins_dirs: l
         "plugins/copilot/lessons/server/src/agent_skills_mcp/handoffs.py",
     ]
 
-    changed = list_changed_plugins(paths, plugins_dirs, {})
+    changed = list_changed_plugins(paths, plugins_dirs)
 
     assert changed == ["handoff", "lessons"]
 
@@ -140,7 +145,7 @@ def test_command_prints_nothing_when_no_plugin_changed(
     monkeypatch.setattr(sys, "argv", ["skillbump", "patch", "--root", str(repo_root)])
     monkeypatch.setattr(sys, "stdin", io.StringIO("README.md\ncatalog/skills/repo-tree/SKILL.md.j2\n"))
 
-    bump_plugins()
+    main()
 
     assert capsys.readouterr().out == ""
     assert {path: path.read_text() for path in before} == before
@@ -173,7 +178,7 @@ def test_command_bumps_changed_plugins(
         ),
     )
 
-    bump_plugins()
+    main()
 
     assert capsys.readouterr().out.splitlines() == [
         f"{name} {old} {bump_version(old, 'minor')}" for name, old in versions.items()

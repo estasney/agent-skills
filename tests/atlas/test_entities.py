@@ -131,7 +131,7 @@ def test_rewrite_into_existing_terms_refused(
     Assert: the edit is refused with the first entity's id, and no table changed.
     """
     settings = create_store(tmp_path)
-    store = settings.engine
+    store = settings.get_engine()
     kept, other = create_entities(store, [first, second])
     before = call_store(store, list_rows)
 
@@ -164,7 +164,7 @@ def test_blank_terms_refused(
     Assert: the call is refused and names the argument, and no table changed.
     """
     settings = create_store(tmp_path)
-    store = settings.engine
+    store = settings.get_engine()
     entity = create_entity(store, label, description, [])
     before = call_store(store, list_rows)
 
@@ -186,7 +186,7 @@ def test_description_rewrites_stay_in_the_history(tmp_path: Path, label: str, de
     Assert: the entity has the last description, and its history holds every description in order.
     """
     settings = create_store(tmp_path)
-    store = settings.engine
+    store = settings.get_engine()
     entity = create_entity(store, label, descriptions[0], [])
 
     for description in descriptions[1:]:
@@ -211,7 +211,7 @@ def test_entities_with_the_same_label_are_both_found(
     Act: look up candidates for the label.
     Assert: both are found, the older first.
     """
-    store = create_store(tmp_path).engine
+    store = create_store(tmp_path).get_engine()
     ids = create_entities(store, [(label, description), (label, other_description)])
 
     found = call_store(store, search_candidates, label, limit_candidates(limit))
@@ -302,7 +302,7 @@ def test_candidates_in_tier_order(
     Assert: same normalized label or alias comes first, then full-text matches, then trigram matches, each entity
     once, with its id, label and description.
     """
-    store = create_store(tmp_path).engine
+    store = create_store(tmp_path).get_engine()
     ids = create_named_entities(store, entities)
     assert call_store(store, search_candidates, name, limit_candidates(limit)) == [
         Candidate(id=ids[index], label=entities[index][0], description=entities[index][1]) for index in expected
@@ -316,7 +316,7 @@ def test_candidates_limited(tmp_path: Path, label: str, count: int, limit: int) 
     Act: look up candidates for that label with a limit.
     Assert: at most the limit is returned, oldest first.
     """
-    store = create_store(tmp_path).engine
+    store = create_store(tmp_path).get_engine()
     ids = create_entities(store, [(label, f"{label} {index}") for index in range(count)])
     assert [each.id for each in call_store(store, search_candidates, label, limit_candidates(limit))] == ids[:limit]
 
@@ -350,7 +350,7 @@ def test_merge_keeps_lower_id_and_moves_names(
     the higher id returns the kept entity. Candidates never return the higher id.
     """
     settings = create_store(tmp_path_factory.mktemp("merge"))
-    store = settings.engine
+    store = settings.get_engine()
     ids = create_named_entities(store, entities)
     one, other = draw_pair(data, ids)
     kept, gone = sorted((one, other))
@@ -381,7 +381,7 @@ def parametrize_chains() -> pytest.MarkDecorator:
 
 def create_merged_chain(folder: Path, label: str, description: str, count: int) -> tuple[Settings, list[int]]:
     settings = create_store(folder)
-    store = settings.engine
+    store = settings.get_engine()
     ids = create_entities(store, [(f"{label} {index}", f"{description} {index}") for index in range(count)])
     for index in reversed(range(1, count)):
         write_merge(store, [ids[index - 1], ids[index]])
@@ -443,7 +443,7 @@ def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: s
     Assert: the whole lookup is refused and names the unknown id.
     """
     settings = create_store(tmp_path)
-    store = settings.engine
+    store = settings.get_engine()
     entity = create_entity(store, label, description, [])
 
     with pytest.raises(Refusal, match=f"^{Letter.ENTITY.format_id(unknown)} is not an entity"):
@@ -475,7 +475,7 @@ def test_get_entities_tool_shape(
     Assert: the reply is a list of one entity with its id, label, description and aliases.
     """
     settings = create_store(tmp_path)
-    store = settings.engine
+    store = settings.get_engine()
     kept = create_entity(store, *entity)
 
     failed, reply, _ = call_tool(settings, "get_entities", {"entities": [Letter.ENTITY.format_id(kept)]})
@@ -510,7 +510,7 @@ def test_get_entities_tool_shape_of_a_merged_id(
     Assert: the reply is a list of the kept entity, with the merged id in redirected_from.
     """
     settings = create_store(tmp_path)
-    store = settings.engine
+    store = settings.get_engine()
     first, second = create_named_entities(store, entities)
     write_merge(store, [first, second])
 
@@ -538,7 +538,7 @@ def test_export_has_terms_and_redirects(
     Assert: the kept entity has rdfs:label, schema:description and a skos:altLabel per alias. The merged id has only
     owl:sameAs to the kept entity.
     """
-    store = create_store(tmp_path).engine
+    store = create_store(tmp_path).get_engine()
     first, second = call_store(store, insert_entities, SERVER_AGENT, [kept, gone])
     write_merge(store, [first, second])
     graph = call_store(store, build_graph)
@@ -587,7 +587,7 @@ def test_inventoried_file_found_by_its_name(
     """
     settings, folder = create_location(tmp_path, files)
     survey_location(settings, str(folder))
-    store = settings.engine
+    store = settings.get_engine()
     found = call_store(store, search_candidates, name, limit_candidates(limit))[: len(expected)]
     assert [each.label for each in found] == [str(folder.resolve() / path) for path in expected]
     assert {each.description for each in found} == {description}
@@ -624,7 +624,7 @@ def test_nested_surveys_reuse_one_entity_per_path(
     order = [folder / inner, folder] if first == "inner" else [folder, folder / inner]
     for location in order:
         survey_location(settings, str(location))
-    store = settings.engine
+    store = settings.get_engine()
     label = str(folder.resolve() / entry)
     assert [each.label for each in call_store(store, search_candidates, label, limit_candidates(limit))].count(
         label
@@ -634,42 +634,61 @@ def test_nested_surveys_reuse_one_entity_per_path(
 
 
 @pytest.mark.parametrize(
-    ("files", "first", "second", "label", "description"),
+    ("files", "path", "label", "description"),
     [
-        pytest.param({"db/orders.sql": "select 1;"}, "db/orders.sql", None, "orders", "orders table", id="file-worker"),
-        pytest.param({"db/orders.sql": "select 1;"}, "db", None, "db", "database folder", id="directory-worker"),
-        pytest.param(
-            {"db/orders.sql": "select 1;", "db/items.sql": "select 2;"},
-            "db/orders.sql",
-            "db/items.sql",
-            "unused",
-            "unused",
-            id="file-file",
-        ),
+        pytest.param({"db/orders.sql": "select 1;"}, "db/orders.sql", "orders", "orders table", id="file"),
+        pytest.param({"db/orders.sql": "select 1;"}, "db", "db", "database folder", id="directory"),
     ],
 )
-def test_merge_with_inventory_entity_refused(
-    tmp_path: Path, files: dict[str, str], first: str, second: str | None, label: str, description: str
+def test_a_merge_of_an_inventory_entity_with_a_created_entity_is_refused(
+    tmp_path: Path, files: dict[str, str], path: str, label: str, description: str
 ) -> None:
     """
-    Arrange: a surveyed folder, and an entity a worker created.
-    Act: merge an inventoried file or directory with the worker's entity, or with another inventoried entity.
-    Assert: the merge is refused and names each inventoried id, and nothing is written.
+    Arrange: a surveyed folder, and an entity that a worker created.
+    Act: merge an inventoried file or directory with the worker's entity.
+    Assert: the merge is refused and names the inventoried id, and nothing is written.
     """
     settings, folder = survey_files(tmp_path, files)
-    store = settings.engine
-    paths = [str(folder.resolve() / path) for path in (first, second) if path is not None]
-    inventoried = [each for path in paths if (each := call_store(store, find_inventoried, path)) is not None]
-    entities = [*inventoried, *([create_entity(store, label, description, [])] if second is None else [])]
+    store = settings.get_engine()
+    inventoried = call_store(store, find_inventoried, str(folder.resolve() / path))
+    assert inventoried is not None
+    created = create_entity(store, label, description, [])
     before = call_store(store, list_rows)
 
     with pytest.raises(ItemsRefused) as refused:
-        run_tool(settings, merge_entities, entities)
+        run_tool(settings, merge_entities, [inventoried, created])
+
+    [why] = refused.value.refusals.values()
+    assert why.wrong.startswith(f"{Letter.ENTITY.format_id(inventoried)} is a file or directory in the inventory")
+    assert call_store(store, list_rows) == before
+
+
+@pytest.mark.parametrize(
+    ("files", "paths"),
+    [({"db/orders.sql": "select 1;", "db/items.sql": "select 2;"}, ["db/orders.sql", "db/items.sql"])],
+)
+def test_a_merge_of_two_inventory_entities_is_refused(tmp_path: Path, files: dict[str, str], paths: list[str]) -> None:
+    """
+    Arrange: a surveyed folder with two files.
+    Act: merge the entities of the two files.
+    Assert: the merge is refused and names each inventoried id, and nothing is written.
+    """
+    settings, folder = survey_files(tmp_path, files)
+    store = settings.get_engine()
+    inventoried = [
+        each
+        for path in paths
+        if (each := call_store(store, find_inventoried, str(folder.resolve() / path))) is not None
+    ]
+    before = call_store(store, list_rows)
+
+    with pytest.raises(ItemsRefused) as refused:
+        run_tool(settings, merge_entities, inventoried)
 
     assert len(inventoried) == len(paths)
-    assert len(refused.value.refusals) == len(inventoried)
-    for entity, why in zip(inventoried, refused.value.refusals.values(), strict=True):
-        assert why.wrong.startswith(f"{Letter.ENTITY.format_id(entity)} is a file or directory in the inventory")
+    assert [why.wrong.partition(" is ")[0] for why in refused.value.refusals.values()] == [
+        Letter.ENTITY.format_id(entity) for entity in inventoried
+    ]
     assert call_store(store, list_rows) == before
 
 

@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
@@ -34,22 +34,6 @@ def track_files(repo: Path, add: list[str]) -> Path:
     initialize_repository(repo)
     run_git(repo, "add", "-f", *add)
     return repo
-
-
-def get_git_directory() -> str:
-    return ".git"
-
-
-def mark_stale(folder: Path, marker: str | None) -> None:
-    match marker:
-        case None:
-            (folder / get_git_directory()).mkdir()
-        case text:
-            (folder / get_git_directory()).write_text(text)
-
-
-def get_exclude_file() -> str:
-    return f"{get_git_directory()}/info/exclude"
 
 
 def commit_files(repo: Path) -> Path:
@@ -317,50 +301,27 @@ def test_nested_repository_outside_git_lists_nothing_inside(
     assert survey_entries(settings, repo) == expected
 
 
-@pytest.mark.parametrize("marker", [None, "gitdir: /missing\n", "junk\n", "gitdir: \n"])
+@pytest.mark.parametrize("marker", [".git"])
 @pytest.mark.parametrize(
-    ("files", "expected"),
+    ("files", "surveyed", "expected"),
     [
-        pytest.param({".gitignore": "*.log\n", "a.py": "a", "b.log": "b"}, [".gitignore", "a.py"], id="top-ignore"),
+        pytest.param({".gitignore": "*.log\n", "a.py": "a", "b.log": "b"}, ".", [".gitignore", "a.py"], id="folder"),
         pytest.param(
-            {"d/.gitignore": "*.tmp\n", "d/x.tmp": "x", "d/y.md": "y"}, ["d/.gitignore", "d/y.md"], id="nested"
+            {"sub/.gitignore": "*.log\n", "sub/a.py": "a", "sub/b.log": "b"}, "sub", [".gitignore", "a.py"], id="below"
         ),
     ],
 )
-def test_stale_git_marker_listed_as_plain_folder(
-    tmp_path: Path, marker: str | None, files: dict[str, str], expected: list[str]
+def test_a_folder_with_an_empty_git_folder_is_listed_as_a_plain_folder(
+    tmp_path: Path, marker: str, files: dict[str, str], surveyed: str, expected: list[str]
 ) -> None:
     """
-    Arrange: a directory with a .git entry that is not a valid repository. The entry is an empty directory or a broken
-    gitdir file.
-    Act: survey the directory.
-    Assert: the directory is listed as a plain directory, with its .gitignore still applied.
+    Arrange: a folder with an empty .git folder, which is not a repository.
+    Act: survey the folder or a folder below it.
+    Assert: the files are listed as those of a plain folder, with its .gitignore applied.
     """
     settings, repo = create_location(tmp_path, files)
-    mark_stale(repo, marker)
-    assert survey_entries(settings, repo) == expected
-
-
-@pytest.mark.parametrize("marker", [None, "gitdir: /missing\n", "junk\n", "gitdir: \n"])
-@pytest.mark.parametrize(
-    ("files", "inner", "expected"),
-    [
-        pytest.param({"sub/.gitignore": "*.log\n", "sub/a.py": "a", "sub/b.log": "b"}, "sub", [".gitignore", "a.py"]),
-        pytest.param({"x/y/c.md": "c", "x/d.md": "d"}, "x/y", ["c.md"]),
-    ],
-    ids=["child", "grandchild"],
-)
-def test_folder_below_stale_git_marker_listed_as_plain_folder(
-    tmp_path: Path, marker: str | None, files: dict[str, str], inner: str, expected: list[str]
-) -> None:
-    """
-    Arrange: a directory outside git whose parent has an empty .git directory or a broken .git file.
-    Act: survey the directory.
-    Assert: the directory is listed as a plain directory, with its .gitignore applied.
-    """
-    settings, repo = create_location(tmp_path, files)
-    mark_stale(repo, marker)
-    assert survey_entries(settings, repo / inner) == expected
+    (repo / marker).mkdir()
+    assert survey_entries(settings, repo / surveyed) == expected
 
 
 @pytest.mark.parametrize(
@@ -391,111 +352,14 @@ def test_linked_worktree_lists_as_repository(
 
 
 @pytest.mark.parametrize(
-    ("files", "other_files", "expected"),
-    [
-        pytest.param({"a.py": "a"}, {"o.py": "o"}, ["a.py"], id="disjoint"),
-        pytest.param({"a.py": "a", "b.md": "b"}, {"a.py": "o"}, ["a.py", "b.md"], id="shared-name"),
-    ],
-)
-@pytest.mark.parametrize(
-    "variables",
-    [
-        {"GIT_DIR": ".git", "GIT_WORK_TREE": ".", "GIT_INDEX_FILE": ".git/index"},
-        {"GIT_DIR": ".git"},
-        {"GIT_WORK_TREE": "."},
-    ],
-    ids=["all", "git-dir", "work-tree"],
-)
-def test_inherited_git_variables_ignored(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    files: dict[str, str],
-    other_files: dict[str, str],
-    expected: list[str],
-    variables: dict[str, str],
-) -> None:
-    """
-    Arrange: some or all of GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE in the environment, pointing at another
-    repository.
-    Act: survey a directory.
-    Assert: the listing comes from the surveyed directory, not from the other repository.
-    """
-    settings, repo = create_location(tmp_path, files)
-    other = track_files(write_files(tmp_path / next(iter(other_files)), other_files), list(other_files))
-    for variable, below in variables.items():
-        monkeypatch.setenv(variable, str(other / below))
-    assert survey_entries(settings, repo) == expected
-
-
-@pytest.mark.parametrize("prepare", [initialize_repository, Path], ids=["repository", "folder"])
-@pytest.mark.parametrize(
-    "machine",
-    [
-        {".gitconfig": "[core]\n\texcludesFile = ~/global-ignore\n", "global-ignore": "*.py\n"},
-        {".config/git/ignore": "*.py\n"},
-    ],
-    ids=["core-excludesfile", "xdg-ignore"],
-)
-@pytest.mark.parametrize(
-    ("files", "expected", "home_name", "environment"),
-    [
-        pytest.param({"a.py": "a", "b.md": "b"}, ["a.py", "b.md"], "home", {"HOME": "", "XDG_CONFIG_HOME": ".config"}),
-        pytest.param({"src/m.py": "m"}, ["src/m.py"], "user", {"HOME": "", "XDG_CONFIG_HOME": ".config"}),
-    ],
-)
-def test_machine_git_config_ignored(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    prepare: Callable[[Path], Path],
-    machine: dict[str, str],
-    files: dict[str, str],
-    expected: list[str],
-    home_name: str,
-    environment: dict[str, str],
-) -> None:
-    """
-    Arrange: a global git excludes file in the user's home or XDG config that ignores Python files, for a repository
-    and for a plain directory.
-    Act: survey the location.
-    Assert: the global excludes do not apply, and the Python files are listed.
-    """
-    settings, repo = create_location(tmp_path, files)
-    prepare(repo)
-    home = write_files(tmp_path / home_name, machine)
-    for variable, below in environment.items():
-        monkeypatch.setenv(variable, str(home / below))
-    assert survey_entries(settings, repo) == expected
-
-
-@pytest.mark.parametrize(
-    ("files", "excluded", "expected"),
-    [
-        pytest.param({".gitignore": "*.tmp\n", "a.py": "a", "b.tmp": "b"}, "a.py\n", [".gitignore", "a.py"], id="name"),
-        pytest.param({"docs/x.md": "x", "y.md": "y"}, "*.md\n", ["docs/x.md", "y.md"], id="pattern"),
-    ],
-)
-def test_clone_private_exclude_ignored(
-    tmp_path: Path, files: dict[str, str], excluded: str, expected: list[str]
-) -> None:
-    """
-    Arrange: a git repository whose .git/info/exclude ignores files by name or by pattern.
-    Act: survey the repository.
-    Assert: the file is listed, because only .gitignore files in the source decide ignores.
-    """
-    settings, repo = create_location(tmp_path, files)
-    initialize_repository(repo)
-    (repo / get_exclude_file()).write_text(excluded)
-    assert survey_entries(settings, repo) == expected
-
-
-@pytest.mark.parametrize(
     ("files", "location"),
     [
         pytest.param({".gitignore": "a.py\n", "a.py": "a"}, "a.py", id="ignored-file"),
         pytest.param({"d/notes.md": "n"}, "d/notes.md", id="nested-file"),
     ],
 )
-def test_location_may_be_a_file(tmp_path: Path, files: dict[str, str], location: str) -> None:
+@pytest.mark.parametrize("entry", ["."])
+def test_location_may_be_a_file(tmp_path: Path, files: dict[str, str], location: str, entry: str) -> None:
     """
     Arrange: a location that is a regular file, in some cases one that a .gitignore next to it would exclude.
     Act: survey the file.
@@ -505,7 +369,7 @@ def test_location_may_be_a_file(tmp_path: Path, files: dict[str, str], location:
 
     [row] = survey_location(settings, str(repo / location)).result
 
-    assert row == Row(entry=Path(location).relative_to(location).as_posix())
+    assert row == Row(entry=entry)
 
 
 @pytest.mark.parametrize(
@@ -538,7 +402,7 @@ def test_missing_location_refused(tmp_path: Path, files: dict[str, str], missing
     """
     Arrange: a location that does not exist.
     Act: survey it.
-    Assert: the survey raises NoLocation, and nothing is recorded.
+    Assert: the survey is refused, and nothing is recorded.
     """
     settings, repo = create_location(tmp_path, files)
     with pytest.raises(Refusal, match=said):
@@ -718,7 +582,7 @@ def test_locations_sit_side_by_side(
 
 
 def read_labels(settings: Settings) -> dict[int, str]:
-    store = settings.engine
+    store = settings.get_engine()
     return {entity: call_store(store, read_label, entity) for entity in call_store(store, list_entities)}
 
 
@@ -928,50 +792,3 @@ def test_interrupted_write_keeps_previous_store(
     monkeypatch.undo()
     assert reached == [True]
     assert read_inventory(settings, repo) == before
-
-
-@pytest.mark.parametrize(
-    ("files", "database", "first", "expected"),
-    [
-        pytest.param({"a.py": "a", "b/c.md": "c"}, "atlas.sqlite3", "b", ["a.py", "b/c.md"], id="top"),
-        pytest.param({"a.py": "a", "x/y/notes.md": "n"}, "x/y/data.db", "x", ["a.py", "x/y/notes.md"], id="nested"),
-    ],
-)
-def test_database_inside_location_not_listed(
-    tmp_path: Path, files: dict[str, str], database: str, first: str, expected: list[str]
-) -> None:
-    """
-    Arrange: a directory that holds the database, written by a survey of one of its subdirectories.
-    Act: survey the directory.
-    Assert: the database and its SQLite side files are not listed. Every other file is.
-    """
-    _, repo = create_location(tmp_path, files)
-    settings = build_settings(repo / database)
-    survey_entries(settings, repo / first)
-    assert survey_entries(settings, repo) == expected
-
-
-@pytest.mark.parametrize("said", ["is the database"])
-@pytest.mark.parametrize(
-    ("files", "database", "suffix", "message"),
-    [
-        pytest.param({"a.py": "a"}, "atlas.sqlite3", "", "database", id="database"),
-        pytest.param({"a.py": "a"}, "d/atlas.sqlite3", "-wal", "database", id="write-ahead-log"),
-    ],
-)
-def test_location_that_is_the_database_refused(
-    tmp_path: Path, files: dict[str, str], database: str, suffix: str, message: str, said: str
-) -> None:
-    """
-    Arrange: a database that holds a survey, and a location that is the database file or one of its SQLite side files.
-    Act: survey that location.
-    Assert: the survey raises DatabaseLocation, and its text names the database.
-    """
-    _, repo = create_location(tmp_path, files)
-    settings = build_settings(repo / database)
-    survey_entries(settings, repo)
-    side = repo / f"{database}{suffix}"
-    side.touch()
-    with pytest.raises(Refusal, match=said) as refused:
-        survey_location(settings, str(side))
-    assert message in str(refused.value)

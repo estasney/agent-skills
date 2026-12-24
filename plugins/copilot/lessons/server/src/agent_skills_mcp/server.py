@@ -1,4 +1,3 @@
-import argparse
 from collections.abc import Sequence
 from typing import assert_never
 
@@ -7,68 +6,57 @@ from fastmcp.tools import Tool
 
 from agent_skills_mcp.deps import build_server_lifespan
 from agent_skills_mcp.handoffs import HandoffStore
-from agent_skills_mcp.models.settings import UserSettings
-from agent_skills_mcp.plain_errors import PlainErrors
-from agent_skills_mcp.settings import ServerSettings, ToolGroup
-from agent_skills_mcp.tools.get_settings import get_settings
+from agent_skills_mcp.settings import ServerSettings, ToolGroup, get_settings
 from agent_skills_mcp.tools.handoffs import HANDOFF_TOOLS
-from agent_skills_mcp.tools.update_settings import build_settings_file_tools
-from agent_skills_mcp.user_settings.find import find_user_settings
-from agent_skills_mcp.vexicon.mount import mount_vexicon
-
-
-def add_tools(mcp: FastMCP, tools: Sequence[Tool]) -> None:
-    for tool in tools:
-        mcp.add_tool(tool.model_copy(update={"tags": {"agent-skills"}}))
-
-
-def add_tool_group(mcp: FastMCP, group: ToolGroup, settings: ServerSettings, user: UserSettings) -> None:
-    match group:
-        case ToolGroup.atlas:
-            from agent_skills_mcp.atlas.server import build_atlas_server
-            from agent_skills_mcp.atlas.settings import read_settings
-
-            settings.data_dir.mkdir(parents=True, exist_ok=True)
-            mcp.mount(build_atlas_server(read_settings(settings, user)), namespace="atlas")
-        case ToolGroup.handoffs:
-            add_tools(mcp, HANDOFF_TOOLS)
-        case ToolGroup.vexicon:
-            mount_vexicon(mcp, settings, user)
-        case _:
-            assert_never(group)
+from agent_skills_mcp.tools.settings import SETTINGS_FILE_TOOLS, SETTINGS_TOOLS
+from agent_skills_mcp.vexicon import (
+    build_vexicon_command,
+    build_vexicon_proxy,
+    start_vexicon_install,
+    vexicon_installed,
+    vexicon_paths,
+)
 
 
 def build_server(settings: ServerSettings) -> FastMCP:
-    user = find_user_settings(settings)
+    store = HandoffStore(settings.data_dir / "handoffs")
+    user_settings = settings.current_user_settings()
     mcp = FastMCP(
         "agent-skills",
-        lifespan=build_server_lifespan(settings, user, HandoffStore(settings.data_dir / settings.handoffs_dir)),
-        middleware=[PlainErrors()],
+        # TODO: write server instructions.
+        instructions="",
+        lifespan=build_server_lifespan(settings, store),
     )
-    add_tools(mcp, [get_settings])
-    if settings.user_settings is None:
-        add_tools(mcp, build_settings_file_tools(settings))
+
+    def add_tools(tools: Sequence[Tool]) -> None:
+        for tool in tools:
+            mcp.add_tool(tool.model_copy(update={"tags": {"agent-skills"}}))
+
+    add_tools(SETTINGS_TOOLS)
+    if settings.user_settings is None and settings.tool_groups & {ToolGroup.atlas, ToolGroup.vexicon}:
+        add_tools(SETTINGS_FILE_TOOLS)
     for group in sorted(settings.tool_groups):
-        add_tool_group(mcp, group, settings, user)
+        match group:
+            case ToolGroup.atlas:
+                from agent_skills_mcp.atlas.server import build_atlas_server
+                from agent_skills_mcp.atlas.settings import build_settings
+
+                mcp.mount(build_atlas_server(build_settings(settings, user_settings)), namespace="atlas")
+            case ToolGroup.handoffs:
+                add_tools(HANDOFF_TOOLS)
+            case ToolGroup.vexicon:
+                if user_settings.vexicon and settings.vexicon_requirement:
+                    command = build_vexicon_command(
+                        settings.vexicon_requirement, vexicon_paths(settings), user_settings
+                    )
+                    if vexicon_installed(command):
+                        mcp.mount(build_vexicon_proxy(command), namespace="vexicon")
+                    else:
+                        start_vexicon_install(command)
+            case _:
+                assert_never(group)
     return mcp
 
 
-def parse_tool_groups(text: str) -> frozenset[ToolGroup]:
-    try:
-        return frozenset(ToolGroup(part) for part in text.split(","))
-    except ValueError as error:
-        raise argparse.ArgumentTypeError(f"{error}. Choose from {', '.join(ToolGroup)}") from error
-
-
-def parse_arguments() -> dict[str, object]:
-    parser = argparse.ArgumentParser(
-        description="MCP server for the agent-skills plugins.", argument_default=argparse.SUPPRESS
-    )
-    parser.add_argument(
-        "--tool-groups", type=parse_tool_groups, help=ServerSettings.model_fields["tool_groups"].description
-    )
-    return vars(parser.parse_args())
-
-
-def run_server() -> None:
-    build_server(ServerSettings.model_validate(parse_arguments())).run(transport="stdio", show_banner=False)
+def main() -> None:
+    build_server(get_settings()).run(transport="stdio", show_banner=False)

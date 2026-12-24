@@ -7,9 +7,8 @@ from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.database.engine import create_database_engine, migrate_database
 from agent_skills_mcp.atlas.models.base import Closed
-from agent_skills_mcp.models.settings import AtlasSettings
+from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.settings import ServerSettings
-from agent_skills_mcp.user_settings.find import find_atlas_database
 
 
 class Settings(Closed):
@@ -18,21 +17,25 @@ class Settings(Closed):
     lease_seconds: PositiveFloat
     trigram_threshold: float = Field(gt=0, le=1)
     candidate_limit: PositiveInt = 10
+    lock_seconds: PositiveFloat = 60
     base: str = "urn:data-atlas:"
 
     @cached_property
-    def engine(self) -> Engine:
-        engine = create_database_engine(self.database)
+    def _engine(self) -> Engine:
+        engine = create_database_engine(self.database, self.lock_seconds)
         migrate_database(engine, self.base)
         return engine
+
+    def get_engine(self) -> Engine:
+        return self._engine
 
     def compute_lease_end(self, now: datetime) -> float:
         return now.timestamp() + self.lease_seconds
 
 
-def read_settings(server: ServerSettings, user: AtlasSettings) -> Settings:
+def build_settings(server: ServerSettings, user: UserSettings) -> Settings:
     return Settings(
-        database=find_atlas_database(server, user),
+        database=server.find_atlas_database(user),
         range_max=user.atlas_range_max,
         lease_seconds=user.atlas_lease_seconds,
         trigram_threshold=user.atlas_trigram_threshold,

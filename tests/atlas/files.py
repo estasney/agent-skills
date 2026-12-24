@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_skills_mcp.atlas.models.inventory import Checked
 from agent_skills_mcp.atlas.settings import Settings
 
 from .tools import build_settings, survey_location
@@ -46,3 +47,7 @@ def survey_files(folder: Path, contents: Mapping[str, str | bytes], **chosen: ob
 
 def run_git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def build_checked(missing: list[str], unopened: list[str], extra: list[str]) -> Checked:
+    return Checked(done=not missing, missing=missing, extra=extra, repeated=[], unopened=unopened)

@@ -17,7 +17,7 @@ type Pair = dict[str, str]
 
 
 def find_entity(settings: Settings, path: Path) -> int | None:
-    return call_store(settings.engine, find_inventoried, str(path))
+    return call_store(settings.get_engine(), find_inventoried, str(path))
 
 
 @pytest.mark.parametrize("pair", [{"README": "upper", "readme": "lower"}])

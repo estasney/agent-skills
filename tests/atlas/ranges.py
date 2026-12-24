@@ -1,4 +1,4 @@
-from pathlib import Path
+from collections.abc import Sequence
 
 import pytest
 
@@ -7,7 +7,6 @@ from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.extraction import commit, lease_range, mark, resolve
 
-from .files import survey_files
 from .tools import run_tool
 
 
@@ -46,12 +45,30 @@ def commit_once(settings: Settings, leased: int, _directive: str) -> object:
     return run_tool(settings, commit, leased)
 
 
+def resolve_nothing(settings: Settings, leased: int, _directive: str) -> object:
+    return run_tool(settings, resolve, leased, [])
+
+
 def finish_range(settings: Settings, leased: Leased, directives: list[str], entity: int) -> int:
     [item] = run_tool(settings, mark, leased.range, directives).result
     run_tool(settings, commit, leased.range)
     run_tool(settings, resolve, leased.range, [build_match(item.id, entity)])
     run_tool(settings, commit, leased.range)
     return item.id
+
+
+def create_mentioned_entities(settings: Settings, terms: Sequence[tuple[str, str]]) -> tuple[list[int], list[int]]:
+    leased = lease_next_range(settings)
+    items = [each.id for each in run_tool(settings, mark, leased.range, [f"text={name}" for name, _ in terms]).result]
+    run_tool(settings, commit, leased.range)
+    decided = run_tool(
+        settings,
+        resolve,
+        leased.range,
+        [build_create(item, name, description) for item, (name, description) in zip(items, terms, strict=True)],
+    )
+    run_tool(settings, commit, leased.range)
+    return items, [each.entity for each in decided.decided]
 
 
 def resolve_every_range(settings: Settings, directives: list[str], label: str | None, description: str) -> None:
@@ -70,11 +87,3 @@ def resolve_every_range(settings: Settings, directives: list[str], label: str | 
                     decisions.append(build_create(item.id, name, description))
         run_tool(settings, resolve, leased.range, decisions)
         run_tool(settings, commit, leased.range)
-
-
-def fill_database(folder: Path) -> tuple[Settings, Path]:
-    settings, location = survey_files(
-        folder, {"a.sql": "a\nsee ledger\n", "b.sql": "see orders\n", "c.bin": b"\x00\xff"}
-    )
-    resolve_every_range(settings, ["text=ledger", "text=orders"], None, "a database table")
-    return settings, location

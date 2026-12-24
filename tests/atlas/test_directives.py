@@ -65,7 +65,6 @@ def test_generated_directives_resolve_as_a_regular_expression_finds_them(
         assert edged == ("white space" in why.wrong), f"{terms} in {text!r} refused with {why.wrong!r}"
         if edged:
             return
-        assert not edged, f"{terms} in {text!r} unmatched with white space at an edge"
         assert len(expected) != 1, f"{terms} in {text!r} unmatched but has {expected}"
         return
 

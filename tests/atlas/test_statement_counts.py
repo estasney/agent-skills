@@ -28,7 +28,7 @@ def count_statements(settings: Settings, act: Callable[[], object]) -> int:
     def keep(_connection: Connection, _cursor: object, statement: str, *_rest: object) -> None:
         sent.append(statement)
 
-    engine = settings.engine
+    engine = settings.get_engine()
     event.listen(engine, "before_cursor_execute", keep)
     try:
         act()
@@ -77,7 +77,7 @@ def store_items(connection: Connection, entity: int, marks: int) -> None:
 
 def create_mentioned(folder: Path, files: int, marks: int) -> tuple[Settings, int, int]:
     settings, _ = survey_files(folder, build_contents(files))
-    store = settings.engine
+    store = settings.get_engine()
     entity, other = create_entities(store, [("ledger", "a table"), ("orders", "a file")])
     call_store(store, store_items, entity, marks)
     return settings, entity, other
@@ -238,7 +238,7 @@ def test_lookup_of_entities_sends_the_same_number_of_statements(tmp_path: Path, 
 
     def ask_entities(size: int) -> int:
         settings = build_settings(tmp_path / str(size) / "atlas.sqlite3")
-        made = create_entities(settings.engine, [(f"name {n}", "a") for n in range(size)])
+        made = create_entities(settings.get_engine(), [(f"name {n}", "a") for n in range(size)])
         assert [each.id for each in run_tool(settings, get_entities, made).result] == made
         return count_statements(settings, lambda: run_tool(settings, get_entities, made).result)
 
@@ -292,6 +292,6 @@ def test_export_sends_the_same_number_of_statements(tmp_path: Path, small: int, 
 
     def export_all(size: int) -> int:
         settings, _ = survey_files(tmp_path / str(size), build_contents(size))
-        return count_statements(settings, lambda: call_store(settings.engine, build_graph))
+        return count_statements(settings, lambda: call_store(settings.get_engine(), build_graph))
 
     assert export_all(small) == export_all(large)

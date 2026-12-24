@@ -10,12 +10,12 @@ from agent_skills_mcp.atlas.settings import Settings
 
 def build_atlas_lifespan(settings: Settings) -> Lifespan:
     @lifespan
-    async def provide_context(server: object) -> AsyncGenerator[dict[str, object]]:
-        engine = settings.engine
-        yield {"settings": settings, "engine": engine}
+    async def run(server: object) -> AsyncGenerator[dict[str, object]]:
+        engine = settings.get_engine()
+        yield {"settings": settings}
         engine.dispose()
 
-    return provide_context
+    return run
 
 
 def get_settings() -> Settings:
@@ -23,7 +23,7 @@ def get_settings() -> Settings:
 
 
 def get_engine() -> Engine:
-    return get_context().lifespan_context["engine"]
+    return get_settings().get_engine()
 
 
 GetSettingsDep = Depends(get_settings)

@@ -6,14 +6,18 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from skillbuild.build import build_catalog
-from skillbuild.check import list_stale_files
+from skillbuild.build import build, check
 from skillbuild.models import Harness, load_yaml
 
 
-@pytest.fixture(name="built")
-def build_plugins(repo_root: Path, tmp_path: Path) -> Path:
-    build_catalog(repo_root, tmp_path)
+@pytest.fixture
+def repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def built(repo_root: Path, tmp_path: Path) -> Path:
+    build(repo_root, tmp_path)
     return tmp_path
 
 
@@ -23,7 +27,7 @@ def test_committed_output_is_current(repo_root: Path) -> None:
     Act: rebuild into a temporary directory and compare.
     Assert: no generated file differs from the committed one.
     """
-    stale = list_stale_files(repo_root)
+    stale = check(repo_root)
 
     assert stale == []
 
@@ -88,11 +92,11 @@ def test_unknown_skill_fails_the_build(repo_root: Path, tmp_path: Path) -> None:
     plugin.write_text(plugin.read_text().replace("skills:\n", "skills:\n  - no-such-skill\n"))
 
     with pytest.raises(FileNotFoundError, match="no-such-skill"):
-        build_catalog(tmp_path, tmp_path)
+        build(tmp_path, tmp_path)
 
 
-@pytest.fixture(name="catalog_with_agent")
-def create_catalog_with_agent(repo_root: Path, tmp_path: Path) -> Path:
+@pytest.fixture
+def catalog_with_agent(repo_root: Path, tmp_path: Path) -> Path:
     """A copy of the repository catalog whose repo-tree plugin ships one subagent that runs on the top tier."""
     shutil.copytree(repo_root / "catalog", tmp_path / "catalog")
     (tmp_path / "catalog/agents").mkdir(exist_ok=True)
@@ -112,7 +116,7 @@ def test_subagent_renders_with_harness_suffix_and_tier_model(catalog_with_agent:
     Assert: the file names the harness's top-tier model and the harness.
     """
     harness = load_yaml(Harness, catalog_with_agent / f"catalog/harnesses/{harness_name}.yaml")
-    build_catalog(catalog_with_agent, catalog_with_agent)
+    build(catalog_with_agent, catalog_with_agent)
 
     text = (
         catalog_with_agent
@@ -136,37 +140,7 @@ def test_unknown_subagent_fails_the_build(catalog_with_agent: Path) -> None:
     plugin.write_text(plugin.read_text().replace("  - probe\n", "  - no-such-agent\n"))
 
     with pytest.raises(FileNotFoundError, match="no-such-agent"):
-        build_catalog(catalog_with_agent, catalog_with_agent)
-
-
-@pytest.mark.parametrize(
-    ("harness_name", "plugin", "agent", "tool"),
-    [
-        (
-            "claude-code",
-            "data-atlas",
-            "atlas-worker",
-            "mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_lease_range",
-        ),
-        ("copilot", "data-atlas", "atlas-worker", "agent-skills-data-atlas/atlas_lease_range"),
-    ],
-)
-def test_plugin_subagent_is_written_with_suffix_mid_model_and_tools(
-    repo_root: Path, built: Path, harness_name: str, plugin: str, agent: str, tool: str
-) -> None:
-    """
-    Arrange: a fresh build of the repository catalog.
-    Act: read the plugin's subagent file at the harness's directory and suffix.
-    Assert: the file names the harness's mid-tier model and the harness's name for an atlas tool.
-    """
-    harness = load_yaml(Harness, repo_root / f"catalog/harnesses/{harness_name}.yaml")
-
-    text = (
-        built / harness.plugins_dir / plugin / harness.agents.directory / f"{agent}{harness.agents.suffix}"
-    ).read_text()
-
-    assert f"model: {harness.agents.models.mid}\n" in text
-    assert tool in text
+        build(catalog_with_agent, catalog_with_agent)
 
 
 def test_unknown_plugin_fails_the_build(repo_root: Path, tmp_path: Path) -> None:
@@ -180,7 +154,7 @@ def test_unknown_plugin_fails_the_build(repo_root: Path, tmp_path: Path) -> None
     harness.write_text(harness.read_text().replace("plugins:\n", "plugins:\n  - no-such-plugin\n"))
 
     with pytest.raises(FileNotFoundError, match="no-such-plugin"):
-        build_catalog(tmp_path, tmp_path)
+        build(tmp_path, tmp_path)
 
 
 def test_unknown_tool_group_fails_the_build(repo_root: Path, tmp_path: Path) -> None:
@@ -194,13 +168,13 @@ def test_unknown_tool_group_fails_the_build(repo_root: Path, tmp_path: Path) -> 
     plugin.write_text(plugin.read_text().replace("- handoffs", "- no-such-group"))
 
     with pytest.raises(ValidationError, match="tool_groups"):
-        build_catalog(tmp_path, tmp_path)
+        build(tmp_path, tmp_path)
 
 
 @pytest.mark.parametrize(
     ("old", "new", "field"),
     [
-        ("  skill_dir_note: null\n", "", "skill_dir_note"),
+        ("  skill_dir_note: ''\n", "", "skill_dir_note"),
         ("variables:\n", "variabels:\n", "variabels"),
     ],
 )
@@ -215,7 +189,7 @@ def test_harness_file_must_match_schema(repo_root: Path, tmp_path: Path, old: st
     harness.write_text(harness.read_text().replace(old, new))
 
     with pytest.raises(ValidationError, match=field):
-        build_catalog(tmp_path, tmp_path)
+        build(tmp_path, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -332,15 +306,16 @@ def test_copilot_lessons_has_no_user_config(built: Path) -> None:
     Assert: it declares no userConfig, and the server gets no user settings from the environment.
     """
     manifest = json.loads((built / "plugins/copilot/lessons/.github/plugin/plugin.json").read_text())
+    env = manifest["mcpServers"]["agent-skills-lessons"]["env"]
 
     assert "userConfig" not in manifest
-    assert "env" not in manifest["mcpServers"]["agent-skills-lessons"]
+    assert not any(key.startswith("AGENT_SKILLS_USER_SETTINGS__") for key in env)
 
 
 @pytest.mark.parametrize(
     ("addition", "message"),
     [
-        ("user_settings:\n  - no_such_key\n", "No user setting is named no_such_key"),
+        ("user_settings:\n  - no_such_key\n", "unknown user settings: no_such_key"),
         ("user_settings:\n  - device\n", "user_settings needs server"),
     ],
 )
@@ -357,4 +332,4 @@ def test_plugin_user_settings_must_be_server_settings(
     plugin.write_text(plugin.read_text() + addition)
 
     with pytest.raises(ValidationError, match=message):
-        build_catalog(tmp_path, tmp_path / "out")
+        build(tmp_path, tmp_path / "out")

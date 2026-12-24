@@ -1,15 +1,25 @@
+"""create tables
+
+Revision ID: e816790ad858
+Revises:
+Create Date: 2026-12-24 03:14:58.000000
+
+"""
+
 from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
 
+# revision identifiers, used by Alembic.
 revision: str = "e816790ad858"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
-def create_tables() -> None:
+def upgrade() -> None:
+    """Upgrade schema."""
     op.create_table(
         "entity",
         sa.Column("id", sa.Integer(), nullable=False),
@@ -220,9 +230,6 @@ def create_tables() -> None:
         sa.UniqueConstraint("item", "start", "stop"),
         sqlite_strict=True,
     )
-
-
-def create_search_tables() -> None:
     op.execute(
         "CREATE VIRTUAL TABLE name_words USING fts5 "
         "(words, content = 'name', content_rowid = 'id', tokenize = 'porter unicode61 remove_diacritics 2')"
@@ -231,9 +238,6 @@ def create_search_tables() -> None:
         "CREATE VIRTUAL TABLE name_grams USING fts5 "
         "(words, content = 'name', content_rowid = 'id', tokenize = 'trigram')"
     )
-
-
-def create_triggers() -> None:
     op.execute(
         "CREATE TRIGGER name_indexed AFTER INSERT ON name BEGIN "
         "INSERT INTO name_words (rowid, words) VALUES (new.id, new.words); "
@@ -249,7 +253,30 @@ def create_triggers() -> None:
     )
 
 
-def upgrade() -> None:
-    create_tables()
-    create_search_tables()
-    create_triggers()
+def downgrade() -> None:
+    """Downgrade schema."""
+    op.execute("DROP TRIGGER change_never_removed")
+    op.execute("DROP TRIGGER change_kept")
+    op.execute("DROP TRIGGER name_indexed")
+    op.execute("DROP TABLE name_grams")
+    op.execute("DROP TABLE name_words")
+    op.drop_table("mention")
+    op.drop_index("item_entity", table_name="item")
+    op.drop_table("item")
+    op.drop_index("lease_chunk", table_name="lease")
+    op.drop_table("lease")
+    op.drop_table("chunk")
+    op.drop_table("version")
+    op.drop_table("unopened")
+    op.drop_index("name_same_words", table_name="name")
+    op.drop_index("name_key", table_name="name")
+    op.drop_table("name")
+    op.drop_table("file")
+    op.drop_index("change_entity", table_name="change")
+    op.drop_table("change")
+    op.drop_table("trigram")
+    op.drop_table("survey")
+    op.drop_table("setting")
+    op.drop_index("entity_terms", table_name="entity")
+    op.drop_index("entity_merged_into", table_name="entity")
+    op.drop_table("entity")

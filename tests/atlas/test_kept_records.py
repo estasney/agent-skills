@@ -12,7 +12,7 @@ from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, 
 from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import create_location, run_git, survey_files, write_files
-from .ranges import build_create, build_match, lease_every_range, lease_next_range
+from .ranges import build_create, build_match, create_mentioned_entities, lease_every_range, lease_next_range
 from .reads import Filed, list_aliases, read_inventory
 from .tools import call_store, run_tool, survey_location
 from .writes import create_entities, create_store, end_leases
@@ -27,7 +27,7 @@ def select_states(connection: Connection) -> dict[str, State | None]:
 
 
 def read_state(settings: Settings, path: Path) -> State | None:
-    return call_store(settings.engine, select_states)[str(path.absolute())]
+    return call_store(settings.get_engine(), select_states)[str(path.absolute())]
 
 
 @pytest.mark.parametrize(
@@ -92,7 +92,7 @@ def test_a_known_file_in_a_closed_folder_is_unreadable(
 
     survey_location(settings, str(location))
 
-    found = call_store(settings.engine, select_states)
+    found = call_store(settings.get_engine(), select_states)
     assert found[str(location.resolve() / file)] == State.UNREADABLE
     assert run_tool(settings, count_ranges).files_unreadable == list(found.values()).count(State.UNREADABLE)
 
@@ -134,7 +134,7 @@ def test_a_kept_entity_can_take_the_terms_of_the_merged_one(
     Assert: it has them.
     """
     settings = create_store(tmp_path)
-    ids = create_entities(settings.engine, [kept, gone])
+    ids = create_entities(settings.get_engine(), [kept, gone])
     run_tool(settings, merge_entities, ids)
 
     found = run_tool(settings, edit_entity, ids[0], label=gone[0], description=gone[1])
@@ -159,12 +159,12 @@ def test_entities_with_the_same_name_merge_in_one_call(
     Assert: the kept entity has each name once.
     """
     settings = create_store(tmp_path)
-    ids = create_entities(settings.engine, entities)
+    ids = create_entities(settings.get_engine(), entities)
 
     found = run_tool(settings, merge_entities, ids)
 
     assert (found.id, found.aliases) == (ids[0], aliases)
-    assert call_store(settings.engine, list_aliases, ids[0]) == aliases
+    assert call_store(settings.get_engine(), list_aliases, ids[0]) == aliases
 
 
 @pytest.mark.parametrize("names", [["ledger", "stock", "orders"]])
@@ -178,12 +178,7 @@ def test_a_match_on_the_oldest_id_of_a_merged_chain_lands_on_the_last_target(
     Assert: the decision and every mention stand on the entity that is left.
     """
     settings, _ = survey_files(tmp_path, {"names.txt": " ".join(names)})
-    leased = lease_next_range(settings)
-    items = [each.id for each in run_tool(settings, mark, leased.range, [f"text={name}" for name in names]).result]
-    run_tool(settings, commit, leased.range)
-    decisions = [build_create(item, name, description) for item, name in zip(items, names, strict=True)]
-    lowest, middle, first = [each.entity for each in run_tool(settings, resolve, leased.range, [*decisions]).decided]
-    run_tool(settings, commit, leased.range)
+    items, [lowest, middle, first] = create_mentioned_entities(settings, [(name, description) for name in names])
     run_tool(settings, merge_entities, [middle, first])
     run_tool(settings, merge_entities, [lowest, middle])
 

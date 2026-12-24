@@ -71,7 +71,7 @@ def test_search_returns_every_exact_match_and_nothing_else(
     """
     settings = create_store(tmp_path)
     for each in entities:
-        create_entity(settings.engine, *each)
+        create_entity(settings.get_engine(), *each)
 
     failed, result, _ = call_tool(settings, "search_entities", {"search": sent})
 
@@ -128,7 +128,7 @@ def test_search_falls_back_when_nothing_matches_exactly(
     """
     settings = create_store(tmp_path)
     for each in entities:
-        create_entity(settings.engine, *each)
+        create_entity(settings.get_engine(), *each)
 
     result = run_tool(settings, search_entities, sent).result
 
@@ -145,7 +145,7 @@ def test_search_gives_every_exact_match_past_the_limit(
     Assert: every entity with the label comes back, lowest id first.
     """
     settings = create_store(tmp_path, candidate_limit=limit)
-    ids = [create_entity(settings.engine, label, f"{description} {index}", []) for index in range(count)]
+    ids = [create_entity(settings.get_engine(), label, f"{description} {index}", []) for index in range(count)]
 
     result = run_tool(settings, search_entities, label).result
 
@@ -165,7 +165,7 @@ def test_search_fallback_is_limited(
     """
     settings = create_store(tmp_path, candidate_limit=limit)
     for index in range(count):
-        create_entity(settings.engine, label, f"{description} {index}", [])
+        create_entity(settings.get_engine(), label, f"{description} {index}", [])
 
     result = run_tool(settings, search_entities, sent).result
 
@@ -192,7 +192,7 @@ def test_search_of_blank_plain_error(tmp_path: Path, sent: str, said: str) -> No
         pytest.param(
             {"db/orders.sql": "-- orders\nselect cust_acct\nfrom t;\n\njoin CUST_ACCT\n"},
             ["text=cust_acct", "text=CUST_ACCT"],
-            "20",
+            20,
             "customer account",
             "table of customer accounts",
             [("M1", "db/orders.sql", 2, "cust_acct"), ("M2", "db/orders.sql", 5, "CUST_ACCT")],
@@ -201,7 +201,7 @@ def test_search_of_blank_plain_error(tmp_path: Path, sent: str, said: str) -> No
         pytest.param(
             {"docs/login.md": "# Login\n\nan account\n"},
             ["text=account"],
-            "1000",
+            1000,
             "account",
             "login account of a user",
             [("M1", "docs/login.md", 3, "account")],
@@ -213,7 +213,7 @@ def test_get_mentions_gives_item_absolute_file_line_and_quote(
     tmp_path: Path,
     contents: dict[str, str],
     directives: list[str],
-    limit: str,
+    limit: int,
     label: str,
     description: str,
     expected: list[tuple[str, str, int, str]],
@@ -299,11 +299,11 @@ def test_get_mentions_follows_a_merge(
     """
     settings, _ = survey_files(tmp_path, {file: text})
     resolve_every_range(settings, [directive], label, descriptions[0])
-    kept = create_entity(settings.engine, label, descriptions[1], [])
+    kept = create_entity(settings.get_engine(), label, descriptions[1], [])
     [first] = [
         each.id for each in run_tool(settings, search_entities, label).result if each.description == descriptions[0]
     ]
-    write_merge(settings.engine, [first, kept])
+    write_merge(settings.get_engine(), [first, kept])
 
     result = run_tool(settings, get_mentions, [kept]).result
 
@@ -350,7 +350,7 @@ def test_an_empty_answer_is_an_empty_list(
     Assert: the reply is an empty list, in its text and in its structured content.
     """
     settings = create_store(tmp_path)
-    store = settings.engine
+    store = settings.get_engine()
     create_entity(store, *entity, [])
     (tmp_path / "repo").mkdir()
     sent = {key: str(tmp_path / "repo") if value == "{folder}" else value for key, value in arguments.items()}

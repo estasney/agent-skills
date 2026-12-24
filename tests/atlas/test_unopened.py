@@ -10,7 +10,7 @@ from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.extraction import count_ranges
 from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
-from .files import run_git, write_files
+from .files import build_checked, run_git, survey_files, write_files
 from .ranges import lease_every_range
 from .reads import read_inventory
 from .tools import build_settings, call_tool, create_database, run_tool, survey_location
@@ -30,10 +30,6 @@ def make_repository(folder: Path, _names: list[str]) -> None:
 def make_tracked_repository(folder: Path, names: list[str]) -> None:
     make_repository(folder, names)
     run_git(folder, "add", "-f", *names)
-
-
-def build_checked(missing: list[str], unopened: list[str], extra: list[str]) -> Checked:
-    return Checked(done=not missing, missing=missing, extra=extra, repeated=[], unopened=unopened)
 
 
 def tag_entries(settings: Settings, location: Path, entries: list[str]) -> Checked:
@@ -143,25 +139,16 @@ def test_a_location_in_an_ignored_folder_holds_nothing(user_path: Path, contents
     assert (result.result, result.unopened) == ([], [])
 
 
-def survey_new_files(folder: Path) -> tuple[Settings, Path, str]:
-    settings, location = (
-        build_settings(folder / "atlas.sqlite3"),
-        write_files(folder / "repo", {"a.sql": "a", "b.sql": "b"}),
-    )
-    survey_location(settings, str(location))
-    return settings, location, "b.sql"
-
-
-@pytest.mark.parametrize("new", ["new.txt"])
+@pytest.mark.parametrize(("contents", "known", "new"), [({"a.sql": "a", "b.sql": "b"}, "b.sql", "new.txt")])
 def test_a_known_file_that_is_closed_keeps_its_entry_and_a_new_one_gets_none(
-    user_path: Path, close_path: Close, new: str
+    user_path: Path, close_path: Close, contents: dict[str, str], known: str, new: str
 ) -> None:
     """
     Arrange: a surveyed location, one of whose files is closed, with a new file that is closed too.
     Act: survey the location again.
     Assert: both files are named and not listed. The inventory still has the known file and does not have the new one.
     """
-    settings, location, known = survey_new_files(user_path)
+    settings, location = survey_files(user_path, contents)
     before = read_inventory(settings, location)
     write_files(location, {new: new})
     close_path(location / known)
@@ -174,14 +161,17 @@ def test_a_known_file_that_is_closed_keeps_its_entry_and_a_new_one_gets_none(
     assert read_inventory(settings, location) == before
 
 
-def test_a_file_that_is_opened_again_is_asked_for(user_path: Path, close_path: Close) -> None:
+@pytest.mark.parametrize(("contents", "known", "text"), [({"a.sql": "a", "b.sql": "b"}, "b.sql", "other text")])
+def test_a_file_that_is_opened_again_is_asked_for(
+    user_path: Path, close_path: Close, contents: dict[str, str], known: str, text: str
+) -> None:
     """
     Arrange: a survey that named a closed file, and the file opened after it.
     Act: survey the location again.
     Assert: nothing is named any more, and tag_inventory names nothing.
     """
-    settings, location, known = survey_new_files(user_path)
-    write_files(location, {known: "other text"})
+    settings, location = survey_files(user_path, contents)
+    write_files(location, {known: text})
     open_again = close_path(location / known)
     named = survey_location(settings, str(location)).unopened
     open_again()

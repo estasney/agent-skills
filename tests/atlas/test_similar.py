@@ -67,7 +67,7 @@ def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: s
     Act: search, and look up candidates.
     Assert: both give only the entity with the similar name.
     """
-    store = create_store(tmp_path).engine
+    store = create_store(tmp_path).get_engine()
     entity = create_entity(store, label, label, [])
     create_entity(store, other, other, [])
 
@@ -81,11 +81,12 @@ def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: s
 @pytest.mark.parametrize("limit", [10])
 def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sent: str, limit: int) -> None:
     """
-    Arrange: an entity whose name shares no trigram with the search and does not contain a word of it of three characters or more.
+    Arrange: an entity whose name shares no trigram with the search and does not contain a word of it of three
+    characters or more.
     Act: search.
     Assert: nothing is found.
     """
-    store = create_store(tmp_path).engine
+    store = create_store(tmp_path).get_engine()
     create_entity(store, label, label, [])
 
     assert call_store(store, search_names, limit_candidates(limit), sent) == []
@@ -94,16 +95,16 @@ def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sen
 @pytest.mark.parametrize(
     ("threshold", "expected"),
     [
-        pytest.param("0.3", ["status", "station"], id="default"),
-        pytest.param("0.6", ["status"], id="equal-to-the-similarity"),
-        pytest.param("0.61", list[str](), id="above-every-similarity"),
+        pytest.param(0.3, ["status", "station"], id="default"),
+        pytest.param(0.6, ["status"], id="equal-to-the-similarity"),
+        pytest.param(0.61, list[str](), id="above-every-similarity"),
     ],
 )
 @pytest.mark.parametrize(("labels", "sent"), [(["station", "status"], "statuses")])
 @pytest.mark.parametrize("limit", [10])
 def test_the_threshold_decides_what_is_similar(
     tmp_path: Path,
-    threshold: str,
+    threshold: float,
     expected: list[str],
     labels: list[str],
     sent: str,
@@ -114,7 +115,7 @@ def test_the_threshold_decides_what_is_similar(
     Act: search.
     Assert: the names whose similarity is at least the threshold come back, most similar first.
     """
-    store = create_store(tmp_path).engine
+    store = create_store(tmp_path).get_engine()
     for label in labels:
         create_entity(store, label, label, [])
 
@@ -151,7 +152,7 @@ def test_a_word_inside_a_joined_name_finds_it(tmp_path: Path, inside: dict[str, 
     Act: search for each word inside each name.
     Assert: every search finds the name.
     """
-    store = create_store(tmp_path).engine
+    store = create_store(tmp_path).get_engine()
     for label in inside:
         create_entity(store, label, label, [])
 
@@ -178,7 +179,7 @@ def test_names_that_contain_the_search_come_before_similar_names(
     Act: search.
     Assert: the names that contain the search come first, then the similar name.
     """
-    store = create_store(tmp_path).engine
+    store = create_store(tmp_path).get_engine()
     for label in labels:
         create_entity(store, label, label, [])
 
@@ -197,7 +198,7 @@ def test_equally_similar_names_come_lowest_id_first(tmp_path: Path, labels: list
     Act: search.
     Assert: they come back lowest id first.
     """
-    store = create_store(tmp_path).engine
+    store = create_store(tmp_path).get_engine()
     ids = [create_entity(store, label, label, []) for label in labels]
 
     assert [each.id for each in call_store(store, search_names, limit_candidates(limit), sent)] == ids
@@ -213,7 +214,7 @@ def test_trigrams_of_two_names_are_not_added_up(tmp_path: Path, names: list[str]
     Act: search.
     Assert: the entity is not found.
     """
-    store = create_store(tmp_path).engine
+    store = create_store(tmp_path).get_engine()
     create_entity(store, names[0], names[0], names[1:])
     wanted = split_trigrams(sent)
     together = {gram for name in names for gram in split_trigrams(name)}
@@ -232,7 +233,7 @@ def test_the_most_similar_name_of_an_entity_is_the_match(
     Act: search.
     Assert: the entity comes back once, with the more similar name.
     """
-    store = create_store(tmp_path).engine
+    store = create_store(tmp_path).get_engine()
     entity = create_entity(store, names[0], names[0], names[1:])
 
     assert [(each.id, each.match) for each in call_store(store, search_names, limit_candidates(limit), sent)] == [
@@ -253,7 +254,7 @@ def test_the_index_has_the_trigrams_of_every_name(
     Assert: the index of the kept entity has the trigrams of the names of both.
     """
     settings = create_store(tmp_path)
-    store = settings.engine
+    store = settings.get_engine()
     kept, gone = create_named_entities(store, [(names[0], names[0], names[1:]), (other[0], other[0], other[1:])])
     run_tool(settings, edit_entity, kept, aliases=[added])
 

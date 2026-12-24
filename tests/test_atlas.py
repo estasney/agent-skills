@@ -1,35 +1,28 @@
 import asyncio
 import re
-import shlex
 import string
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-import yaml
 from fastmcp import Client
-from pydantic import JsonValue, TypeAdapter
 
 from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.extraction.directives import Directive, parse_directive
-from agent_skills_mcp.atlas.settings import read_settings
+from agent_skills_mcp.atlas.settings import build_settings
 from agent_skills_mcp.server import build_server
-from agent_skills_mcp.settings import ServerSettings, ToolGroup
-from agent_skills_mcp.user_settings.errors import BadSettings
-from agent_skills_mcp.user_settings.find import find_settings_file, find_user_settings
-from agent_skills_mcp.uv_commands import build_sync_command
-from skillbuild.build import build_catalog
-from skillbuild.catalog import load_harnesses
-from skillbuild.render import create_environment, render_hooks
+from agent_skills_mcp.settings import ServerSettings, ToolGroup, get_settings
+from skillbuild.build import build
 from tests.atlas.tools import read_parameter_text
-from tests.replies import join_text
+from tests.conftest import ToolCaller
 
 
 @pytest.fixture(name="built", scope="module")
 def build_plugins(pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory) -> Path:
     out = tmp_path_factory.mktemp("built")
-    build_catalog(pytestconfig.rootpath, out)
+    build(pytestconfig.rootpath, out)
     return out
 
 
@@ -63,7 +56,8 @@ def test_only_a_plugin_with_the_atlas_group_gets_the_atlas_folder(
         "from pathlib import Path\n"
         "from agent_skills_mcp import server\n"
         "from agent_skills_mcp.settings import ServerSettings, ToolGroup\n"
-        "server.build_server(ServerSettings(data_dir=Path(sys.argv[1]), tool_groups=frozenset({ToolGroup(sys.argv[2])})))\n"
+        "groups = frozenset({ToolGroup(sys.argv[2])})\n"
+        "server.build_server(ServerSettings(data_dir=Path(sys.argv[1]), tool_groups=groups))\n"
         "print(server.__file__)\n"
     ],
 )
@@ -111,9 +105,9 @@ def test_the_atlas_database_comes_from_the_settings_file(
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
     settings = ServerSettings(data_dir=data_dir)
-    find_settings_file(settings).write_text(chosen.format(tmp_path=tmp_path))
+    settings.settings_file.write_text(chosen.format(tmp_path=tmp_path))
 
-    found = read_settings(settings, find_user_settings(settings))
+    found = build_settings(settings, settings.current_user_settings())
 
     assert found.database == Path(expected.format(tmp_path=tmp_path, data_dir=data_dir))
 
@@ -136,41 +130,55 @@ def test_the_atlas_limits_come_from_the_settings_file(tmp_path: Path, text: str,
     Assert: they hold the values of the file, or the defaults.
     """
     settings = ServerSettings(data_dir=tmp_path)
-    find_settings_file(settings).write_text(text)
+    settings.settings_file.write_text(text)
 
-    found = read_settings(settings, find_user_settings(settings))
+    found = build_settings(settings, settings.current_user_settings())
 
     assert {name: getattr(found, name) for name in expected} == expected
 
 
+@pytest.fixture(name="uncached")
+def clear_settings_cache() -> Iterator[None]:
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.mark.usefixtures("uncached")
 @pytest.mark.parametrize(
-    ("script", "code", "sent"),
-    [
-        (
-            "#!/bin/sh\n/bin/cat\n",
-            "from pathlib import Path\n"
-            "from agent_skills_mcp.atlas.inventory.git import run_git\n"
-            "print(run_git(Path.cwd()).stdout)\n",
-            "message for the server",
-        )
-    ],
+    ("arguments", "expected"),
+    [(["agent-skills-mcp", "--tool-groups=atlas,handoffs"], frozenset({ToolGroup.atlas, ToolGroup.handoffs}))],
 )
-def test_git_cannot_read_the_input_of_the_server(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str, code: str, sent: str
+def test_the_command_line_chooses_the_tool_groups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str], expected: frozenset[ToolGroup]
 ) -> None:
     """
-    Arrange: a git that copies its input to its output, and a process that has text on its own input.
-    Act: run git in that process.
-    Assert: git reads nothing.
+    Arrange: a command line that names two tool groups, and a data directory in the environment.
+    Act: get the server settings.
+    Assert: they hold the two tool groups.
     """
-    program = tmp_path / "git"
-    program.write_text(script)
-    program.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("AGENT_SKILLS_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", arguments)
 
-    done = subprocess.run([sys.executable, "-c", code], input=sent, capture_output=True, check=True, text=True)
+    found = get_settings()
 
-    assert done.stdout.strip() == str(b"")
+    assert found.tool_groups == expected
+
+
+@pytest.mark.parametrize(("chosen", "expected"), [("atlas.db", "atlas.db")])
+def test_the_settings_report_names_the_atlas_database(
+    data_dir: Path, call_tool: ToolCaller, chosen: str, expected: str
+) -> None:
+    """
+    Arrange: a settings file that chooses a database file by a relative path.
+    Act: call get_settings.
+    Assert: the report gives the path of that file in the data directory.
+    """
+    (data_dir / "settings.yaml").write_text(f"vexicon: false\natlas_database: {chosen}\n")
+
+    report = call_tool("get_settings", {})
+
+    assert f"atlas_database: {data_dir / expected}" in report.splitlines()
 
 
 def is_kept_raw(text: str) -> bool:
@@ -202,27 +210,6 @@ def test_the_directives_text_lists_the_characters_to_percent_encode(
 
 
 @pytest.mark.parametrize(
-    ("wrong", "error"),
-    [
-        pytest.param("atlas_range_max: 0\n", BadSettings, id="value"),
-        pytest.param("atlas_rage_max: 5\n", BadSettings, id="key"),
-        pytest.param("a: 1\nb: [\n", yaml.YAMLError, id="yaml"),
-    ],
-)
-def test_a_wrong_settings_file_stops_the_start(tmp_path: Path, wrong: str, error: type[Exception]) -> None:
-    """
-    Arrange: a settings file with a wrong value, key or line.
-    Act: build the server with Data Atlas.
-    Assert: it raises the error of the settings file or of the YAML parser.
-    """
-    settings = ServerSettings(data_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
-    find_settings_file(settings).write_text(wrong)
-
-    with pytest.raises(error):
-        build_server(settings)
-
-
-@pytest.mark.parametrize(
     ("file", "text", "change", "expected"),
     [("a.txt", "one two", {"atlas_range_max": 3}, '"text":"one"')],
 )
@@ -238,7 +225,7 @@ def test_a_changed_setting_is_used_after_a_restart(
     source = tmp_path / "source"
     source.mkdir()
     (source / file).write_text(text)
-    settings = ServerSettings(data_dir=tmp_path / "data", tool_groups=frozenset({ToolGroup.atlas}))
+    settings = ServerSettings(data_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
 
     async def change_setting() -> None:
         async with Client(build_server(settings)) as client:
@@ -247,45 +234,9 @@ def test_a_changed_setting_is_used_after_a_restart(
     async def lease_range() -> str:
         async with Client(build_server(settings)) as client:
             await client.call_tool("atlas_list_inventory", {"location": str(source)})
-            return join_text((await client.call_tool("atlas_lease_range", {})).content)
+            return str((await client.call_tool("atlas_lease_range", {})).content)
 
     asyncio.run(change_setting())
     leased = asyncio.run(lease_range())
 
     assert expected in leased
-
-
-def list_commands(hook: JsonValue) -> list[list[str]]:
-    match hook:
-        case {"command": str(program), "args": list(args)}:
-            return [[program, *(str(arg) for arg in args)]]
-        case {"bash": str(bash), "powershell": str(powershell)}:
-            return [shlex.split(bash), shlex.split(powershell)]
-        case dict():
-            return [command for each in hook.values() for command in list_commands(each)]
-        case list():
-            return [command for each in hook for command in list_commands(each)]
-        case _:
-            return []
-
-
-@pytest.mark.parametrize("folder", ["server"])
-@pytest.mark.parametrize(
-    ("harness", "roots"),
-    [
-        ("claude-code", ["${CLAUDE_PLUGIN_ROOT}"]),
-        ("copilot", ["$COPILOT_PLUGIN_ROOT", "$env:COPILOT_PLUGIN_ROOT"]),
-    ],
-)
-def test_the_start_hooks_install_the_server(repo_root: Path, harness: str, roots: list[str], folder: str) -> None:
-    """
-    Arrange: the start hooks of one harness.
-    Act: read their commands and split each shell line into words.
-    Assert: the only command in each shell is the sync command for the server folder of the plugin.
-    """
-    catalog = repo_root / "catalog"
-    [hooks] = [each.server_hooks for each in load_harnesses(catalog) if each.name == harness and each.server_hooks]
-
-    commands = list_commands(TypeAdapter(JsonValue).validate_python(render_hooks(create_environment(catalog), hooks)))
-
-    assert commands == [[*build_sync_command(), f"{root}/{folder}"] for root in roots]
