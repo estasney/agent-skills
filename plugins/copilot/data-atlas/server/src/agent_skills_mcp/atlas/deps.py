@@ -8,8 +8,8 @@ from fastmcp.server.dependencies import get_context
 from fastmcp.server.lifespan import Lifespan, lifespan
 from sqlalchemy import Engine
 
+from agent_skills_mcp.atlas.database.starting import start_database
 from agent_skills_mcp.atlas.settings import RangeSearchSettings, load_settings
-from agent_skills_mcp.atlas.starting import start_database
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.settings import ServerSettings
 from agent_skills_mcp.user_settings.errors import BadSettings

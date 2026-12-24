@@ -17,9 +17,9 @@ from pydantic import JsonValue, TypeAdapter
 from sqlalchemy import Connection, Engine, event, update
 
 from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.database.opening import create_database
 from agent_skills_mcp.atlas.deps import ReadingEngine
 from agent_skills_mcp.atlas.models.inventory import Survey
-from agent_skills_mcp.atlas.opening import create_database
 from agent_skills_mcp.atlas.server import build_atlas_server
 from agent_skills_mcp.atlas.settings import (
     DatabaseSettings,
@@ -92,7 +92,7 @@ def call_store[**P, R](
 
 def run_export(variables: Mapping[str, str], arguments: Sequence[str] = ()) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        [sys.executable, "-m", "agent_skills_mcp.atlas.export_command", *arguments],
+        [sys.executable, "-m", "agent_skills_mcp.atlas.export.command", *arguments],
         capture_output=True,
         check=False,
         env={**os.environ, **variables},

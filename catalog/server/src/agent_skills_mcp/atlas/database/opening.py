@@ -5,11 +5,11 @@ from stat import S_ISDIR, S_ISREG
 from sqlalchemy import Connection, Engine, insert
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.db import (
-    build_engine,
+from agent_skills_mcp.atlas.database.engine import build_engine, enable_write_ahead
+from agent_skills_mcp.atlas.database.ownership import Owner, get_default_base, require_owner, write_stamp
+from agent_skills_mcp.atlas.database.revisions import (
     check_foreign_keys,
     create_tables,
-    enable_write_ahead,
     migration_lock,
     open_migration,
     read_revision,
@@ -17,7 +17,6 @@ from agent_skills_mcp.atlas.db import (
     upgrade_tables,
 )
 from agent_skills_mcp.atlas.errors.database import NoDatabase, NoFolder, UnknownRevision
-from agent_skills_mcp.atlas.ownership import Owner, get_default_base, require_owner, write_stamp
 
 
 def read_mode(path: Path) -> int | None:

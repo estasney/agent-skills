@@ -5,7 +5,7 @@ from sqlalchemy import Connection, select
 from sqlalchemy.dialects.sqlite import insert
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.db import execute_each, return_each
+from agent_skills_mcp.atlas.database.engine import execute_each, return_each
 from agent_skills_mcp.atlas.entities.names import normalize
 from agent_skills_mcp.atlas.entities.search import find_candidates
 from agent_skills_mcp.atlas.errors.extraction import MarkClosed

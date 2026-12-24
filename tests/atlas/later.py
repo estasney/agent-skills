@@ -5,12 +5,12 @@ from pathlib import Path
 import pytest
 from alembic.config import Config
 
-from agent_skills_mcp.atlas import db
-from agent_skills_mcp.atlas.migrations import versions
+from agent_skills_mcp.atlas.database import revisions
+from agent_skills_mcp.atlas.database.migrations import versions
 
 
 def write_later_revision(folder: Path, statements: Sequence[str]) -> str:
-    head = db.read_scripts().get_current_head()
+    head = revisions.read_scripts().get_current_head()
     (folder / "later.py").write_text(
         f"""
 import sqlalchemy as sa
@@ -42,5 +42,7 @@ def build_later_config(build: Callable[[], Config], folder: Path) -> Config:
 
 
 def read_revisions_in(patched: pytest.MonkeyPatch, folder: Path) -> None:
-    patched.setattr(db, "build_migration_config", partial(build_later_config, db.build_migration_config, folder))
-    db.read_scripts.cache_clear()
+    patched.setattr(
+        revisions, "build_migration_config", partial(build_later_config, revisions.build_migration_config, folder)
+    )
+    revisions.read_scripts.cache_clear()

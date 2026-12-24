@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_skills_mcp.atlas.db import build_engine
-from agent_skills_mcp.atlas.export_command import export_atlas
+from agent_skills_mcp.atlas.database.engine import build_engine
+from agent_skills_mcp.atlas.export.command import export_atlas
 from agent_skills_mcp.atlas.settings import get_variable_prefix
 
 from .ranges import fill_database

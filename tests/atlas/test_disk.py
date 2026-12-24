@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_skills_mcp.atlas import git
 from agent_skills_mcp.atlas.errors.inventory import ClosedRules
+from agent_skills_mcp.atlas.inventory import git
 from agent_skills_mcp.atlas.inventory.disk import find_disk_paths, list_shadowed
 from agent_skills_mcp.atlas.inventory.listing import list_entries, resolve_location
 from agent_skills_mcp.atlas.models.inventory import Reason, Row, Tag
