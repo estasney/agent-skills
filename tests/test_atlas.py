@@ -7,10 +7,11 @@ import sys
 from pathlib import Path
 
 import pytest
-from agent_skills_mcp.atlas.directives import BadDirective, Directive, parse_directive
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
+from agent_skills_mcp.atlas.errors import DirectiveRefused
+from agent_skills_mcp.atlas.extraction.directives import Directive, parse_directive
 from agent_skills_mcp.atlas.mount import read_atlas_settings
 from agent_skills_mcp.atlas.settings import get_variable_name
 from agent_skills_mcp.atlas.tools import read_tool_texts
@@ -217,8 +218,8 @@ def test_a_changed_setting_is_used_by_the_next_call(
     tmp_path: Path, file: str, text: str, change: dict[str, object], expected: str
 ) -> None:
     """
-    Arrange: a running server with a surveyed file that fits in one range of the default size.
-    Act: make the range size smaller with update_settings, then lease a range.
+    Arrange: a running server and a file that fits in one range of the default size.
+    Act: make the range size smaller with update_settings, then survey the file and lease a range.
     Assert: the range has the new size.
     """
     source = tmp_path / "source"
@@ -228,8 +229,8 @@ def test_a_changed_setting_is_used_by_the_next_call(
 
     async def call() -> str:
         async with Client(build_server(settings)) as client:
-            await client.call_tool("atlas_inventory_list", {"location": str(source)})
             await client.call_tool("update_settings", change)
+            await client.call_tool("atlas_inventory_list", {"location": str(source)})
             return join_text((await client.call_tool("atlas_lease_range", {})).content)
 
     leased = asyncio.run(call())
@@ -270,7 +271,7 @@ def test_git_cannot_read_the_input_of_the_server(
 def is_kept_raw(text: str) -> bool:
     try:
         return parse_directive(f"text={text}") == Directive(prefix=None, start=text, end=None, suffix=None)
-    except BadDirective:
+    except DirectiveRefused:
         return False
 
 

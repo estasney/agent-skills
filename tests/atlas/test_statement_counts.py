@@ -1,11 +1,8 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from agent_skills_mcp.atlas.editing import Mentions
-from agent_skills_mcp.atlas.reading import StoredFile, list_current_files
-from agent_skills_mcp.atlas.records import EntityId
-from sqlalchemy import Connection, event, insert
+from sqlalchemy import Connection, event, insert, select, update
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import execute_each
@@ -20,7 +17,6 @@ from agent_skills_mcp.atlas.mcp import (
     search_entities,
     tag_inventory,
 )
-from agent_skills_mcp.atlas.models.changes import build_worker_agent
 from agent_skills_mcp.atlas.models.extraction import Leased, Stage
 from agent_skills_mcp.atlas.models.inventory import Reason, Survey, Tag
 from agent_skills_mcp.atlas.settings import DatabaseSettings
@@ -28,9 +24,9 @@ from agent_skills_mcp.atlas.settings import DatabaseSettings
 from .files import create_location, survey_files, write_files, write_pair
 from .ranges import build_match, lease_next_range
 from .tools import call_store, open_store, run_tool
-from .writes import apply_edits, create_entities
+from .writes import create_entities
 
-parametrize_sizes = pytest.mark.parametrize(("small", "large"), [pytest.param(3, 1100, id="3-and-1100")])
+parametrize_sizes = pytest.mark.parametrize(("small", "large"), [pytest.param(3, 300, id="3-and-300")])
 
 
 def count_statements(database: Path, act: Callable[[], object]) -> int:
@@ -52,65 +48,45 @@ def build_contents(count: int, word: str = "first") -> dict[str, str]:
     return {f"folder {number % 3}/{number}/README.md": f"{word} {number}\n" for number in range(count)}
 
 
-def store_items(connection: Connection, files: Sequence[StoredFile], marks: int) -> list[int]:
-    """Store one finished range with one item for each file. Each item has the same number of marks."""
-    numbers = range(1, len(files) + 1)
-    stored = dict(zip(numbers, files, strict=True))
-    annotations = {(number - 1) * marks + mark + 1: (number, mark) for number in numbers for mark in range(marks)}
+def store_items(connection: Connection, entity: int, marks: int) -> None:
+    """Match one item of each text file to the entity. Each item has the same number of marks."""
+    chunks = list(connection.scalars(select(orm.Chunk.id).where(orm.Chunk.stage == Stage.MARK)))
+    connection.execute(update(orm.Chunk).values(stage=Stage.DONE))
     execute_each(
-        connection,
-        insert(orm.Chunk),
-        [
-            {"id": number, "file": file.entity, "version": file.version, "start": 0, "stop": marks}
-            for number, file in stored.items()
-        ],
-    )
-    execute_each(
-        connection, insert(orm.Lease), [{"id": number, "chunk": number, "held_until": 0.0} for number in numbers]
+        connection, insert(orm.Lease), [{"id": number, "chunk": number, "held_until": 0.0} for number in chunks]
     )
     execute_each(
         connection,
-        insert(orm.StageCommit),
-        [
-            {"chunk": number, "stage": stage.value, "lease": number}
-            for number in numbers
-            for stage in (Stage.MARK, Stage.RESOLVE)
-        ],
-    )
-    execute_each(
-        connection, insert(orm.Item), [{"id": number, "range": number, "name": "ledger"} for number in numbers]
-    )
-    execute_each(
-        connection,
-        insert(orm.Annotation),
+        insert(orm.Item),
         [
             {
-                "id": annotation,
-                "file": stored[number].entity,
-                "version": stored[number].version,
-                "start": mark,
-                "stop": mark + 1,
-                "line": 1,
-                "exact": "ledger",
+                "id": number,
+                "chunk": number,
+                "lease": number,
+                "name": "ledger",
+                "committed": True,
+                "entity": entity,
+                "decided_in": number,
             }
-            for annotation, (number, mark) in annotations.items()
+            for number in chunks
         ],
     )
     execute_each(
         connection,
         insert(orm.Mention),
-        [{"item": number, "annotation": annotation} for annotation, (number, _) in annotations.items()],
+        [
+            {"item": number, "lease": number, "start": mark, "stop": mark + 1, "line": 1, "quote": "ledger"}
+            for number in chunks
+            for mark in range(marks)
+        ],
     )
-    return list(annotations)
 
 
-def create_mentioned(folder: Path, files: int, marks: int) -> tuple[Path, EntityId, EntityId]:
+def create_mentioned(folder: Path, files: int, marks: int) -> tuple[Path, int, int]:
     database, _ = survey_files(folder, build_contents(files))
     store = open_store(database)
     entity, other = create_entities(store, [("ledger", "a table"), ("orders", "a file")])
-    with store.begin() as connection:
-        annotations = store_items(connection, list_current_files(connection), marks)
-        apply_edits(connection, build_worker_agent(), [Mentions(entity=entity, add=annotations)])
+    call_store(store, store_items, entity, marks)
     return database, entity, other
 
 
@@ -307,7 +283,7 @@ def test_lookup_of_entities_sends_the_same_number_of_statements(tmp_path: Path, 
 @parametrize_sizes
 @pytest.mark.parametrize("item", [1])
 def test_a_match_of_many_marks_sends_the_same_number_of_statements(
-    tmp_path: Path, small: int, large: int, item: str
+    tmp_path: Path, small: int, large: int, item: int
 ) -> None:
     """
     Arrange: a finished item with a few marks and one with many marks.

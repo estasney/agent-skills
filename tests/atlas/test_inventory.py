@@ -8,16 +8,13 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from agent_skills_mcp.atlas.ids import list_entities
-from agent_skills_mcp.atlas.places import find_source
-from agent_skills_mcp.atlas.records import StringValue
-from agent_skills_mcp.atlas.vocabulary import Start
 from fastmcp import Client
 from pydantic import JsonValue, ValidationError
 from sqlalchemy import Connection, select
 
-from agent_skills_mcp.atlas import log, orm, terms
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.git import GitMissing, GitRefused, find_listing
+from agent_skills_mcp.atlas.inventory import tags
 from agent_skills_mcp.atlas.inventory.listing import DatabaseLocation
 from agent_skills_mcp.atlas.mcp import tag_inventory
 from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Row, Tag
@@ -26,7 +23,7 @@ from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.models.base import UnknownHome
 
 from .files import create_location, run_git, write_files
-from .reads import Filed, list_statements, read_inventory, read_label, select_changes
+from .reads import Filed, list_changes, list_entities, read_inventory, read_label
 from .tools import build_environment_server, call_store, open_store, run_tool, survey_location
 
 
@@ -93,7 +90,7 @@ def build_tags(reasons: dict[str, Reason]) -> list[Tag]:
     return [Tag(entry=entry, reason=reason) for entry, reason in reasons.items()]
 
 
-def build_rows(reasons: dict[str, Reason | None]) -> list[Row]:
+def build_filed(reasons: dict[str, Reason | None]) -> list[Filed]:
     return [Filed(entry=entry, reason=reason) for entry, reason in reasons.items()]
 
 
@@ -109,11 +106,10 @@ def test_lists_every_file_sorted(tmp_path: Path, files: dict[str, str], expected
     """
     Arrange: a directory with files at the top and in subdirectories, outside any git repository.
     Act: survey the directory.
-    Assert: the listing has one row per file, as paths relative to the directory, in sorted order, each with no
-    reason yet.
+    Assert: the listing has one row per file, as paths relative to the directory, in sorted order.
     """
     database, repo = create_location(tmp_path, files)
-    assert survey_location(database, str(repo)).result == [Filed(entry=entry) for entry in expected]
+    assert survey_entries(database, repo) == expected
 
 
 @pytest.mark.parametrize(
@@ -406,7 +402,7 @@ def test_broken_git_file_inside_repository_refused(
         survey_location(database, str(repo / inner))
     assert refused.value.output
     assert refused.value.output == read_git_error(repo / inner)
-    assert len(call_store(open_store(database), select_changes)) == len(Start)
+    assert list_changes(database) == []
 
 
 @pytest.mark.parametrize("name", ["bare.git", "store"])
@@ -425,7 +421,7 @@ def test_bare_repository_refused(tmp_path: Path, name: str, inner: str) -> None:
         survey_location(database, str(bare / inner))
     assert refused.value.output
     assert refused.value.output == read_git_error(bare / inner)
-    assert len(call_store(open_store(database), select_changes)) == len(Start)
+    assert list_changes(database) == []
 
 
 @pytest.mark.parametrize(
@@ -646,7 +642,7 @@ def test_refused_repository_fails_without_fallback(
     with pytest.raises(GitRefused) as refused:
         survey_location(database, str(repo))
     assert message in describe_error(refused.value)
-    assert len(call_store(open_store(database), select_changes)) == len(Start)
+    assert list_changes(database) == []
 
 
 @pytest.mark.parametrize(
@@ -683,13 +679,13 @@ def test_location_may_be_a_file(tmp_path: Path, files: dict[str, str], location:
     """
     Arrange: a location that is a regular file, in some cases one that a .gitignore next to it would exclude.
     Act: survey the file.
-    Assert: the listing is the file itself as entry ".", it has no reason yet, and no ignore rule applies.
+    Assert: the listing is the file itself as entry ".", and no ignore rule applies.
     """
     database, repo = create_location(tmp_path, files)
 
     [row] = survey_location(database, str(repo / location)).result
 
-    assert row == Filed(entry=Path(location).relative_to(location).as_posix())
+    assert row == Row(entry=Path(location).relative_to(location).as_posix())
 
 
 @pytest.mark.parametrize(
@@ -726,7 +722,7 @@ def test_missing_location_refused(tmp_path: Path, files: dict[str, str], missing
     database, repo = create_location(tmp_path, files)
     with pytest.raises(FileNotFoundError):
         survey_location(database, str(repo / missing))
-    assert len(call_store(open_store(database), select_changes)) == len(Start)
+    assert list_changes(database) == []
 
 
 @pytest.mark.parametrize(
@@ -740,7 +736,7 @@ def test_whole_reply_stores_every_reason(tmp_path: Path, reasons: dict[str, Reas
     """
     Arrange: a surveyed directory.
     Act: tag every file in one call.
-    Assert: the call reports done, the source records its location, and each file has its reason.
+    Assert: the call reports done, and each file has its reason.
     """
     database, repo = create_location(tmp_path, build_contents(reasons))
     survey_location(database, str(repo))
@@ -748,13 +744,7 @@ def test_whole_reply_stores_every_reason(tmp_path: Path, reasons: dict[str, Reas
     checked = run_tool(database, tag_inventory, str(repo), build_tags(reasons))
 
     assert checked == Checked(done=True, missing=[], extra=[], repeated=[], unopened=[])
-    store = open_store(database)
-    source = call_store(store, find_source, repo.resolve())
-    assert source is not None
-    assert StringValue(value=repo.resolve().as_uri()) in [
-        each.value for each in call_store(store, list_statements, source) if each.property == Start.LOCATION
-    ]
-    assert read_inventory(database, repo) == sorted(build_rows(dict(reasons)), key=lambda row: row.entry)
+    assert read_inventory(database, repo) == sorted(build_filed(dict(reasons)), key=lambda row: row.entry)
 
 
 def parametrize_two_replies() -> pytest.MarkDecorator:
@@ -800,7 +790,7 @@ def test_a_second_reply_with_the_missing_files_completes_the_inventory(
     checked = run_tool(database, tag_inventory, str(repo), build_tags(rest))
 
     assert checked == Checked(done=True, missing=[], extra=[], repeated=[], unopened=[])
-    assert read_inventory(database, repo) == sorted(build_rows({**first, **rest}), key=lambda row: row.entry)
+    assert read_inventory(database, repo) == sorted(build_filed({**first, **rest}), key=lambda row: row.entry)
 
 
 @pytest.mark.parametrize(
@@ -820,7 +810,7 @@ def test_extra_named_and_not_stored(tmp_path: Path, listed: dict[str, Reason], g
     survey_location(database, str(repo))
     checked = run_tool(database, tag_inventory, str(repo), build_tags({**listed, **ghosts}))
     assert checked == Checked(done=True, missing=[], extra=sorted(ghosts), repeated=[], unopened=[])
-    assert read_inventory(database, repo) == build_rows(dict(listed))
+    assert read_inventory(database, repo) == build_filed(dict(listed))
 
 
 @pytest.mark.parametrize(
@@ -848,7 +838,7 @@ def test_already_filled_row_is_extra(
     run_tool(database, tag_inventory, str(repo), build_tags(earlier))
     checked = run_tool(database, tag_inventory, str(repo), [*build_tags(again), *build_tags(rest)])
     assert checked == Checked(done=True, missing=[], extra=sorted(again), repeated=[], unopened=[])
-    assert read_inventory(database, repo) == sorted(build_rows({**earlier, **rest}), key=lambda row: row.entry)
+    assert read_inventory(database, repo) == sorted(build_filed({**earlier, **rest}), key=lambda row: row.entry)
 
 
 @pytest.mark.parametrize(
@@ -879,7 +869,7 @@ def test_repeated_entry_not_stored_and_asked_again(
     survey_location(database, str(repo))
     checked = run_tool(database, tag_inventory, str(repo), [*repeated, *build_tags(rest)])
     assert checked == Checked(done=False, missing=[entry], extra=[], repeated=[entry], unopened=[])
-    assert read_inventory(database, repo) == sorted(build_rows({entry: None, **rest}), key=lambda row: row.entry)
+    assert read_inventory(database, repo) == sorted(build_filed({entry: None, **rest}), key=lambda row: row.entry)
 
 
 @pytest.mark.parametrize(
@@ -902,17 +892,13 @@ def test_locations_sit_side_by_side(
     for location, reasons in ((one, first), (two, second)):
         survey_location(database, str(location))
         run_tool(database, tag_inventory, str(location), build_tags(reasons))
-    assert read_inventory(database, one) == build_rows(dict(first))
-    assert read_inventory(database, two) == build_rows(dict(second))
+    assert read_inventory(database, one) == build_filed(dict(first))
+    assert read_inventory(database, two) == build_filed(dict(second))
 
 
-def read_labels(database: Path) -> dict[str, str]:
+def read_labels(database: Path) -> dict[int, str]:
     store = open_store(database)
-    return {
-        entity: label
-        for entity in call_store(store, list_entities)
-        if (label := call_store(store, read_label, entity)) is not None
-    }
+    return {entity: call_store(store, read_label, entity) for entity in call_store(store, list_entities)}
 
 
 def parametrize_second_surveys() -> pytest.MarkDecorator:
@@ -946,11 +932,11 @@ def test_second_survey_lists_new_files_and_keeps_tags(
     """
     database, repo = create_grown_location(tmp_path, reasons, added)
 
-    listed = survey_location(database, str(repo / spelling)).result
+    listed = survey_entries(database, repo / spelling)
 
-    assert listed == build_rows(dict.fromkeys(added))
+    assert listed == list(added)
     assert read_inventory(database, repo) == sorted(
-        build_rows({**reasons, **dict.fromkeys(added)}), key=lambda row: row.entry
+        build_filed({**reasons, **dict.fromkeys(added)}), key=lambda row: row.entry
     )
 
 
@@ -1125,7 +1111,7 @@ def test_tools_round_trip(
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     good = Tag(entry=entry, reason=reason).model_dump(mode="json")
     form, refused, checked = asyncio.run(run_round_trip(repo, [dict(good, reason=bad_reason)], [good]))
-    assert form == {form_key: [trim_value(Filed(entry=entry).model_dump(mode="json"))]}
+    assert form == {form_key: [Row(entry=entry).model_dump()]}
     assert refused
     assert checked == trim_value(Checked(done=True, missing=[], extra=[], repeated=[], unopened=[]).model_dump())
     assert read_inventory(database, repo) == [Filed(entry=entry, reason=reason)]
@@ -1178,8 +1164,7 @@ def test_interrupted_write_keeps_previous_store(
     later: dict[str, Reason],
 ) -> None:
     """
-    Arrange: a surveyed directory with some files tagged, and labels that fail to be written after the statements of the
-    same change.
+    Arrange: a surveyed directory with some files tagged, and a change log that fails after the reasons are written.
     Act: tag the other files in one call.
     Assert: the call raises, and the inventory is the same as before the call.
     """
@@ -1189,12 +1174,12 @@ def test_interrupted_write_keeps_previous_store(
     before = read_inventory(database, repo)
     reached: list[bool] = []
 
-    def fail(connection: Connection, _changes: object) -> None:
-        written = connection.scalars(select(orm.Current.property).where(orm.Current.property == Start.INVENTORY_REASON))
-        reached.append(len(written.all()) == len(earlier) + len(later))
+    def fail(connection: Connection, *_rest: object) -> None:
+        written = connection.scalars(select(orm.File.entity).where(orm.File.reason.is_not(None))).all()
+        reached.append(len(written) == len(earlier) + len(later))
         raise OSError
 
-    monkeypatch.setattr(log, terms.apply_term_changes.__name__, fail)
+    monkeypatch.setattr(tags, "append_changes", fail)
     with pytest.raises(OSError):
         run_tool(database, tag_inventory, str(repo), build_tags(later))
     monkeypatch.undo()
@@ -1259,4 +1244,4 @@ def test_a_tag_for_an_unknown_home_records_nothing(tmp_path: Path, name: str, lo
     with pytest.raises(UnknownHome):
         run_tool(database, tag_inventory, str(Path(location)), [])
 
-    assert len(call_store(open_store(database), select_changes)) == len(Start)
+    assert list_changes(database) == []

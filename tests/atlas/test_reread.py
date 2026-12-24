@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from sqlalchemy import Connection, select, update
+from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.errors import FileChanged
@@ -25,7 +25,7 @@ from .files import survey_files
 from .ranges import build_match, commit_once, finish_range, lease_every_range, lease_next_range, mark_once
 from .reads import find_inventoried, read_history
 from .tools import call_store, open_store, run_tool, survey_location
-from .writes import create_entity
+from .writes import create_entity, end_leases
 
 
 def survey_file(tmp_path: Path, name: str, data: bytes) -> tuple[Path, Path]:
@@ -43,11 +43,6 @@ def link_file(database: Path, file: Path, target: str) -> None:
     file.unlink()
     file.symlink_to(target)
     survey_location(database, str(file.parent))
-
-
-def end_leases(database: Path) -> None:
-    with open_store(database).begin() as connection:
-        connection.execute(update(orm.Lease).values(held_until=0))
 
 
 def list_lines(found: list[Mentioned]) -> list[int]:

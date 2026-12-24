@@ -7,11 +7,11 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from agent_skills_mcp.atlas.listing import record_listing
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas import opening
 from agent_skills_mcp.atlas.db import BrokenKey, build_engine, read_revision
+from agent_skills_mcp.atlas.inventory.survey import record_survey
 from agent_skills_mcp.atlas.mcp import count_ranges, get_mentions, search_entities
 from agent_skills_mcp.atlas.settings import DatabaseSettings
 
@@ -47,40 +47,38 @@ def parametrize_steps() -> pytest.MarkDecorator:
     return pytest.mark.parametrize("step", ["upgrade_tables", "check_foreign_keys"])
 
 
-@pytest.mark.parametrize(("listed", "closed"), [(["a.sql"], ["closed"])])
+@pytest.mark.parametrize("closed", ["closed"])
 @pytest.mark.parametrize(
     "recorded",
     [
         (
             "change",
-            "reference",
             "entity",
-            "counter",
+            "name",
+            "trigram",
+            "file",
+            "version",
             "chunk",
             "lease",
-            "stage_commit",
-            "annotation",
             "item",
             "mention",
-            "decision",
-            "listed_text",
-            "latest_listing",
+            "survey",
             "unopened",
         )
     ],
 )
 def test_an_update_keeps_every_row(
-    tmp_path: Path, release_revision: Release, listed: list[str], closed: list[str], recorded: tuple[str, ...]
+    tmp_path: Path, release_revision: Release, closed: str, recorded: tuple[str, ...]
 ) -> None:
     """
     Arrange: a database with resolved files and a path that a survey could not open, and a later version whose
-    revision makes the table of annotations again.
+    revision makes the table of mentions again.
     Act: open the database with the later version.
     Assert: it is at the later revision, and every table has the rows that it had.
     """
     database, location = fill_database(tmp_path)
     store = open_store(database)
-    call_store(store, record_listing, location, listed, closed)
+    call_store(store, record_survey, location, [location / closed])
     before = call_store(store, list_rows)
     release_revision()
 
@@ -91,10 +89,10 @@ def test_an_update_keeps_every_row(
     assert call_store(updated, list_rows) == before
 
 
-@pytest.mark.parametrize(("label", "table"), [("ledger", "annotation")])
+@pytest.mark.parametrize(("label", "table"), [("ledger", "mention")])
 def test_an_updated_database_answers(tmp_path: Path, release_revision: Release, label: str, table: str) -> None:
     """
-    Arrange: a database with resolved files, and a later version that makes the table of annotations again.
+    Arrange: a database with resolved files, and a later version that makes the table of mentions again.
     Act: get the mentions of an entity with the later version.
     Assert: they are the same as before, and the new table is STRICT.
     """
@@ -151,14 +149,14 @@ def test_a_database_opens_after_an_update_that_failed(
     assert call_store(store, read_revision) == "later"
 
 
-@pytest.mark.parametrize(("broken", "table"), [("DELETE FROM current", "current_reference")])
+@pytest.mark.parametrize(("broken", "table"), [("DELETE FROM lease", "mention")])
 def test_a_revision_that_breaks_a_key_is_taken_back(
     tmp_path: Path, release_revision: Release, broken: str, table: str
 ) -> None:
     """
-    Arrange: a database, and a later version whose revision removes the current statements and leaves their references.
+    Arrange: a database, and a later version whose revision removes the leases and leaves the rows that point at them.
     Act: open the database.
-    Assert: the error names the table that points at the statements, and every row is as before.
+    Assert: the error names the table that points at the leases, and every row is as before.
     """
     database, _ = fill_database(tmp_path)
     before = dump_database(database)

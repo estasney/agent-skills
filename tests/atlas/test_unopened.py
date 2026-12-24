@@ -10,7 +10,7 @@ from agent_skills_mcp.atlas.mcp import count_ranges, tag_inventory
 from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Tag
 
 from .files import run_git, write_files
-from .ranges import lease_every_range, lease_next_range
+from .ranges import lease_every_range
 from .reads import read_inventory, select_changes
 from .tools import call_store, call_tool, open_store, run_tool, survey_location
 

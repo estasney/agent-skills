@@ -212,7 +212,7 @@ def test_the_export_is_utf_8_in_every_output_encoding(
     Act: run the export command.
     Assert: it ends without an error, and the label is in the UTF-8 text.
     """
-    create_loose_entity(open_store(tmp_path / name), label, description, [])
+    create_loose_entity(open_store(tmp_path / name), label, description)
 
     done = run_export({**variables, variable: str(tmp_path / name)})
 

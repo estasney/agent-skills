@@ -139,7 +139,7 @@ async def call_atlas(settings: ServerSettings, tool: str, arguments: dict[str, s
 def build_settings(folder: Path, database: Path) -> ServerSettings:
     return ServerSettings(
         data_dir=folder / "data",
-        tool_groups=[ToolGroup.atlas],
+        tool_groups=frozenset({ToolGroup.atlas}),
         user_settings=UserSettings(atlas_database=str(database)),
     )
 
@@ -248,7 +248,7 @@ def test_a_server_without_git_says_that_git_is_missing(
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
-@pytest.mark.parametrize("step", ["write_stamp", "create_tables", "create_atlas"])
+@pytest.mark.parametrize("step", ["write_stamp", "create_tables", "get_default_base"])
 def test_an_interrupted_creation_can_be_run_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, step: str
 ) -> None:

@@ -19,6 +19,7 @@ from agent_skills_mcp.atlas.errors import (
     MarkOpen,
     RangeDone,
     Repeated,
+    ResolveClosed,
     Undecided,
     UnknownItem,
     UnknownMatch,
@@ -571,7 +572,7 @@ def test_a_done_range_takes_no_more_calls(tmp_path: Path, text: str, directive: 
     run_tool(database, commit_range, leased.range)
     run_tool(database, commit_range, leased.range)
 
-    with pytest.raises((MarkClosed, RangeDone)):
+    with pytest.raises((MarkClosed, RangeDone, ResolveClosed)):
         match call:
             case "mark":
                 run_tool(database, mark_range, leased.range, [directive])
