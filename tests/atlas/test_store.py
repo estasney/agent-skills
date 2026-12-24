@@ -147,12 +147,14 @@ def test_parallel_surveys_of_one_location_make_one_entity_per_path(
     tmp_path: Path, surveyed: dict[str, str], added: dict[str, str], processes: int, paths: list[str]
 ) -> None:
     """
-    Arrange: a location, surveyed before with some files, and then new files in it.
+    Arrange: a location with new files. It was surveyed before in the cases that have earlier files.
     Act: survey it from several processes at the same time.
     Assert: every survey lists every file, and the store has one entity for each path.
     """
     database, location = create_location(tmp_path, surveyed)
-    survey_location(database, str(location))
+    open_store(database)
+    if surveyed:
+        survey_location(database, str(location))
     write_files(location, added)
 
     with ProcessPoolExecutor(max_workers=processes, mp_context=multiprocessing.get_context("spawn")) as workers:
@@ -172,7 +174,6 @@ def draw_entries() -> st.SearchStrategy[str]:
 
 
 def write_tree(location: Path, files: dict[str, bytes]) -> dict[Path, bytes]:
-    """Write each file whose path is free. A path can already be a folder, or a file can stand above it."""
     written: dict[Path, bytes] = {}
     for name, data in files.items():
         path = location / name
