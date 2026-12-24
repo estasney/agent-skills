@@ -350,7 +350,7 @@ def test_parallel_edits_all_stay(
             "edit_entity",
             {"entity": "Q3"},
             [
-                '- arguments is {"entity": "Q3"}. An edit needs a label, a description or aliases. Use at '
+                "- label is null. An edit needs a label, a description or aliases. Use at "
                 "least one of label, description and aliases."
             ],
             id="edit-nothing",
@@ -359,7 +359,7 @@ def test_parallel_edits_all_stay(
             "edit_entity",
             {"entity": "Q3", "aliases": []},
             [
-                '- arguments is {"entity": "Q3", "aliases": []}. An edit needs a label, a description or '
+                "- label is null. An edit needs a label, a description or "
                 "aliases. Use at least one of label, description and aliases."
             ],
             id="edit-with-no-aliases",

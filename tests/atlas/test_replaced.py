@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.errors.extraction import FileMissing
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.inventory import git
 from agent_skills_mcp.atlas.models.changes import Body, KindChanged
 from agent_skills_mcp.atlas.models.entities import Found
@@ -464,8 +464,9 @@ def replace_held_file(base: Path, name: str, text: str, folder: dict[str, str]) 
 
 
 @parametrize_held_files()
+@pytest.mark.parametrize("said", ["is gone since"])
 def test_a_mark_is_refused_while_a_folder_is_in_the_place_of_the_file(
-    tmp_path: Path, name: str, text: str, folder: dict[str, str], directive: str
+    tmp_path: Path, name: str, text: str, folder: dict[str, str], directive: str, said: str
 ) -> None:
     """
     Arrange: a leased range of a file that is then replaced by a folder and surveyed.
@@ -474,7 +475,7 @@ def test_a_mark_is_refused_while_a_folder_is_in_the_place_of_the_file(
     """
     database, _, held = replace_held_file(tmp_path, name, text, folder)
 
-    with pytest.raises(FileMissing):
+    with pytest.raises(Refusal, match=said):
         run_tool(database, mark, held, [directive])
 
 

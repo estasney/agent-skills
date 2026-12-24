@@ -5,7 +5,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from agent_skills_mcp.atlas.errors.extraction import DirectiveRefused, EdgeSpace, MatchedTwice, Unmatched
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.extraction.directives import Position, find_position
 
 
@@ -60,10 +60,10 @@ def test_generated_directives_resolve_as_a_regular_expression_finds_them(
 
     try:
         result = find_position(text, build_directive(*terms))
-    except EdgeSpace:
-        assert edged, f"{terms} in {text!r} refused as white space"
-        return
-    except (Unmatched, MatchedTwice):
+    except Refusal as why:
+        assert edged == ("white space" in why.wrong), f"{terms} in {text!r} refused with {why.wrong!r}"
+        if edged:
+            return
         assert not edged, f"{terms} in {text!r} unmatched with white space at an edge"
         assert len(expected) != 1, f"{terms} in {text!r} unmatched but has {expected}"
         return
@@ -115,6 +115,7 @@ def test_examples_of_the_text_fragments_algorithm(text: str, sent: str, quote: s
     assert text[result.start : result.stop] == quote
 
 
+@pytest.mark.parametrize("said", ["It matches no text"])
 @pytest.mark.parametrize(
     ("text", "sent"),
     [
@@ -124,13 +125,13 @@ def test_examples_of_the_text_fragments_algorithm(text: str, sent: str, quote: s
         pytest.param("The quick brown fox jumped", "text=quick,null", id="end-not-in-the-text"),
     ],
 )
-def test_examples_the_text_fragments_algorithm_does_not_match(text: str, sent: str) -> None:
+def test_examples_the_text_fragments_algorithm_does_not_match(text: str, sent: str, said: str) -> None:
     """
     Arrange: a text and a directive that the web platform tests for text fragments expect not to match.
     Act: resolve the directive.
     Assert: it is refused as unmatched.
     """
-    with pytest.raises(Unmatched):
+    with pytest.raises(Refusal, match=said):
         find_position(text, sent)
 
 
@@ -163,10 +164,11 @@ def test_a_character_the_standard_does_not_allow_must_be_percent_encoded(each: s
     Act: resolve the directive.
     Assert: it is refused, and the refusal names the character.
     """
-    with pytest.raises(DirectiveRefused, match=re.escape(repr(each))):
+    with pytest.raises(Refusal, match=re.escape(repr(each))):
         find_position(f"a{each}b", f"text=a{each}b")
 
 
+@pytest.mark.parametrize("said", ["begins or ends with white space"])
 @pytest.mark.parametrize(
     ("text", "sent"),
     [
@@ -176,13 +178,13 @@ def test_a_character_the_standard_does_not_allow_must_be_percent_encoded(each: s
         pytest.param("a \tb", "text=%20,%09", id="white-space-start-and-end"),
     ],
 )
-def test_a_span_with_white_space_at_an_edge_is_refused(text: str, sent: str) -> None:
+def test_a_span_with_white_space_at_an_edge_is_refused(text: str, sent: str, said: str) -> None:
     """
     Arrange: a text and a directive whose span begins or ends with white space.
     Act: resolve the directive.
     Assert: it is refused for the white space, before any count of matches.
     """
-    with pytest.raises(EdgeSpace):
+    with pytest.raises(Refusal, match=said):
         find_position(text, sent)
 
 

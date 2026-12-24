@@ -7,7 +7,6 @@ from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.entities import search
-from agent_skills_mcp.atlas.inventory.listing import resolve_location
 from agent_skills_mcp.atlas.models.changes import Agent, Body
 from agent_skills_mcp.atlas.models.entities import Candidate
 from agent_skills_mcp.atlas.models.inventory import Kind, Reason
@@ -125,7 +124,7 @@ def select_inventory(connection: Connection, location: Path) -> list[Filed]:
 
 
 def read_inventory(database: Path, location: Path) -> list[Filed]:
-    return call_store(open_store(database), select_inventory, resolve_location(location))
+    return call_store(open_store(database), select_inventory, location.expanduser().resolve())
 
 
 def search_candidates(connection: Connection, name: str, settings: Settings) -> list[Candidate]:

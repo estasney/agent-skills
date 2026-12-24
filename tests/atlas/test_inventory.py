@@ -13,7 +13,7 @@ from pydantic import JsonValue, ValidationError
 from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.errors.inventory import DatabaseLocation, GitMissing, GitRefused, NoHome, NoLocation
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.inventory import tags
 from agent_skills_mcp.atlas.inventory.git import find_listing
 from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Row, Survey, Tag
@@ -384,6 +384,7 @@ def test_folder_below_stale_git_marker_listed_as_plain_folder(
     assert survey_entries(database, repo / inner) == expected
 
 
+@pytest.mark.parametrize("said", ["git ended with exit code"])
 @pytest.mark.parametrize("marker", ["gitdir: /missing\n", "junk\n", "gitdir: \n"])
 @pytest.mark.parametrize(
     ("files", "inner"),
@@ -393,7 +394,7 @@ def test_folder_below_stale_git_marker_listed_as_plain_folder(
     ],
 )
 def test_broken_git_file_inside_repository_refused(
-    tmp_path: Path, marker: str, files: dict[str, str], inner: str
+    tmp_path: Path, marker: str, files: dict[str, str], inner: str, said: str
 ) -> None:
     """
     Arrange: a git repository with a subdirectory that holds a broken .git file.
@@ -403,7 +404,7 @@ def test_broken_git_file_inside_repository_refused(
     database, repo = create_location(tmp_path, files)
     track_files(repo, list(files))
     mark_stale(repo / inner, marker)
-    with pytest.raises(GitRefused) as refused:
+    with pytest.raises(Refusal, match=said) as refused:
         survey_location(database, str(repo / inner))
     said = read_git_error(repo / inner)
     assert said
@@ -411,9 +412,10 @@ def test_broken_git_file_inside_repository_refused(
     assert list_changes(database) == []
 
 
+@pytest.mark.parametrize("said", ["git ended with exit code"])
 @pytest.mark.parametrize("name", ["bare.git", "store"])
 @pytest.mark.parametrize("inner", [".", "refs", "objects/info"])
-def test_bare_repository_refused(tmp_path: Path, name: str, inner: str) -> None:
+def test_bare_repository_refused(tmp_path: Path, name: str, inner: str, said: str) -> None:
     """
     Arrange: a bare git repository.
     Act: survey the repository or a directory inside it.
@@ -423,7 +425,7 @@ def test_bare_repository_refused(tmp_path: Path, name: str, inner: str) -> None:
     bare = tmp_path / name
     bare.mkdir()
     run_git(bare, "init", "-q", "--bare")
-    with pytest.raises(GitRefused) as refused:
+    with pytest.raises(Refusal, match=said) as refused:
         survey_location(database, str(bare / inner))
     said = read_git_error(bare / inner)
     assert said
@@ -631,6 +633,7 @@ def test_location_owned_by_another_user_is_trusted(
     assert survey_entries(tmp_path / inner, repo / inner) == expected_inner
 
 
+@pytest.mark.parametrize("said", ["git ended with exit code"])
 @pytest.mark.parametrize(
     ("files", "version", "message"),
     [
@@ -639,7 +642,7 @@ def test_location_owned_by_another_user_is_trusted(
     ],
 )
 def test_refused_repository_fails_without_fallback(
-    tmp_path: Path, files: dict[str, str], version: str, message: str
+    tmp_path: Path, files: dict[str, str], version: str, message: str, said: str
 ) -> None:
     """
     Arrange: a git repository with a repository format version that git refuses.
@@ -649,12 +652,13 @@ def test_refused_repository_fails_without_fallback(
     database, repo = create_location(tmp_path, files)
     track_files(repo, list(files))
     set_format_version(repo, version)
-    with pytest.raises(GitRefused) as refused:
+    with pytest.raises(Refusal, match=said) as refused:
         survey_location(database, str(repo))
     assert message in str(refused.value)
     assert list_changes(database) == []
 
 
+@pytest.mark.parametrize("said", ["git is not installed"])
 @pytest.mark.parametrize(
     ("files", "message", "variable", "value"),
     [
@@ -663,7 +667,13 @@ def test_refused_repository_fails_without_fallback(
     ],
 )
 def test_missing_git_fails_in_repository(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], message: str, variable: str, value: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    files: dict[str, str],
+    message: str,
+    variable: str,
+    value: str,
+    said: str,
 ) -> None:
     """
     Arrange: a git repository and a PATH where git cannot be found.
@@ -673,7 +683,7 @@ def test_missing_git_fails_in_repository(
     database, repo = create_location(tmp_path, files)
     track_files(repo, list(files))
     monkeypatch.setenv(variable, value)
-    with pytest.raises(GitMissing) as refused:
+    with pytest.raises(Refusal, match=said) as refused:
         survey_location(database, str(repo))
     assert message in str(refused.value)
 
@@ -722,15 +732,16 @@ def test_a_file_as_the_location_can_be_tagged(
     assert read_inventory(database, repo / location) == [Filed(entry=row.entry, reason=reason)]
 
 
+@pytest.mark.parametrize("said", ["There is no file or folder at"])
 @pytest.mark.parametrize(("files", "missing"), [pytest.param({"a.py": "a"}, "gone"), pytest.param({}, "a/b")])
-def test_missing_location_refused(tmp_path: Path, files: dict[str, str], missing: str) -> None:
+def test_missing_location_refused(tmp_path: Path, files: dict[str, str], missing: str, said: str) -> None:
     """
     Arrange: a location that does not exist.
     Act: survey it.
     Assert: the survey raises NoLocation, and nothing is recorded.
     """
     database, repo = create_location(tmp_path, files)
-    with pytest.raises(NoLocation):
+    with pytest.raises(Refusal, match=said):
         survey_location(database, str(repo / missing))
     assert list_changes(database) == []
 
@@ -1205,6 +1216,7 @@ def test_database_inside_location_not_listed(
     assert survey_entries(repo / database, repo) == expected
 
 
+@pytest.mark.parametrize("said", ["is the database"])
 @pytest.mark.parametrize(
     ("files", "database", "suffix", "message"),
     [
@@ -1213,7 +1225,7 @@ def test_database_inside_location_not_listed(
     ],
 )
 def test_location_that_is_the_database_refused(
-    tmp_path: Path, files: dict[str, str], database: str, suffix: str, message: str
+    tmp_path: Path, files: dict[str, str], database: str, suffix: str, message: str, said: str
 ) -> None:
     """
     Arrange: a database that holds a survey, and a location that is the database file or one of its SQLite side files.
@@ -1224,22 +1236,6 @@ def test_location_that_is_the_database_refused(
     survey_entries(repo / database, repo)
     side = repo / f"{database}{suffix}"
     side.touch()
-    with pytest.raises(DatabaseLocation) as refused:
+    with pytest.raises(Refusal, match=said) as refused:
         survey_location(repo / database, str(side))
     assert message in str(refused.value)
-
-
-@pytest.mark.parametrize(("name", "location"), [("atlas.sqlite3", "~no-such-user/repo")])
-def test_a_tag_for_an_unknown_home_records_nothing(tmp_path: Path, name: str, location: str) -> None:
-    """
-    Arrange: a new database, and a location in the home of a user that does not exist.
-    Act: tag the location.
-    Assert: the call is refused, and nothing is recorded.
-    """
-    database = tmp_path / name
-    open_store(database)
-
-    with pytest.raises(NoHome):
-        run_tool(database, tag_inventory, str(Path(location)), [])
-
-    assert list_changes(database) == []

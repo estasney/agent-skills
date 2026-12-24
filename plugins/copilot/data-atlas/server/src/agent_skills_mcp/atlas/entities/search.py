@@ -1,7 +1,7 @@
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import Connection, NotNullable, Row, Select, column, select
+from sqlalchemy import Connection, NotNullable, Row, Select, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.entities.names import (
@@ -11,12 +11,12 @@ from agent_skills_mcp.atlas.entities.names import (
     split_trigrams,
     split_words,
 )
-from agent_skills_mcp.atlas.errors.entities import UnknownEntity
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.entities import Candidate, Found, Hit, Mentioned
-from agent_skills_mcp.atlas.queries.entities import select_findable_names
+from agent_skills_mcp.atlas.models.ids import Letter
+from agent_skills_mcp.atlas.queries.names import Sought, select_candidates, select_hits
 from agent_skills_mcp.atlas.queries.places import join_places
 from agent_skills_mcp.atlas.queries.sets import build_set
-from agent_skills_mcp.atlas.queries.trigrams import build_similar_select
 from agent_skills_mcp.atlas.settings import Settings
 
 
@@ -26,76 +26,49 @@ class Terms:
     description: str
     aliases: list[str]
 
-    def list_names(self) -> list[str]:
-        return [self.label, *self.aliases]
-
 
 def search_names(connection: Connection, settings: Settings, name: str) -> list[Hit]:
-    key = normalize(name)
-    exact = list(
-        dict.fromkeys(
-            entity
-            for entity, _ in connection.execute(
-                select_findable_names().where(orm.Name.key == key).order_by(orm.Name.entity)
-            )
-        )
-    )
-    similar = {} if exact else find_similar(connection, settings, name)
-    terms = read_terms(connection, [*exact, *similar])
-    matches = {
-        **{entity: next(each for each in terms[entity].list_names() if normalize(each) == key) for entity in exact},
-        **{
-            entity: next(each for each in terms[entity].list_names() if normalize_words(each) == words)
-            for entity, words in similar.items()
-        },
-    }
     return [
-        Hit(id=entity, label=terms[entity].label, description=terms[entity].description, match=match)
-        for entity, match in matches.items()
+        Hit(id=entity, label=label, description=description, match=match)
+        for _, entity, label, description, match in find_names(connection, settings, select_hits(), [name])
     ]
 
 
 def find_candidates(connection: Connection, settings: Settings, names: Collection[str]) -> dict[str, list[Candidate]]:
-    similar = {name: find_similar(connection, settings, name) for name in names}
-    terms = read_terms(connection, {entity for found in similar.values() for entity in found})
-    return {
-        name: [
-            Candidate(id=entity, label=terms[entity].label, description=terms[entity].description) for entity in found
-        ]
-        for name, found in similar.items()
-    }
-
-
-def find_similar(connection: Connection, settings: Settings, name: str) -> dict[int, str]:
-    found: dict[int, str] = {}
-    for names in build_similar_selects(name, settings.trigram_threshold):
-        for entity, words in connection.execute(names):
-            found.setdefault(entity, words)
-            if len(found) == settings.candidate_limit:
-                return found
+    found: dict[str, list[Candidate]] = {name: [] for name in names}
+    for name, entity, label, description, _ in find_names(connection, settings, select_candidates(), names):
+        found[name].append(Candidate(id=entity, label=label, description=description))
     return found
 
 
-def build_similar_selects(name: str, threshold: float) -> list[Select[int, str]]:
+def find_names(
+    connection: Connection, settings: Settings, first_names: Select[str, int, str, str, str], names: Collection[str]
+) -> Sequence[Row[str, int, str, str, str]]:
+    return connection.execute(
+        first_names,
+        {
+            "sought": [describe_sought(name) for name in names],
+            "threshold": settings.trigram_threshold,
+            "limit": settings.candidate_limit,
+        },
+    ).all()
+
+
+def describe_sought(name: str) -> Sought:
     words = normalize_words(name)
     stems = split_words(name)
-    parts = [each for each in stems if len(each) >= 3]
-    return [
-        select_findable_names().where(orm.Name.words == words).order_by(orm.Name.entity),
-        *([build_match_select(orm.NameWords, stems)] if stems else []),
-        *([build_match_select(orm.NameGrams, parts)] if parts else []),
-        build_similar_select(split_trigrams(words), threshold),
-    ]
-
-
-def build_match_select(table: type[orm.NameWords | orm.NameGrams], words: Sequence[str]) -> Select[int, str]:
-    wanted = " OR ".join(f'"{word}"' for word in words)
-    return (
-        select_findable_names()
-        .join(table, table.rowid == orm.Name.id)
-        .where(column(table.__tablename__).op("MATCH")(wanted))
-        .order_by(table.rank, orm.Name.id)
+    return Sought(
+        name=name,
+        key=normalize(name),
+        words=words,
+        stems=quote_words(stems),
+        parts=quote_words([each for each in stems if len(each) >= 3]),
+        grams=sorted(split_trigrams(words)),
     )
+
+
+def quote_words(words: Sequence[str]) -> str | None:
+    return " OR ".join(f'"{word}"' for word in words) or None
 
 
 def read_terms(connection: Connection, entities: Collection[int]) -> dict[int, Terms]:
@@ -162,5 +135,9 @@ def require_known(connection: Connection, entities: Sequence[int]) -> dict[int, 
     targets = find_targets(connection, entities)
     for entity in entities:
         if entity not in targets:
-            raise UnknownEntity(entity)
+            raise Refusal(
+                "entities",
+                f"{Letter.ENTITY.format_id(entity)} is not an entity in the database",
+                "ids of entities in the database, such as Q12",
+            )
     return targets

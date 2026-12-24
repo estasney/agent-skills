@@ -6,9 +6,9 @@ from sqlalchemy import Connection, NotNullable, or_, select, update
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.entities.history import append_changes
 from agent_skills_mcp.atlas.entities.names import find_targets
-from agent_skills_mcp.atlas.errors.base import ArgumentRefused, ListRefused
-from agent_skills_mcp.atlas.errors.entities import FileMerged, SameEntity, UnknownTarget
+from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
 from agent_skills_mcp.atlas.models.changes import Absorbed, Agent
+from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.queries.sets import build_set
 
 
@@ -26,19 +26,32 @@ def require_targets(connection: Connection, entities: Sequence[int]) -> set[int]
             {"targets": list(targets.values())},
         )
     )
-    refusals: dict[int, ArgumentRefused] = {}
+    refusals: dict[int, Refusal] = {}
     for index, entity in enumerate(entities):
         if entity not in targets:
-            refusals[index] = UnknownTarget("entities", entity)
+            refusals[index] = Refusal(
+                "entities",
+                f"{Letter.ENTITY.format_id(entity)} is not an entity in the database",
+                "the id of an entity such as a result of search_entities",
+            )
         elif targets[entity] in files:
-            refusals[index] = FileMerged(targets[entity])
+            refusals[index] = Refusal(
+                "entities",
+                f"{Letter.ENTITY.format_id(targets[entity])} is a file or directory in the inventory "
+                "and cannot be merged. A merge says that entities are the same thing. "
+                "A link from a thing to the file that defines it is not supported",
+                "the id of an entity that is not a file or directory in the inventory",
+            )
     if refusals:
-        raise ListRefused(refusals)
-    match set(targets.values()):
-        case found if len(found) == 1:
-            raise SameEntity(*found)
-        case found:
-            return found
+        raise ItemsRefused(refusals)
+    found = set(targets.values())
+    if len(found) == 1:
+        raise Refusal(
+            "entities",
+            f"Every id in the list leads to {Letter.ENTITY.format_id(min(found))}",
+            "ids of different entities",
+        )
+    return found
 
 
 def absorb_entities(connection: Connection, agent: Agent, kept: int, gone: Collection[int], now: datetime) -> None:

@@ -110,7 +110,7 @@ Read `server.py` first. It adds the tools to the server.
 | [models/](models) | what a tool takes and gives |
 | [orm/](orm) | the tables |
 | [database/](database) | the engine and the migrations |
-| [errors/](errors) | what can go wrong and what is accepted |
+| [errors.py](errors.py) | the refusal that a caller can correct |
 | [export/](export) | the RDF graph and its command |
 
 ## Tests

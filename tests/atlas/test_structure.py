@@ -264,7 +264,8 @@ def test_the_database_refuses_an_id_that_does_not_exist(
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
 @pytest.mark.parametrize(
-    "expected", [{"PRAGMA foreign_keys": 1, "PRAGMA journal_mode": "wal", "PRAGMA synchronous": 1, "PRAGMA busy_timeout": 60000}]
+    "expected",
+    [{"PRAGMA foreign_keys": 1, "PRAGMA journal_mode": "wal", "PRAGMA synchronous": 1, "PRAGMA busy_timeout": 60000}],
 )
 def test_the_connection_of_an_engine_has_the_pragmas(tmp_path: Path, name: str, expected: dict[str, object]) -> None:
     """

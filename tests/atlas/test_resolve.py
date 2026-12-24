@@ -12,18 +12,7 @@ from sqlalchemy import Connection, select
 from time_machine import Traveller
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.errors.base import ListRefused
-from agent_skills_mcp.atlas.errors.extraction import (
-    EntityExists,
-    MarkClosed,
-    MarkOpen,
-    RangeDone,
-    Repeated,
-    ResolveClosed,
-    Undecided,
-    UnknownItem,
-    UnknownMatch,
-)
+from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
 from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.export.terms import Spaces
 from agent_skills_mcp.atlas.models.changes import Agent, build_worker_agent
@@ -45,10 +34,6 @@ def mark_text(tmp_path: Path, text: str, directives: list[str]) -> tuple[Path, L
     found = [each.id for each in run_tool(database, mark, leased.range, directives).result]
     run_tool(database, commit, leased.range)
     return database, leased, found
-
-
-def list_refusal_types(refused: ListRefused) -> dict[int, type[Exception]]:
-    return {index: type(why) for index, why in refused.refusals.items()}
 
 
 def read_mentions(database: Path, entity: int) -> list[str]:
@@ -131,11 +116,12 @@ def test_a_range_waiting_for_resolve_is_leased_before_new_marking(
     assert (result.stage, result.text) == (Stage.RESOLVE, leased.text)
 
 
+@pytest.mark.parametrize("said", ["Commit it before you resolve"])
 @pytest.mark.parametrize(("text", "directive"), [("alpha beta\n", "text=alpha")])
 @pytest.mark.parametrize(("label", "description"), [("alpha", "the first letter")])
 @pytest.mark.parametrize("file", ["f.txt"])
 def test_resolve_before_the_mark_commit_is_refused(
-    tmp_path: Path, text: str, directive: str, label: str, description: str, file: str
+    tmp_path: Path, text: str, directive: str, label: str, description: str, file: str, said: str
 ) -> None:
     """
     Arrange: a leased range with a mark, not committed.
@@ -146,7 +132,7 @@ def test_resolve_before_the_mark_commit_is_refused(
     leased = lease_next_range(database)
     [item] = run_tool(database, mark, leased.range, [directive]).result
 
-    with pytest.raises(MarkOpen):
+    with pytest.raises(Refusal, match=said):
         run_tool(database, resolve, leased.range, [build_create(item.id, label, description)])
 
 
@@ -224,10 +210,12 @@ def test_a_create_like_an_existing_entity_is_refused_with_its_id(
     database, leased, [item] = mark_text(tmp_path, text, [directive])
     entity = create_entity(open_store(database), label, description, [])
 
-    with pytest.raises(ListRefused) as refused:
+    with pytest.raises(ItemsRefused) as refused:
         run_tool(database, resolve, leased.range, [build_create(item, sent, description)])
 
-    assert [each.wrong for each in refused.value.refusals.values()] == [EntityExists(entity).wrong]
+    assert [each.wrong for each in refused.value.refusals.values()] == [
+        f"{Letter.ENTITY.format_id(entity)} already has this label and description"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -507,10 +495,11 @@ def test_the_same_decision_again_adds_only_the_decision(
     assert count_changes(database, entity) == 1 + times
 
 
+@pytest.mark.parametrize("said", ["has no decision for"])
 @pytest.mark.parametrize(("text", "directives"), [("alpha beta\n", ["text=alpha", "text=beta"])])
 @pytest.mark.parametrize(("label", "description"), [("alpha", "the first letter")])
 def test_commit_is_refused_while_an_item_is_undecided(
-    tmp_path: Path, text: str, directives: list[str], label: str, description: str
+    tmp_path: Path, text: str, directives: list[str], label: str, description: str, said: str
 ) -> None:
     """
     Arrange: a range at stage resolve with two items, one decided.
@@ -520,10 +509,10 @@ def test_commit_is_refused_while_an_item_is_undecided(
     database, leased, [first, second] = mark_text(tmp_path, text, directives)
     run_tool(database, resolve, leased.range, [build_create(first, label, description)])
 
-    with pytest.raises(Undecided) as refused:
+    with pytest.raises(Refusal, match=said) as refused:
         run_tool(database, commit, leased.range)
 
-    assert refused.value.wrong == Undecided(leased.range, [second]).wrong
+    assert refused.value.wrong.startswith(f"This lease has no decision for {Letter.ITEM.format_id(second)} ")
 
 
 @pytest.mark.parametrize(("text", "directives"), [("alpha beta\n", ["text=alpha", "text=beta"]), ("blank\n", [])])
@@ -555,8 +544,10 @@ def test_commit_after_every_decision_finishes_the_range(
 
 @pytest.mark.parametrize(("text", "directive"), [("alpha beta\n", "text=alpha")])
 @pytest.mark.parametrize("call", ["mark", "resolve", "commit"])
-@pytest.mark.parametrize("file", ["f.txt"])
-def test_a_done_range_takes_no_more_calls(tmp_path: Path, text: str, directive: str, call: str, file: str) -> None:
+@pytest.mark.parametrize(("file", "said"), [("f.txt", "committed")])
+def test_a_done_range_takes_no_more_calls(
+    tmp_path: Path, text: str, directive: str, call: str, file: str, said: str
+) -> None:
     """
     Arrange: a range whose mark and resolve stages are committed.
     Act: mark, resolve or commit it again.
@@ -567,7 +558,7 @@ def test_a_done_range_takes_no_more_calls(tmp_path: Path, text: str, directive: 
     run_tool(database, commit, leased.range)
     run_tool(database, commit, leased.range)
 
-    with pytest.raises((MarkClosed, RangeDone, ResolveClosed)):
+    with pytest.raises(Refusal, match=said):
         match call:
             case "mark":
                 run_tool(database, mark, leased.range, [directive])
@@ -577,11 +568,12 @@ def test_a_done_range_takes_no_more_calls(tmp_path: Path, text: str, directive: 
                 run_tool(database, commit, leased.range)
 
 
+@pytest.mark.parametrize("said", ["has no decision for"])
 @pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
 @pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
 @pytest.mark.parametrize("later", [10_000.0])
 def test_a_lease_that_ends_before_commit_keeps_its_work_and_the_next_worker_decides_again(
-    tmp_path: Path, clock: Traveller, text: str, directive: str, label: str, description: str, later: float
+    tmp_path: Path, clock: Traveller, text: str, directive: str, label: str, description: str, later: float, said: str
 ) -> None:
     """
     Arrange: a range at stage resolve whose item got an entity, and the lease ended before the commit.
@@ -593,7 +585,7 @@ def test_a_lease_that_ends_before_commit_keeps_its_work_and_the_next_worker_deci
     clock.shift(timedelta(seconds=later))
     again = lease_next_range(database)
 
-    with pytest.raises(Undecided):
+    with pytest.raises(Refusal, match=said):
         run_tool(database, commit, again.range)
 
     assert [each.id for each in again.items] == [item]
@@ -603,10 +595,10 @@ def test_a_lease_that_ends_before_commit_keeps_its_work_and_the_next_worker_deci
 @pytest.mark.parametrize(("text", "directives"), [("alpha beta\n", ["text=alpha", "text=beta"])])
 @pytest.mark.parametrize(("label", "description"), [("alpha", "the first letter")])
 @pytest.mark.parametrize(
-    ("bad", "error"),
+    ("bad", "said"),
     [
-        pytest.param({"item": "M99", "entity": "Q1"}, UnknownItem, id="unknown-item"),
-        pytest.param({"item": "M2", "entity": "Q99"}, UnknownMatch, id="unknown-entity"),
+        pytest.param({"item": "M99", "entity": "Q1"}, "M99 is not an item of", id="unknown-item"),
+        pytest.param({"item": "M2", "entity": "Q99"}, "Q99 is not an entity in the database", id="unknown-entity"),
     ],
 )
 def test_one_bad_decision_refuses_the_whole_call(
@@ -616,7 +608,7 @@ def test_one_bad_decision_refuses_the_whole_call(
     label: str,
     description: str,
     bad: dict[str, str],
-    error: type[Exception],
+    said: str,
 ) -> None:
     """
     Arrange: a range at stage resolve with two items.
@@ -625,7 +617,7 @@ def test_one_bad_decision_refuses_the_whole_call(
     """
     database, leased, [first, _] = mark_text(tmp_path, text, directives)
 
-    with pytest.raises(ListRefused) as refused:
+    with pytest.raises(ItemsRefused) as refused:
         run_tool(
             database,
             resolve,
@@ -633,7 +625,8 @@ def test_one_bad_decision_refuses_the_whole_call(
             [build_create(first, label, description), Matched.model_validate({"match": bad})],
         )
 
-    assert list_refusal_types(refused.value) == {1: error}
+    assert list(refused.value.refusals) == [1]
+    assert refused.value.refusals[1].wrong.startswith(said)
     assert find_labelled(database, label) == []
 
 
@@ -650,10 +643,10 @@ def test_two_decisions_on_one_item_in_a_call_are_refused(
     """
     database, leased, [item] = mark_text(tmp_path, text, [directive])
 
-    with pytest.raises(ListRefused) as refused:
+    with pytest.raises(ItemsRefused) as refused:
         run_tool(database, resolve, leased.range, [build_create(item, label, description), build_match(item, entity)])
 
-    assert list_refusal_types(refused.value) == {0: Repeated, 1: Repeated}
+    assert sorted(refused.value.refusals) == [0, 1]
 
 
 @pytest.mark.parametrize(("text", "directive"), [("see the ledger\n", "text=ledger")])
@@ -714,15 +707,12 @@ def build_decisions(found: list[Item], description: str, existing: dict[str, int
     ]
 
 
-def list_duplicates(refused: ListRefused) -> dict[int, int]:
-    entities: dict[int, int] = {}
-    for index, why in refused.refusals.items():
-        match why:
-            case EntityExists(wrong=wrong):
-                entities[index] = Letter.ENTITY.parse_id(wrong.split()[0])
-            case _:
-                pass
-    return entities
+def list_duplicates(refused: ItemsRefused) -> dict[int, int]:
+    return {
+        index: Letter.ENTITY.parse_id(why.wrong.split()[0])
+        for index, why in refused.refusals.items()
+        if why.wrong.endswith("already has this label and description")
+    }
 
 
 def run_worker(database: Path, names: list[str], description: str) -> list[str]:
@@ -738,7 +728,7 @@ def run_worker(database: Path, names: list[str], description: str) -> list[str]:
             try:
                 run_tool(database, resolve, leased.range, sent)
                 break
-            except ListRefused as refused:
+            except ItemsRefused as refused:
                 existing |= {found[index].quotes[0]: entity for index, entity in list_duplicates(refused).items()}
         run_tool(database, commit, leased.range)
         done.append(leased.text)

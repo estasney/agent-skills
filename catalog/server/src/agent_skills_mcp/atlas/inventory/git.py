@@ -4,8 +4,7 @@ import tempfile
 from itertools import takewhile
 from pathlib import Path
 
-from agent_skills_mcp.atlas.errors.inventory import GitMissing, GitRefused
-from agent_skills_mcp.atlas.inventory.disk import find_disk_paths
+from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.base import Closed
 
 
@@ -40,7 +39,9 @@ def run_git(location: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
             },
         )
     except FileNotFoundError as missing:
-        raise GitMissing(location) from missing
+        raise Refusal(
+            "location", f"git is not installed, so {location} cannot be listed", "a folder that git can read"
+        ) from missing
 
 
 def read_git_output(location: Path, *args: str) -> bytes:
@@ -48,7 +49,11 @@ def read_git_output(location: Path, *args: str) -> bytes:
         case subprocess.CompletedProcess(returncode=0, stdout=out):
             return out
         case done:
-            raise GitRefused(location, done.returncode, done.stderr.decode().strip())
+            raise Refusal(
+                "location",
+                f"git ended with exit code {done.returncode} for {location} and wrote {done.stderr.decode().strip()}",
+                "a folder that git can read",
+            )
 
 
 def list_folders_on_device(location: Path) -> list[Path]:
@@ -73,8 +78,7 @@ def read_names(location: Path, *args: str) -> list[str]:
 
 
 def find_top(location: Path) -> Path:
-    top = Path(read_git_output(location, "rev-parse", "--show-toplevel").decode().removesuffix("\n"))
-    return find_disk_paths([top])[top]
+    return Path(read_git_output(location, "rev-parse", "--show-toplevel").decode().removesuffix("\n"))
 
 
 def read_listing(location: Path, top: Path, searched: list[Path], *options: str) -> Listing:
