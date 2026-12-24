@@ -81,7 +81,6 @@ def read_aliases(settings: Settings, entity: int) -> list[str]:
             return held
 
 
-@pytest.mark.parametrize("lister", ["find_listing"])
 @pytest.mark.parametrize(
     ("files", "ignored", "expected", "blocked", "limit"),
     [
@@ -93,7 +92,6 @@ def read_aliases(settings: Settings, entity: int) -> list[str]:
 def test_an_older_listing_never_replaces_a_newer_one(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    lister: str,
     files: dict[str, str],
     ignored: dict[str, str],
     expected: list[str],
@@ -116,7 +114,7 @@ def test_an_older_listing_never_replaces_a_newer_one(
             assert released.wait(limit)
         return found
 
-    monkeypatch.setattr(git, lister, hold_listing)
+    monkeypatch.setattr(git, "find_listing", hold_listing)
     with ThreadPoolExecutor() as running:
         first = running.submit(partial(run_tool, settings, list_inventory), str(repo))
         try:

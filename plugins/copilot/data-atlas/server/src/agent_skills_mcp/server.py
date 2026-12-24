@@ -41,7 +41,8 @@ def build_server(settings: ServerSettings) -> FastMCP:
                 from agent_skills_mcp.atlas.server import build_atlas_server
                 from agent_skills_mcp.atlas.settings import build_settings
 
-                mcp.mount(build_atlas_server(build_settings(settings, user_settings)), namespace="atlas")
+                database = settings.find_atlas_database(user_settings)
+                mcp.mount(build_atlas_server(build_settings(database, user_settings)), namespace="atlas")
             case ToolGroup.handoffs:
                 add_tools(HANDOFF_TOOLS)
             case ToolGroup.vexicon:

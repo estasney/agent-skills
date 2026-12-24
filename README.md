@@ -68,4 +68,4 @@ atlas_lease_seconds: 600  # how long a range stays held after each successful ca
 atlas_trigram_threshold: 0.3  # lowest similarity for a similar name in search
 ```
 
-The `get_settings` tool shows the values in use and, where the server reads it, the file's path.
+The `get_settings` tool shows the settings and, where the server reads it, the file's path. A server uses a changed setting after its next start.

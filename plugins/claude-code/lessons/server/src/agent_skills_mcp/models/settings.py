@@ -69,4 +69,6 @@ class SettingsReport(Model):
     data_dir: str
     settings: UserSettings
     vexicon: VexiconPaths
-    atlas_database: str = Field(description="Data Atlas database file in use.")
+    atlas_database: str = Field(
+        description="Data Atlas database file of the settings. The server opens it when it starts."
+    )

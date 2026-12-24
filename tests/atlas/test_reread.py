@@ -392,7 +392,7 @@ def test_a_finished_text_file_that_turns_binary_keeps_its_mentions(
 
 
 @parametrize_terms()
-@pytest.mark.parametrize("name", ["f.txt"])
+@pytest.mark.parametrize("name", ["inner/f.txt"])
 @pytest.mark.parametrize(("first", "second", "directive"), [("acct\n", "new acct\n", "text=acct")])
 @pytest.mark.parametrize("folders", [(".", ".."), ("..", ".")], ids=["inner-then-outer", "outer-then-inner"])
 def test_an_edit_seen_from_two_nested_folders_is_read_once(
@@ -411,7 +411,7 @@ def test_an_edit_seen_from_two_nested_folders_is_read_once(
     Assert: the new text is handed out once, the file has one content hash, and both mentions are held.
     """
     settings, file = survey_file(tmp_path, name, first.encode())
-    survey_location(settings, str(file.parent.parent))
+    survey_location(settings, str(file.parent))
     entity = create_entity(settings.get_engine(), label, description, [])
     finish_range(settings, lease_next_range(settings), [directive], entity)
     file.write_bytes(second.encode())

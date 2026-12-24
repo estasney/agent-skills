@@ -106,8 +106,9 @@ def test_the_atlas_database_comes_from_the_settings_file(
     monkeypatch.chdir(elsewhere)
     settings = ServerSettings(data_dir=data_dir)
     settings.settings_file.write_text(chosen.format(tmp_path=tmp_path))
+    user = settings.current_user_settings()
 
-    found = build_settings(settings, settings.current_user_settings())
+    found = build_settings(settings.find_atlas_database(user), user)
 
     assert found.database == Path(expected.format(tmp_path=tmp_path, data_dir=data_dir))
 
@@ -131,8 +132,9 @@ def test_the_atlas_limits_come_from_the_settings_file(tmp_path: Path, text: str,
     """
     settings = ServerSettings(data_dir=tmp_path)
     settings.settings_file.write_text(text)
+    user = settings.current_user_settings()
 
-    found = build_settings(settings, settings.current_user_settings())
+    found = build_settings(settings.find_atlas_database(user), user)
 
     assert {name: getattr(found, name) for name in expected} == expected
 

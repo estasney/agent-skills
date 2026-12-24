@@ -8,7 +8,6 @@ from sqlalchemy import Engine
 from agent_skills_mcp.atlas.database.engine import create_database_engine, migrate_database
 from agent_skills_mcp.atlas.models.base import Closed
 from agent_skills_mcp.models.settings import UserSettings
-from agent_skills_mcp.settings import ServerSettings
 
 
 class Settings(Closed):
@@ -33,9 +32,9 @@ class Settings(Closed):
         return now.timestamp() + self.lease_seconds
 
 
-def build_settings(server: ServerSettings, user: UserSettings) -> Settings:
+def build_settings(database: Path, user: UserSettings) -> Settings:
     return Settings(
-        database=server.find_atlas_database(user),
+        database=database,
         range_max=user.atlas_range_max,
         lease_seconds=user.atlas_lease_seconds,
         trigram_threshold=user.atlas_trigram_threshold,
