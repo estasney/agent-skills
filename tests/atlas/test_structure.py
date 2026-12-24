@@ -1,28 +1,38 @@
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from itertools import permutations
+from functools import partial
 from pathlib import Path
 
 import pytest
 from alembic import command
-from sqlalchemy import Select
-from sqlalchemy.dialects import sqlite
+from sqlalchemy import Engine, event
 
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import build_engine, build_migration_config, open_migration, upgrade_tables
-from agent_skills_mcp.atlas.entities import build_name_owners_select
-from agent_skills_mcp.atlas.ids import list_entities
+from agent_skills_mcp.atlas.mcp import (
+    commit_range,
+    count_ranges,
+    edit_entity,
+    get_entities,
+    get_mentions,
+    lease_range,
+    mark_range,
+    merge_entities,
+    resolve_range,
+    revise_decisions,
+    search_entities,
+    tag_inventory,
+)
+from agent_skills_mcp.atlas.models.extraction import Decision
+from agent_skills_mcp.atlas.models.inventory import Reason, Tag
 from agent_skills_mcp.atlas.ownership import ForeignDatabase, get_application_id
-from agent_skills_mcp.atlas.places import build_inventoried_select
-from agent_skills_mcp.atlas.queries.files import build_current_files_select
-from agent_skills_mcp.atlas.queries.folders import build_files_select
-from agent_skills_mcp.atlas.queries.trigrams import build_similar_select
-from agent_skills_mcp.atlas.vocabulary import Start
 
-from .ranges import fill_database
-from .reads import select_changes
-from .tools import call_store, call_tool, open_store, run_export
+from .files import survey_files, write_files
+from .ranges import build_create, build_match, fill_database, lease_next_range
+from .reads import list_changes, list_entities
+from .tools import call_store, call_tool, open_store, run_export, run_tool, survey_location
 
 
 def create_by_classes(path: Path) -> None:
@@ -125,7 +135,7 @@ def test_parallel_openers_of_a_new_path_are_never_refused(tmp_path: Path, paths:
     """
     Arrange: new database paths, and several openers for each path.
     Act: open each path from all of its openers at the same time.
-    Assert: no opener is refused, and each path holds one stamped store with the starting entities once.
+    Assert: no opener is refused, and each path holds one stamped store with one base for the exported ids.
     """
     with ThreadPoolExecutor(openers) as pool:
         refusals = [
@@ -137,9 +147,10 @@ def test_parallel_openers_of_a_new_path_are_never_refused(tmp_path: Path, paths:
 
     assert refusals == []
     assert {read_stamp(tmp_path / f"{index}.sqlite3") for index in range(paths)} == {get_application_id()}
-    assert {len(call_store(open_store(tmp_path / f"{index}.sqlite3"), select_changes)) for index in range(paths)} == {
-        len(Start)
-    }
+    assert all(
+        len(read_rows(tmp_path / f"{index}.sqlite3", "SELECT value FROM setting WHERE name = 'base'")) == 1
+        for index in range(paths)
+    )
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
@@ -148,14 +159,14 @@ def test_empty_database_becomes_a_store(tmp_path: Path, name: str, statements: l
     """
     Arrange: a SQLite file with no tables and no application id.
     Act: open it as a store.
-    Assert: the store is created in it, with the starting entities and the Data Atlas application id.
+    Assert: the store is created in it, with the Data Atlas application id, no entity and no change.
     """
     path = tmp_path / name
     write_other_program(path, statements)
 
     store = open_store(path)
 
-    assert call_store(store, list_entities) == [start.value for start in Start]
+    assert (call_store(store, list_entities), list_changes(path)) == ([], [])
     assert read_stamp(path) == get_application_id()
 
 
@@ -221,7 +232,7 @@ def test_the_classes_and_the_revisions_make_the_same_structure(tmp_path: Path, c
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
-@pytest.mark.parametrize("prefixes", [("sqlite_", "term_words", "term_grams")])
+@pytest.mark.parametrize("prefixes", [("sqlite_", "name_words", "name_grams")])
 def test_every_table_is_strict(tmp_path: Path, name: str, prefixes: tuple[str, ...]) -> None:
     """
     Arrange: no database.
@@ -238,12 +249,18 @@ def test_every_table_is_strict(tmp_path: Path, name: str, prefixes: tuple[str, .
 @pytest.mark.parametrize(
     "statement",
     [
-        pytest.param("UPDATE stage_commit SET stage = 'other'", id="stage"),
-        pytest.param("UPDATE listed_text SET text = 2", id="text"),
-        pytest.param("UPDATE change SET seq = 9", id="change"),
+        pytest.param("UPDATE chunk SET stage = 'other'", id="stage"),
+        pytest.param("UPDATE file SET kind = 'link'", id="kind"),
+        pytest.param("UPDATE file SET state = 'gone' WHERE kind = 'file'", id="state"),
+        pytest.param("UPDATE file SET state = NULL WHERE kind = 'file'", id="file-without-a-state"),
+        pytest.param("UPDATE file SET version = NULL WHERE kind = 'file'", id="file-without-a-version"),
+        pytest.param("UPDATE file SET state = 'listed' WHERE kind = 'directory'", id="folder-with-a-state"),
+        pytest.param("UPDATE file SET reason = 'doc' WHERE kind = 'directory'", id="folder-with-a-reason"),
+        pytest.param("UPDATE item SET entity = NULL", id="decided-without-an-entity"),
+        pytest.param("UPDATE item SET decided_in = NULL", id="entity-without-a-decision"),
+        pytest.param("UPDATE item SET committed = 0", id="decided-before-the-commit"),
+        pytest.param("UPDATE change SET entity = 1", id="change"),
         pytest.param("DELETE FROM change", id="change-removed"),
-        pytest.param("UPDATE reference SET material = 'x'", id="reference"),
-        pytest.param("DELETE FROM reference", id="reference-removed"),
     ],
 )
 @parametrize_authors()
@@ -268,60 +285,45 @@ def copy_filled_rows(folder: Path, database: Path, create: Callable[[Path], None
         connection.execute("ATTACH ? AS filled", (str(filled),))
         for table in (
             "entity",
-            "change",
-            "reference",
-            "listed_text",
+            "name",
+            "trigram",
+            "file",
+            "version",
             "chunk",
             "lease",
-            "stage_commit",
-            "annotation",
             "item",
             "mention",
-            "current",
-            "current_reference",
-            "label",
-            "entity_mention",
-            "latest_listing",
+            "change",
+            "survey",
+            "unopened",
         ):
-            connection.execute(f"INSERT OR IGNORE INTO {table} SELECT * FROM filled.{table}")
+            connection.execute(f"INSERT INTO {table} SELECT * FROM filled.{table}")
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
 @pytest.mark.parametrize(
-    ("add", "remove"),
+    ("add", "allow", "remove"),
     [
-        pytest.param(
-            "INSERT INTO change (entity, seq, agent, at, body) VALUES ('P1', 99, '', '', '') RETURNING number",
-            "DROP TRIGGER change_never_removed; DELETE FROM change WHERE number = ?",
-            id="change",
-        ),
-        pytest.param(
-            "INSERT INTO lease (chunk, held_until) VALUES (1, 0) RETURNING id",
-            "DELETE FROM lease WHERE id = ?",
-            id="lease",
-        ),
-        pytest.param(
-            "INSERT INTO item (range, name) VALUES (1, 'other') RETURNING id",
-            "DELETE FROM item WHERE id = ?",
-            id="item",
-        ),
+        (
+            "INSERT INTO change (entity, agent, at, body) VALUES (1, '', '', '') RETURNING number",
+            "DROP TRIGGER change_never_removed",
+            "DELETE FROM change WHERE number = ?",
+        )
     ],
 )
 @parametrize_authors()
-def test_the_number_of_a_removed_last_row_is_not_given_again(
-    tmp_path: Path, create: Callable[[Path], None], name: str, add: str, remove: str
+def test_the_number_of_a_removed_last_change_is_not_given_again(
+    tmp_path: Path, create: Callable[[Path], None], name: str, add: str, allow: str, remove: str
 ) -> None:
     """
-    Arrange: a new database, and a last row that is added and then removed.
-    Act: add the row again.
+    Arrange: a new database, and a last change that is added and then removed.
+    Act: add the change again.
     Assert: it has a higher number.
     """
     copy_filled_rows(tmp_path, tmp_path / name, create)
     [(first,)] = read_rows(tmp_path / name, add)
-    *earlier, last = remove.split("; ")
-    for statement in earlier:
-        read_rows(tmp_path / name, statement)
-    read_rows(tmp_path / name, last, first)
+    read_rows(tmp_path / name, allow)
+    read_rows(tmp_path / name, remove, first)
 
     [(second,)] = read_rows(tmp_path / name, add)
 
@@ -348,13 +350,21 @@ def test_the_classes_and_the_revisions_agree(tmp_path: Path, name: str) -> None:
 @pytest.mark.parametrize(
     "statement",
     [
-        pytest.param("UPDATE label SET entity = 'Q999' WHERE entity = 'Q3'", id="entity"),
-        pytest.param("UPDATE current_reference SET reference = 'R999'", id="reference"),
-        pytest.param("UPDATE chunk SET version = 'other'", id="file-version"),
-        pytest.param("UPDATE item SET range = 999", id="range"),
-        pytest.param("UPDATE entity_mention SET annotation = 999 WHERE annotation = 1", id="annotation"),
-        pytest.param("DELETE FROM current", id="statement-with-references"),
-        pytest.param("INSERT INTO unopened VALUES ('file:///x', 'closed')", id="location"),
+        pytest.param("UPDATE name SET entity = 999 WHERE id = 1", id="entity-of-a-name"),
+        pytest.param("UPDATE entity SET merged_into = 999", id="kept-entity"),
+        pytest.param("UPDATE file SET version = 999 WHERE kind = 'file'", id="version"),
+        pytest.param(
+            "UPDATE file SET version = (SELECT max(id) FROM version) WHERE entity = (SELECT min(file) FROM version)",
+            id="version-of-another-file",
+        ),
+        pytest.param("UPDATE version SET file = 999", id="file"),
+        pytest.param("UPDATE chunk SET version = 999 WHERE id = 1", id="version-of-a-chunk"),
+        pytest.param("UPDATE item SET lease = 999", id="lease-of-an-item"),
+        pytest.param("UPDATE item SET decided_in = 999", id="lease-of-a-decision"),
+        pytest.param("UPDATE item SET entity = 999", id="entity-of-an-item"),
+        pytest.param("UPDATE mention SET item = 999 WHERE id = 1", id="item"),
+        pytest.param("DELETE FROM item", id="item-with-mentions"),
+        pytest.param("INSERT INTO unopened VALUES ('/x', '/x/closed')", id="location"),
     ],
 )
 def test_the_database_refuses_an_id_that_does_not_exist(
@@ -369,7 +379,7 @@ def test_the_database_refuses_an_id_that_does_not_exist(
 
     with closing(sqlite3.connect(tmp_path / name)) as connection:
         connection.execute("PRAGMA foreign_keys = ON")
-        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), connection:
             connection.execute(statement)
 
 
@@ -466,89 +476,74 @@ def test_a_tool_refuses_a_database_of_another_version(
     assert database.read_bytes() == before
 
 
-def recreate_indexes(database: Path, names: Sequence[str]) -> None:
+def list_statements(work: Callable[[], None]) -> list[str]:
+    """Run the work and give each different select, update and delete that it issues."""
+    issued: dict[str, None] = {}
+
+    def note(_connection: object, _cursor: object, statement: str, *_rest: object) -> None:
+        if statement.startswith(("SELECT", "WITH", "UPDATE", "DELETE")):
+            issued[statement] = None
+
+    event.listen(Engine, "before_cursor_execute", note)
+    try:
+        work()
+    finally:
+        event.remove(Engine, "before_cursor_execute", note)
+    return list(issued)
+
+
+def call_every_tool(database: Path, location: Path) -> None:
+    leased = lease_next_range(database)
+    items = [each.id for each in run_tool(database, mark_range, leased.range, ["text=ledger", "text=orders"])]
+    run_tool(database, commit_range, leased.range)
+    decisions: list[Decision] = [build_create(item, f"thing {item}", "a database table") for item in items]
+    one, other = [each.entity for each in run_tool(database, resolve_range, leased.range, decisions).decided]
+    run_tool(database, commit_range, leased.range)
+    write_files(location, {"a.sql": "a new text", "new/d.sql": "a new file"})
+    survey_location(database, str(location))
+    run_tool(database, tag_inventory, str(location), [Tag(entry="a.sql", reason=Reason.SOURCE)])
+    run_tool(database, lease_range)
+    run_tool(database, count_ranges)
+    run_tool(database, revise_decisions, [build_match(items[0], other)])
+    run_tool(database, edit_entity, one, label="ledgers", description="a table", aliases=["books"])
+    run_tool(database, merge_entities, [one, other])
+    run_tool(database, get_entities, [one, other])
+    run_tool(database, get_mentions, [one])
+    for name in ("ledgers", "ledgre"):
+        run_tool(database, search_entities, name)
+
+
+def recreate_indexes(database: Path, order: Callable[[list[str]], list[str]]) -> None:
+    written = "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name"
+    indexes = {str(name): str(sql) for name, sql in read_rows(database, written)}
     with closing(sqlite3.connect(database)) as connection:
-        written = {
-            name: connection.execute("SELECT sql FROM sqlite_master WHERE name = ?", (name,)).fetchone()[0]
-            for name in names
-        }
-        for name in names:
+        for name in indexes:
             connection.execute(f"DROP INDEX {name}")
-        for name in names:
-            connection.execute(written[name])
+        for name in order(list(indexes)):
+            connection.execute(indexes[name])
 
 
-@pytest.mark.parametrize(
-    ("select", "expected"),
-    [
-        pytest.param(
-            build_files_select("Q3"),
-            [
-                "SCAN parent",
-                "SEARCH current USING INDEX current_value (property=? AND value_type=? AND value=?)",
-                "SCAN below",
-                "SEARCH current USING INDEX current_subject (subject=? AND property=?)",
-                "SEARCH label USING INDEX sqlite_autoindex_label_1 (entity=?) LEFT-JOIN",
-                "SEARCH current_1 USING INDEX current_subject (subject=? AND property=?)",
-            ],
-            id="files-below-a-folder",
-        ),
-        pytest.param(
-            build_current_files_select(),
-            [
-                "SEARCH current_1 USING INDEX current_value (property=? AND value_type=? AND value=?)",
-                "SEARCH current_2 USING INDEX current_subject (subject=? AND property=?)",
-                "SEARCH label USING INDEX sqlite_autoindex_label_1 (entity=?) LEFT-JOIN",
-                "SEARCH listed_text USING INDEX sqlite_autoindex_listed_text_1 (file=? AND version=?) LEFT-JOIN",
-            ],
-            id="current-files",
-        ),
-        pytest.param(
-            build_similar_select({"led", "edg"}, 0.3),
-            [
-                "SEARCH trigram USING PRIMARY KEY (gram=?)",
-                "SCAN near",
-                "SEARCH trigram_name USING INTEGER PRIMARY KEY (rowid=?)",
-            ],
-            id="similar-names",
-        ),
-        pytest.param(
-            build_name_owners_select().params(labels="[]", descriptions="[]"),
-            [
-                "SEARCH term_name USING COVERING INDEX sqlite_autoindex_term_name_1 (key=?)",
-                "SEARCH label USING INDEX sqlite_autoindex_label_1 (entity=?)",
-                "SEARCH description USING INDEX sqlite_autoindex_description_1 (entity=?)",
-                "SEARCH current USING INDEX current_subject (subject=? AND property=?)",
-            ],
-            id="owners-of-names",
-        ),
-        pytest.param(
-            build_inventoried_select().params(paths="[]"),
-            ["SCAN label", "SEARCH current USING INDEX current_subject (subject=? AND property=?)"],
-            id="known-paths",
-        ),
-    ],
-)
-@pytest.mark.parametrize("indexes", list(permutations(["current_subject", "current_value"])), ids="-first-".join)
-@pytest.mark.parametrize("name", ["atlas.sqlite3"])
-def test_the_long_selects_use_the_indexes(
-    tmp_path: Path, name: str, indexes: tuple[str, str], select: Select[str, str], expected: list[str]
+def list_scanned(database: Path, statement: str) -> set[str]:
+    values = [None] * statement.count("?")
+    plan = [str(detail) for *_, detail in read_rows(database, f"EXPLAIN QUERY PLAN {statement}", *values)]
+    return {step.split()[1] for step in plan if step.startswith("SCAN")} & orm.Base.metadata.tables.keys()
+
+
+@pytest.mark.parametrize("order", [sorted, partial(sorted, reverse=True)], ids=["by-name", "reversed"])
+@pytest.mark.parametrize("contents", [{"a.sql": "see ledger and orders", "b/c.sql": "see stock"}])
+@pytest.mark.parametrize("read_whole", [["file", "file", "file"]], ids=["the-lease-and-the-two-counts"])
+def test_the_tools_read_no_table_from_end_to_end(
+    tmp_path: Path, contents: dict[str, str], order: Callable[[list[str]], list[str]], read_whole: list[str]
 ) -> None:
     """
-    Arrange: a new database whose two indexes on the statements were made in one order or the other.
-    Act: ask SQLite how it runs the walk through folders, the list of files, the search for similar names,
-    the owners of names and the known paths, with bound values.
-    Assert: each step that reads a stored table uses its index, in the order that was measured to be fast.
+    Arrange: a surveyed folder, every statement that the tools issue on it, and the indexes made in one order or the
+    other.
+    Act: ask SQLite how it runs each statement.
+    Assert: each step uses an index. Only the select of the lease and the two of the count go through a whole table, the
+    one of the files.
     """
-    open_store(tmp_path / name)
-    recreate_indexes(tmp_path / name, indexes)
-    sent = select.compile(dialect=sqlite.dialect()).construct_expanded_state()
+    database, location = survey_files(tmp_path, contents)
+    issued = list_statements(lambda: call_every_tool(database, location))
+    recreate_indexes(database, order)
 
-    plan = [
-        str(detail).replace("EXISTS USING", "USING")
-        for *_, detail in read_rows(
-            tmp_path / name, f"EXPLAIN QUERY PLAN {sent.statement}", *(sent.positional_parameters or ())
-        )
-    ]
-
-    assert [step for step in plan if step in expected] == expected
+    assert [table for statement in issued for table in list_scanned(database, statement)] == read_whole

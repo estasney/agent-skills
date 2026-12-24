@@ -4,22 +4,14 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas.ids import UnknownEntity
-from agent_skills_mcp.atlas.mcp import (
-    get_mentions,
-    search_entities,
-)
-from agent_skills_mcp.atlas.records import build_server_agent
+from agent_skills_mcp.atlas.errors import UnknownEntity
+from agent_skills_mcp.atlas.mcp import get_mentions, search_entities
+from agent_skills_mcp.atlas.models.ids import Letter
 
 from .files import survey_files, write_files
 from .ranges import resolve_every_range
 from .tools import call_tool, find_database, open_store, run_tool, survey_location
 from .writes import create_entity, create_store, write_merge
-
-
-def merge_entities(database: Path, kept: str, gone: str) -> None:
-    store = open_store(database)
-    write_merge(store, build_server_agent(), frozenset({kept, gone}))
 
 
 @pytest.mark.parametrize(
@@ -33,21 +25,21 @@ def merge_entities(database: Path, kept: str, gone: str) -> None:
             ],
             "account",
             [
-                {"id": "Q3", "label": "account", "description": "table of customer accounts", "match": "account"},
-                {"id": "Q4", "label": "account", "description": "login account of a user", "match": "account"},
+                {"id": "Q1", "label": "account", "description": "table of customer accounts", "match": "account"},
+                {"id": "Q2", "label": "account", "description": "login account of a user", "match": "account"},
             ],
             id="shared-label",
         ),
         pytest.param(
             [("ledger", "database table of postings", ["ledger_tbl"])],
             "LEDGER_TBL",
-            [{"id": "Q3", "label": "ledger", "description": "database table of postings", "match": "ledger_tbl"}],
+            [{"id": "Q1", "label": "ledger", "description": "database table of postings", "match": "ledger_tbl"}],
             id="alias-after-normalization",
         ),
         pytest.param(
             [("Account", "table of customer accounts", list[str]())],
             "  account\t",
-            [{"id": "Q3", "label": "Account", "description": "table of customer accounts", "match": "Account"}],
+            [{"id": "Q1", "label": "Account", "description": "table of customer accounts", "match": "Account"}],
             id="white-space-and-case",
         ),
         pytest.param(
@@ -55,7 +47,7 @@ def merge_entities(database: Path, kept: str, gone: str) -> None:
             "customer account\n",
             [
                 {
-                    "id": "Q3",
+                    "id": "Q1",
                     "label": "Customer\nAccount",
                     "description": "table of customer accounts",
                     "match": "Customer\nAccount",
@@ -80,7 +72,7 @@ def test_search_returns_every_exact_match_and_nothing_else(
     """
     database = find_database(create_store(tmp_path))
     for each in entities:
-        create_entity(open_store(database), build_server_agent(), *each)
+        create_entity(open_store(database), *each)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, result, _ = call_tool("search_entities", {"search": sent})
@@ -95,26 +87,26 @@ def test_search_returns_every_exact_match_and_nothing_else(
         pytest.param(
             [("customer account", "a person who buys", list[str]()), ("ledger", "table of postings", list[str]())],
             "account",
-            [("Q3", "customer account")],
+            [(1, "customer account")],
             id="full-text",
         ),
         pytest.param(
             [("ledger", "table of postings", list[str]())],
             "ledg",
-            [("Q3", "ledger")],
+            [(1, "ledger")],
             id="trigram",
         ),
         pytest.param(
             [("customer_account", "table of customer accounts", list[str]())],
             "customerAccount",
-            [("Q3", "customer_account")],
+            [(1, "customer_account")],
             id="split-words",
         ),
         *(
             pytest.param(
                 [(label, "a business term", list[str]()), ("ledger", "table of postings", list[str]())],
                 sent,
-                [("Q3", label)],
+                [(1, label)],
                 id=f"{sent}-finds-{label}",
             )
             for sent, label in [
@@ -129,7 +121,7 @@ def test_search_returns_every_exact_match_and_nothing_else(
     ],
 )
 def test_search_falls_back_when_nothing_matches_exactly(
-    tmp_path: Path, entities: list[tuple[str, str, list[str]]], sent: str, expected: list[tuple[str, str]]
+    tmp_path: Path, entities: list[tuple[str, str, list[str]]], sent: str, expected: list[tuple[int, str]]
 ) -> None:
     """
     Arrange: entities none of whose labels or aliases equal the search after name normalization.
@@ -138,7 +130,7 @@ def test_search_falls_back_when_nothing_matches_exactly(
     """
     database = find_database(create_store(tmp_path))
     for each in entities:
-        create_entity(open_store(database), build_server_agent(), *each)
+        create_entity(open_store(database), *each)
 
     result = run_tool(database, search_entities, sent)
 
@@ -146,10 +138,10 @@ def test_search_falls_back_when_nothing_matches_exactly(
 
 
 @pytest.mark.parametrize("sent", ["file", "directory", "instance of", "path"])
-def test_search_leaves_out_built_in_classes_and_properties(tmp_path: Path, sent: str) -> None:
+def test_search_in_a_new_database_finds_no_word_of_the_export(tmp_path: Path, sent: str) -> None:
     """
-    Arrange: a new database, which holds only the built-in classes and properties.
-    Act: search for the label of one of them.
+    Arrange: a new database.
+    Act: search for the name of a class or a property that the export writes.
     Assert: nothing is found.
     """
     database = find_database(create_store(tmp_path))
@@ -169,10 +161,7 @@ def test_search_gives_every_exact_match_past_the_limit(
     Assert: every entity with the label comes back, lowest id first.
     """
     database = find_database(create_store(tmp_path))
-    ids = [
-        create_entity(open_store(database), build_server_agent(), label, f"{description} {index}", [])
-        for index in range(count)
-    ]
+    ids = [create_entity(open_store(database), label, f"{description} {index}", []) for index in range(count)]
     monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
     result = run_tool(database, search_entities, label)
@@ -193,7 +182,7 @@ def test_search_fallback_is_limited(
     """
     database = find_database(create_store(tmp_path))
     for index in range(count):
-        create_entity(open_store(database), build_server_agent(), label, f"{description} {index}", [])
+        create_entity(open_store(database), label, f"{description} {index}", [])
     monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
     result = run_tool(database, search_entities, sent)
@@ -261,12 +250,18 @@ def test_get_mentions_gives_item_absolute_file_line_and_quote(
     [entity] = [each.id for each in run_tool(database, search_entities, label)]
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, result, _ = call_tool("get_mentions", {"entities": [entity]})
+    failed, result, _ = call_tool("get_mentions", {"entities": [Letter.ENTITY.format_id(entity)]})
 
     assert not failed
     assert result == {
         "result": [
-            {"entity": entity, "item": item, "file": str(location / file), "line": line, "quote": quote}
+            {
+                "entity": Letter.ENTITY.format_id(entity),
+                "item": item,
+                "file": str(location / file),
+                "line": line,
+                "quote": quote,
+            }
             for item, file, line, quote in expected
         ]
     }
@@ -305,7 +300,7 @@ def test_get_mentions_cites_the_absolute_path_after_nested_surveys(
     [entity] = [each.id for each in run_tool(database, search_entities, label)]
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, result, _ = call_tool("get_mentions", {"entities": [entity]})
+    failed, result, _ = call_tool("get_mentions", {"entities": [Letter.ENTITY.format_id(entity)]})
 
     assert not failed
     assert sorted(
@@ -328,9 +323,9 @@ def test_get_mentions_follows_a_merge(
     """
     database, _ = survey_files(tmp_path, {file: text})
     resolve_every_range(database, [directive], label, descriptions[0])
-    kept = create_entity(open_store(database), build_server_agent(), label, descriptions[1], [])
+    kept = create_entity(open_store(database), label, descriptions[1], [])
     [first] = [each.id for each in run_tool(database, search_entities, label) if each.description == descriptions[0]]
-    merge_entities(database, first, kept)
+    write_merge(open_store(database), [first, kept])
 
     result = run_tool(database, get_mentions, [kept])
 
@@ -358,8 +353,8 @@ def test_get_mentions_unknown_id_refused(
     assert unknown in message
 
 
-@pytest.mark.parametrize("unknown", ["Q999"])
-def test_get_mentions_of_an_unknown_id_raises(tmp_path: Path, unknown: str) -> None:
+@pytest.mark.parametrize("unknown", [999])
+def test_get_mentions_of_an_unknown_id_raises(tmp_path: Path, unknown: int) -> None:
     """
     Arrange: a new database.
     Act: get the mentions of an id the database does not hold.
@@ -372,6 +367,7 @@ def test_get_mentions_of_an_unknown_id_raises(tmp_path: Path, unknown: str) -> N
 
 
 @pytest.mark.parametrize("empty", ['{"result":[]}'])
+@pytest.mark.parametrize("entity", [("ledger", "table of postings")])
 @pytest.mark.parametrize(
     ("tool", "arguments"),
     [
@@ -381,14 +377,21 @@ def test_get_mentions_of_an_unknown_id_raises(tmp_path: Path, unknown: str) -> N
     ],
 )
 def test_an_empty_answer_is_an_empty_list(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, JsonValue], empty: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    arguments: dict[str, JsonValue],
+    empty: str,
+    entity: tuple[str, str],
 ) -> None:
     """
-    Arrange: a database that holds only its start terms, and an empty folder.
+    Arrange: a database that holds one entity, and an empty folder.
     Act: call a tool that finds nothing.
     Assert: the reply is an empty list, in its text and in its structured content.
     """
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(create_store(tmp_path))))
+    store = create_store(tmp_path)
+    create_entity(store, *entity, [])
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
     (tmp_path / "repo").mkdir()
     sent = {key: str(tmp_path / "repo") if value == "{folder}" else value for key, value in arguments.items()}
 

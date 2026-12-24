@@ -6,14 +6,12 @@ from pathlib import Path
 import pytest
 
 from agent_skills_mcp.atlas.db import build_engine
-from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.export_command import export_atlas
-from agent_skills_mcp.atlas.records import build_worker_agent
 from agent_skills_mcp.atlas.settings import get_variable_prefix
 
 from .ranges import fill_database
 from .tools import open_store, run_export
-from .writes import create_foreign_table, write_edits
+from .writes import create_foreign_table, create_loose_entity
 
 
 @pytest.fixture
@@ -174,7 +172,7 @@ def test_the_export_of_a_closed_path_says_so_in_one_line(
     ("broken", "said"),
     [
         (
-            "INSERT INTO mention VALUES (1, 99)",
+            "INSERT INTO mention (item, lease, start, stop, line, quote) VALUES (99, 1, 0, 1, 1, 'a')",
             "{database} cannot be used. Row 3 of the table mention points at a row that is not there.",
         )
     ],
@@ -189,7 +187,7 @@ def test_the_export_of_a_database_with_a_broken_key_says_so_in_one_line(
     said: str,
 ) -> None:
     """
-    Arrange: a database, and a later version whose revision adds a mention of an annotation that is not there.
+    Arrange: a database, and a later version whose revision adds a mention of an item that is not there.
     Act: export with the later version.
     Assert: it fails with one line that has the path, the table and the row. It writes no RDF.
     """
@@ -202,16 +200,19 @@ def test_the_export_of_a_database_with_a_broken_key_says_so_in_one_line(
 
 
 @pytest.mark.parametrize("variables", [{"PYTHONIOENCODING": "cp1252"}])
-@pytest.mark.parametrize(("variable", "name", "label"), [("DATA_ATLAS_DATABASE", "atlas.sqlite3", "\u5143\u5e33")])
+@pytest.mark.parametrize(
+    ("variable", "name", "label", "description"),
+    [("DATA_ATLAS_DATABASE", "atlas.sqlite3", "\u5143\u5e33", "table of postings")],
+)
 def test_the_export_is_utf_8_in_every_output_encoding(
-    tmp_path: Path, variables: dict[str, str], variable: str, name: str, label: str
+    tmp_path: Path, variables: dict[str, str], variable: str, name: str, label: str, description: str
 ) -> None:
     """
     Arrange: an entity whose label the encoding of the output cannot hold.
     Act: run the export command.
     Assert: it ends without an error, and the label is in the UTF-8 text.
     """
-    write_edits(open_store(tmp_path / name), build_worker_agent(), [Create(label=label)])
+    create_loose_entity(open_store(tmp_path / name), label, description)
 
     done = run_export({**variables, variable: str(tmp_path / name)})
 

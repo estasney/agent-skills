@@ -16,13 +16,13 @@ The data-atlas plugin has an MCP server with tools for these steps. [tools.toml]
 Every change goes into a change log. The log only grows.
 
 - A changed file is read again after the next survey. The mentions from the old version stay.
-- A deleted or ignored file keeps its records.
-- A path that changes between a file and a folder keeps its entity. The entity gets the new kind.
+- A deleted or ignored file keeps its records. The next survey takes its open ranges out of the work.
+- A path that changes between a file and a folder keeps its entity. The entity gets the new kind. A path that turns into a folder loses its reason. The old reason stays in the log.
 - A wrong match can be changed. The old match stays in the log.
 
 ## Ranges and leases
 
-A range is a part of one text file. It ends at the last line end within the size limit. A line longer than the limit is cut at the limit.
+A survey cuts each text file into ranges. A range is a part of one text file. It ends at the last line end within the size limit. A line longer than the limit is cut at the limit.
 
 An agent leases a range before it writes to it. Each successful call on the range renews the lease.
 
@@ -77,13 +77,15 @@ The output is UTF-8. A failure ends with exit code 1 and says what is wrong on s
 | merged id | `owl:sameAs` |
 | mention | `oa:Annotation` |
 
+Each fact about a file has the agent that recorded it and the file as its source. It also has the time of its last change where the log records one.
+
 ## Databases of other versions
 
 A database at a revision that this version does not know is refused and stays unchanged. The refusal names its path.
 
 ## Settings
 
-The tools read four settings from `settings.yaml` on every call. The `update_settings` tool changes them. The new value counts on the next call. A new `atlas_database` needs a database at its path.
+The tools read four settings from `settings.yaml` on every call. The `update_settings` tool changes them. The new value counts on the next call. A new `atlas_database` needs a database at its path. A new `atlas_range_max` counts for the contents that a survey reads after it.
 
 | Setting | Sets |
 | --- | --- |

@@ -45,7 +45,7 @@ It also has the absolute path of the file and the text.
 At stage `resolve` it has the items to decide.
 The lease is the permission to write to the range.
 Each successful call on the range renews the lease.
-The call is refused when no range is left."""
+The reply says `nothing_left` when no range is left."""
 
 [tools.mark]
 description = """
@@ -95,7 +95,7 @@ item = "an M id of an item of a finished range"
 description = """
 Count the ranges in each state.
 The reply names the states.
-It also counts the files that changed or are gone since the survey and the files that cannot be read."""
+It also counts the files that the last survey or a lease found changed, gone or unreadable."""
 
 [tools.get_entities]
 description = """

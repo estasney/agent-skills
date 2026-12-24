@@ -3,14 +3,14 @@ from pathlib import Path
 
 import pytest
 
-from agent_skills_mcp.atlas.chunks import FileUnreadable
-from agent_skills_mcp.atlas.counting import Counts
-from agent_skills_mcp.atlas.leasing import NothingLeft
+from agent_skills_mcp.atlas.errors import FileUnreadable
 from agent_skills_mcp.atlas.mcp import commit_range, count_ranges, lease_range, mark_range
+from agent_skills_mcp.atlas.models.extraction import Counts, NothingLeft
 from agent_skills_mcp.atlas.refusals import list_problems
 
 from .files import block_read, survey_files
-from .tools import run_tool
+from .ranges import lease_next_range
+from .tools import run_tool, survey_location
 
 type Block = Callable[[Path, pytest.MonkeyPatch], None]
 
@@ -51,15 +51,15 @@ def test_status_counts_an_unreadable_file_and_the_others(
 ) -> None:
     """
     Arrange: two surveyed files, one of which cannot be read any more.
-    Act: count the ranges.
-    Assert: the unreadable file and the range of the other file each count once.
+    Act: survey the files again.
+    Assert: in the count of the ranges, the unreadable file and the range of the other file each count once.
     """
     database, location = survey_files(tmp_path, dict.fromkeys(names, text))
     block(location / blocked, monkeypatch)
 
-    result = run_tool(database, count_ranges)
+    survey_location(database, str(location))
 
-    assert result == build_counts(1, 1)
+    assert run_tool(database, count_ranges) == build_counts(1, 1)
 
 
 @pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
@@ -75,7 +75,7 @@ def test_an_unreadable_file_is_passed_over_by_a_lease(
     database, location = survey_files(tmp_path, dict.fromkeys(names, text))
     block(location / blocked, monkeypatch)
 
-    result = run_tool(database, lease_range)
+    result = lease_next_range(database)
 
     assert result.path == str(location / names[1])
 
@@ -92,10 +92,11 @@ def test_only_an_unreadable_file_left_is_nothing_to_lease(
     """
     database, location = survey_files(tmp_path, dict.fromkeys(names, text))
     block(location / blocked, monkeypatch)
-    run_tool(database, lease_range)
+    lease_next_range(database)
 
-    with pytest.raises(NothingLeft):
-        run_tool(database, lease_range)
+    result = run_tool(database, lease_range)
+
+    assert result == NothingLeft()
 
 
 def parametrize_blocked_files() -> pytest.MarkDecorator:
@@ -114,7 +115,7 @@ def test_a_mark_in_an_unreadable_file_is_refused_with_its_name(
     Assert: the call is refused with a line that names the file.
     """
     database, location = survey_files(tmp_path, {name: text})
-    leased = run_tool(database, lease_range).range
+    leased = lease_next_range(database).range
 
     with monkeypatch.context() as patched:
         block(location / name, patched)
@@ -137,7 +138,7 @@ def test_a_refused_mark_works_after_the_file_can_be_read_again(
     Assert: the mark is stored, and the range can be committed.
     """
     database, location = survey_files(tmp_path, {name: text})
-    leased = run_tool(database, lease_range).range
+    leased = lease_next_range(database).range
     with monkeypatch.context() as patched:
         block(location / name, patched)
         with pytest.raises(FileUnreadable):
@@ -160,8 +161,8 @@ def test_file_that_goes_before_it_is_read_is_missing(
 ) -> None:
     """
     Arrange: a surveyed file that is there when it is checked and gone when it is read.
-    Act: count the ranges.
-    Assert: the file counts as missing and not as unreadable.
+    Act: lease a range.
+    Assert: nothing is left, and the file counts as missing and not as unreadable.
     """
     database, _ = survey_files(tmp_path, {name: text})
 
@@ -170,6 +171,8 @@ def test_file_that_goes_before_it_is_read_is_missing(
 
     monkeypatch.setattr(Path, "read_bytes", lose)
 
-    result = run_tool(database, count_ranges)
+    result = run_tool(database, lease_range)
 
-    assert (result.files_missing, result.files_unreadable) == (1, 0)
+    counts = run_tool(database, count_ranges)
+    assert result == NothingLeft()
+    assert (counts.files_missing, counts.files_unreadable) == (1, 0)

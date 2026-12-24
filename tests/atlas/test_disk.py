@@ -7,14 +7,13 @@ from pathlib import Path
 import pytest
 
 from agent_skills_mcp.atlas import git
-from agent_skills_mcp.atlas.disk import find_disk_paths, list_shadowed
-from agent_skills_mcp.atlas.inventory import Reason, Row
-from agent_skills_mcp.atlas.listing import ClosedRules, list_entries, resolve_location
-from agent_skills_mcp.atlas.mcp import count_ranges, lease_range, mark_range, tag_inventory
-from agent_skills_mcp.atlas.tagging import Tag
+from agent_skills_mcp.atlas.inventory.disk import find_disk_paths, list_shadowed
+from agent_skills_mcp.atlas.inventory.listing import ClosedRules, list_entries, resolve_location
+from agent_skills_mcp.atlas.mcp import count_ranges, mark_range, tag_inventory
+from agent_skills_mcp.atlas.models.inventory import Reason, Row, Tag
 
 from .files import create_location, run_git, survey_files, write_files
-from .ranges import lease_every_range
+from .ranges import lease_every_range, lease_next_range
 from .reads import list_changes
 from .tools import run_tool, survey_location
 
@@ -71,7 +70,7 @@ def test_a_survey_leaves_out_its_own_database_typed_in_other_letters(
     typed = folded_path / folder.lower()
     found = list_entries(resolve_location(typed), typed / database.lower())
 
-    assert found.entries == ["a.md"]
+    assert found.files == [folded_path / folder / "a.md"]
 
 
 @pytest.mark.parametrize(
@@ -123,7 +122,7 @@ def test_a_file_that_git_names_in_other_letters_is_read(
     (location / held).rename(location / real)
 
     surveyed = survey_location(database, str(location))
-    leased = run_tool(database, lease_range)
+    leased = lease_next_range(database)
     marked = run_tool(database, mark_range, leased.range, [directive])
     counts = run_tool(database, count_ranges)
 
@@ -178,7 +177,7 @@ def test_a_range_held_during_a_rename_in_letter_case_takes_its_marks(
     Assert: the mark is stored, because the path still opens the same text.
     """
     database, location = survey_files(folded_path, {old: text})
-    leased = run_tool(database, lease_range)
+    leased = lease_next_range(database)
     (location / old).rename(location / new)
     survey_location(database, str(location))
 

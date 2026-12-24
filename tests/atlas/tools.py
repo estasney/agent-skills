@@ -14,14 +14,14 @@ from urllib.request import url2pathname
 
 from fastmcp import Client, FastMCP
 from pydantic import JsonValue
-from sqlalchemy import Connection, Engine, event
+from sqlalchemy import Connection, Engine, event, update
 
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.deps import ReadingEngine
 from agent_skills_mcp.atlas.mcp import build_atlas_server, list_inventory
+from agent_skills_mcp.atlas.models.inventory import Survey
 from agent_skills_mcp.atlas.opening import create_database
-from agent_skills_mcp.atlas.setting_store import save_setting
 from agent_skills_mcp.atlas.settings import DatabaseSettings, RangeSearchSettings, SearchSettings, load_settings
-from agent_skills_mcp.atlas.surveying import Survey
 from tests.replies import join_text
 
 
@@ -43,13 +43,17 @@ def limit_candidates(limit: int) -> SearchSettings:
     return load_settings(SearchSettings).model_copy(update={"candidate_limit": limit})
 
 
+def set_base(connection: Connection, base: str) -> None:
+    connection.execute(update(orm.Setting).where(orm.Setting.name == "base").values(value=base))
+
+
 def open_store(database: Path, base: str | None = None) -> Engine:
     settings = DatabaseSettings(database=database)
     database.parent.mkdir(parents=True, exist_ok=True)
     created = create_database(settings.database, settings.busy_timeout_seconds, settings.write_ahead_retry_seconds)
     engine = settings.get_engine()
     if created and base is not None:
-        call_store(engine, save_setting, "base", base)
+        call_store(engine, set_base, base)
     return engine
 
 

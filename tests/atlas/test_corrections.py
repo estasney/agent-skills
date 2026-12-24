@@ -5,37 +5,40 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue
 
-from agent_skills_mcp.atlas.decisions import Created, New
-from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.mcp import (
     commit_range,
     edit_entity,
     get_entities,
     get_mentions,
-    lease_range,
     mark_range,
     merge_entities,
     resolve_range,
     search_entities,
 )
-from agent_skills_mcp.atlas.records import StringValue, build_server_agent, build_worker_agent
-from agent_skills_mcp.atlas.statements import find_subjects
-from agent_skills_mcp.atlas.vocabulary import Start
+from agent_skills_mcp.atlas.models.changes import Created, Described, build_worker_agent
+from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.problems import format_value
 
 from .files import create_location, survey_files
-from .reads import list_changes, read_history
+from .ranges import build_create, lease_next_range
+from .reads import find_inventoried, list_changes, read_history
 from .tools import call_store, call_tool, find_database, open_store, run_tool
-from .writes import create_entity, create_store, rebuild, write_edits
+from .writes import create_entity, create_store
 
 
-def list_descriptions(database: Path, entity: str) -> list[str | None]:
-    store = open_store(database)
-    return [step.description for step in call_store(store, read_history, entity)]
+def list_descriptions(database: Path, entity: int) -> list[str]:
+    found: list[str] = []
+    for each in call_store(open_store(database), read_history, entity):
+        match each:
+            case Created(description=description) | Described(after=description):
+                found.append(description)
+            case _:
+                pass
+    return found
 
 
-def create_marked_entities(database: Path, names: dict[str, str]) -> list[str]:
-    leased = run_tool(database, lease_range)
+def create_marked_entities(database: Path, names: dict[str, str]) -> list[int]:
+    leased = lease_next_range(database)
     items = run_tool(database, mark_range, leased.range, [f"text={name}" for name in names])
     run_tool(database, commit_range, leased.range)
     decided = run_tool(
@@ -43,7 +46,7 @@ def create_marked_entities(database: Path, names: dict[str, str]) -> list[str]:
         resolve_range,
         leased.range,
         [
-            Created(create=New(item=item.id, label=name, description=description))
+            build_create(item.id, name, description)
             for item, (name, description) in zip(items, names.items(), strict=True)
         ],
     )
@@ -57,9 +60,9 @@ def create_marked_entities(database: Path, names: dict[str, str]) -> list[str]:
         pytest.param(
             [("ledger", "table of postings", ["ledger_tbl"]), ("general ledger", "posting table", ["gl"])],
             "merge_entities",
-            {"entities": ["Q4", "Q3"]},
+            {"entities": ["Q2", "Q1"]},
             {
-                "id": "Q3",
+                "id": "Q1",
                 "label": "ledger",
                 "description": "table of postings",
                 "aliases": ["general ledger", "gl", "ledger_tbl"],
@@ -69,9 +72,9 @@ def create_marked_entities(database: Path, names: dict[str, str]) -> list[str]:
         pytest.param(
             [("account", "table of accounts", ["acct"])],
             "edit_entity",
-            {"entity": "Q3", "description": "table of customer accounts in billing"},
+            {"entity": "Q1", "description": "table of customer accounts in billing"},
             {
-                "id": "Q3",
+                "id": "Q1",
                 "label": "account",
                 "description": "table of customer accounts in billing",
                 "aliases": ["acct"],
@@ -81,9 +84,9 @@ def create_marked_entities(database: Path, names: dict[str, str]) -> list[str]:
         pytest.param(
             [("cust_acct", "table of accounts", ["acct"])],
             "edit_entity",
-            {"entity": "Q3", "label": "customer account"},
+            {"entity": "Q1", "label": "customer account"},
             {
-                "id": "Q3",
+                "id": "Q1",
                 "label": "customer account",
                 "description": "table of accounts",
                 "aliases": ["acct", "cust_acct"],
@@ -93,16 +96,16 @@ def create_marked_entities(database: Path, names: dict[str, str]) -> list[str]:
         pytest.param(
             [("account", "table of accounts", ["acct"])],
             "edit_entity",
-            {"entity": "Q3", "aliases": ["ACCT", "account", "acct"]},
-            {"id": "Q3", "label": "account", "description": "table of accounts", "aliases": ["ACCT", "acct"]},
+            {"entity": "Q1", "aliases": ["ACCT", "account", "acct"]},
+            {"id": "Q1", "label": "account", "description": "table of accounts", "aliases": ["ACCT", "acct"]},
             id="edit-aliases-adds",
         ),
         pytest.param(
             [("account", "table of accounts", ["acct"])],
             "edit_entity",
-            {"entity": "Q3", "label": "acct"},
-            {"id": "Q3", "label": "acct", "description": "table of accounts", "aliases": ["account", "acct"]},
-            id="edit-label-to-an-alias-removes-nothing",
+            {"entity": "Q1", "label": "acct"},
+            {"id": "Q1", "label": "acct", "description": "table of accounts", "aliases": ["account"]},
+            id="edit-label-to-an-alias",
         ),
     ],
 )
@@ -121,7 +124,7 @@ def test_correction_replies_with_the_resulting_entity(
     """
     database = find_database(create_store(tmp_path))
     for each in entities:
-        create_entity(open_store(database), build_server_agent(), *each)
+        create_entity(open_store(database), *each)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, result, _ = call_tool(tool, arguments)
@@ -186,50 +189,30 @@ def parametrize_merges() -> pytest.MarkDecorator:
     )
 
 
-def create_rewritten_entities(folder: Path, entities: list[tuple[str, str]], rewrite: str) -> tuple[Path, list[str]]:
+def create_rewritten_entities(folder: Path, entities: list[tuple[str, str]], rewrite: str) -> tuple[Path, list[int]]:
     database = find_database(create_store(folder))
-    ids = [create_entity(open_store(database), build_server_agent(), *each, []) for each in entities]
+    ids = [create_entity(open_store(database), *each, []) for each in entities]
     run_tool(database, edit_entity, ids[-1], description=rewrite)
     return database, ids
 
 
 @parametrize_merges()
-def test_merge_keeps_every_description_on_the_kept_entity(
+def test_merge_keeps_the_descriptions_of_each_entity(
     tmp_path: Path, entities: list[tuple[str, str]], rewrite: str, merges: list[tuple[int, int]], current: str
 ) -> None:
     """
     Arrange: entities with a description each, and the description of the highest one rewritten.
     Act: merge them in order.
-    Assert: the kept entity has its own description, and its history holds every description any of them had.
+    Assert: the kept entity has its own description, and each entity has every description that it had in its history.
     """
     database, ids = create_rewritten_entities(tmp_path, entities, rewrite)
 
     for one, other in merges:
         run_tool(database, merge_entities, [ids[one], ids[other]])
 
-    held = list_descriptions(database, ids[0])
-    assert held[-1] == run_tool(database, get_entities, [ids[0]])[0].description == current
-    assert set(held) == {rewrite, *(description for _, description in entities)}
-
-
-@parametrize_merges()
-def test_a_rebuild_after_merges_gives_the_same_descriptions(
-    tmp_path: Path, entities: list[tuple[str, str]], rewrite: str, merges: list[tuple[int, int]], current: str
-) -> None:
-    """
-    Arrange: entities with a description each, one of them rewritten, merged in order.
-    Act: rebuild the tables from the change log.
-    Assert: the history of the kept entity is as before, and ends with its own description.
-    """
-    database, ids = create_rewritten_entities(tmp_path, entities, rewrite)
-    for one, other in merges:
-        run_tool(database, merge_entities, [ids[one], ids[other]])
-    held = list_descriptions(database, ids[0])
-
-    rebuild(open_store(database))
-
-    assert list_descriptions(database, ids[0]) == held
-    assert held[-1] == current
+    assert run_tool(database, get_entities, [ids[0]])[0].description == current
+    held = [description for entity in ids for description in list_descriptions(database, entity)]
+    assert held == [*(description for _, description in entities), rewrite]
 
 
 @pytest.mark.parametrize(
@@ -246,8 +229,8 @@ def test_edit_of_a_merged_id_changes_the_kept_entity(
     """
     database = find_database(create_store(tmp_path))
     kept, gone = (
-        create_entity(open_store(database), build_server_agent(), *first, []),
-        create_entity(open_store(database), build_server_agent(), *second, []),
+        create_entity(open_store(database), *first, []),
+        create_entity(open_store(database), *second, []),
     )
     run_tool(database, merge_entities, [kept, gone])
 
@@ -270,7 +253,7 @@ def test_edit_keeps_old_values(
     Assert: the old label still finds it, and its history holds both descriptions.
     """
     database = find_database(create_store(tmp_path))
-    entity = create_entity(open_store(database), build_server_agent(), label, description, [])
+    entity = create_entity(open_store(database), label, description, [])
 
     run_tool(database, edit_entity, entity, label=new_label, description=new_description)
 
@@ -285,8 +268,9 @@ def test_inventory_file_takes_aliases(tmp_path: Path, name: str, text: str, alia
     Act: edit it with new aliases only.
     Assert: it has its name and the new aliases, with its label and description unchanged.
     """
-    database, _ = survey_files(tmp_path, {name: text})
-    [file] = call_store(open_store(database), find_subjects, Start.PATH, StringValue(value=name))
+    database, location = survey_files(tmp_path, {name: text})
+    file = call_store(open_store(database), find_inventoried, str(location / name))
+    assert file is not None
     [before] = run_tool(database, get_entities, [file])
 
     result = run_tool(database, edit_entity, file, aliases=aliases)
@@ -307,7 +291,7 @@ def test_parallel_edits_all_stay(
     Assert: every edit is in the result, and none undid another.
     """
     database = find_database(create_store(tmp_path))
-    entity = create_entity(open_store(database), build_server_agent(), label, description, [])
+    entity = create_entity(open_store(database), label, description, [])
 
     with ThreadPoolExecutor(len(aliases) + 2) as pool:
         for done in [
@@ -331,20 +315,18 @@ def test_parallel_edits_all_stay(
     [
         pytest.param(
             "merge_entities",
-            {"entities": ["Q1", "Q999"]},
+            {"entities": ["Q3", "Q999"]},
             [
-                '- entities[0] is "Q1". Q1 is a built-in class or property. It cannot be matched, merged '
-                "or edited. Use the id of an entity that is not built-in or removed.",
                 '- entities[1] is "Q999". Q999 is not an entity in the database. Use the id of an entity '
                 "such as a result of search_entities.",
             ],
-            id="merge-built-in-and-unknown",
+            id="merge-unknown",
         ),
         pytest.param(
             "merge_entities",
-            {"entities": ["Q4", "Q5"]},
+            {"entities": ["Q2", "Q3"]},
             [
-                '- entities[0] is "Q4". Q4 is a file or directory in the inventory and cannot be merged. A '
+                '- entities[0] is "Q2". Q2 is a file or directory in the inventory and cannot be merged. A '
                 "merge says that entities are the same thing. A link from a thing to the file that defines "
                 "it is not supported. Use the id of an entity that is not a file or directory in the "
                 "inventory.",
@@ -353,55 +335,46 @@ def test_parallel_edits_all_stay(
         ),
         pytest.param(
             "merge_entities",
-            {"entities": ["Q5", "Q5"]},
-            ['- entities is ["Q5", "Q5"]. Every id in the list leads to Q5. Use ids of different entities.'],
+            {"entities": ["Q3", "Q3"]},
+            ['- entities is ["Q3", "Q3"]. Every id in the list leads to Q3. Use ids of different entities.'],
             id="merge-one-id-twice",
         ),
         pytest.param(
             "merge_entities",
-            {"entities": ["Q5"]},
+            {"entities": ["Q3"]},
             [
-                '- entities is ["Q5"]. List should have at least 2 items after validation, not 1. Use a '
+                '- entities is ["Q3"]. List should have at least 2 items after validation, not 1. Use a '
                 "list with at least 2 items where each item is a string matching ^Q[1-9][0-9]*$."
             ],
             id="merge-one-id",
         ),
         pytest.param(
             "edit_entity",
-            {"entity": "Q5"},
+            {"entity": "Q3"},
             [
-                '- arguments is {"entity": "Q5"}. An edit needs a label, a description or aliases. Use at '
+                '- arguments is {"entity": "Q3"}. An edit needs a label, a description or aliases. Use at '
                 "least one of label, description and aliases."
             ],
             id="edit-nothing",
         ),
         pytest.param(
             "edit_entity",
-            {"entity": "Q5", "aliases": []},
+            {"entity": "Q3", "aliases": []},
             [
-                '- arguments is {"entity": "Q5", "aliases": []}. An edit needs a label, a description or '
+                '- arguments is {"entity": "Q3", "aliases": []}. An edit needs a label, a description or '
                 "aliases. Use at least one of label, description and aliases."
             ],
             id="edit-with-no-aliases",
         ),
         pytest.param(
             "edit_entity",
-            {"entity": "Q6", "description": "Table of  postings"},
+            {"entity": "Q4", "description": "Table of  postings"},
             [
-                '- description is "Table of  postings". Q5 already has this label and description. Use a '
-                "label or description that tells the entity apart from Q5. Or use merge_entities when it "
-                "is the same thing as Q5."
+                '- description is "Table of  postings". Q3 already has this label and description. Use a '
+                "label or description that tells the entity apart from Q3. Or use merge_entities when it "
+                "is the same thing as Q3."
             ],
             id="edit-into-a-duplicate",
-        ),
-        pytest.param(
-            "edit_entity",
-            {"entity": "Q2", "label": "folder"},
-            [
-                '- entity is "Q2". Q2 is a built-in class or property. It cannot be matched, merged or '
-                "edited. Use the id of an entity that is not built-in or removed."
-            ],
-            id="edit-built-in",
         ),
         pytest.param(
             "edit_entity",
@@ -414,9 +387,9 @@ def test_parallel_edits_all_stay(
         ),
         pytest.param(
             "edit_entity",
-            {"entity": "Q4", "description": "orders", "aliases": ["orders"]},
+            {"entity": "Q2", "description": "orders", "aliases": ["orders"]},
             [
-                '- entity is "Q4". Q4 is a file or directory in the inventory. Its label is its path. Its '
+                '- entity is "Q2". Q2 is a file or directory in the inventory. Its label is its path. Its '
                 "label and description cannot be edited. Use only new aliases for this entity or the id of "
                 "another entity."
             ],
@@ -435,13 +408,13 @@ def test_refused_correction_says_why_and_changes_nothing(
     lines: list[str],
 ) -> None:
     """
-    Arrange: a surveyed folder (Q3) with one file (Q4), and two entities (Q5, Q6) that share a label.
+    Arrange: a surveyed folder (Q1) with one file (Q2), and two entities (Q3, Q4) that share a label.
     Act: send a merge or an edit that cannot be done.
     Assert: the error has one plain line per problem, and the change log is unchanged.
     """
     database, _ = survey_files(tmp_path, {name: text})
     for each in entities:
-        create_entity(open_store(database), build_server_agent(), *each)
+        create_entity(open_store(database), *each)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     before = list_changes(database)
 
@@ -454,7 +427,7 @@ def test_refused_correction_says_why_and_changes_nothing(
 
 @pytest.mark.parametrize(
     ("first", "second", "said"),
-    [(("ledger", "table of postings"), ("journal", "posting table"), "Every id in the list leads to Q3")],
+    [(("ledger", "table of postings"), ("journal", "posting table"), "Every id in the list leads to Q1")],
 )
 def test_merge_of_a_merged_pair_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: tuple[str, str], second: tuple[str, str], said: str
@@ -466,13 +439,15 @@ def test_merge_of_a_merged_pair_refused(
     """
     database = find_database(create_store(tmp_path))
     kept, gone = (
-        create_entity(open_store(database), build_server_agent(), *first, []),
-        create_entity(open_store(database), build_server_agent(), *second, []),
+        create_entity(open_store(database), *first, []),
+        create_entity(open_store(database), *second, []),
     )
     run_tool(database, merge_entities, [kept, gone])
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, _, message = call_tool("merge_entities", {"entities": [gone, kept]})
+    failed, _, message = call_tool(
+        "merge_entities", {"entities": [Letter.ENTITY.format_id(each) for each in (gone, kept)]}
+    )
 
     assert failed
     assert said in message
@@ -490,7 +465,8 @@ def test_survey_refused_by_a_duplicate_names_the_path_and_the_way_out(
     """
     database, location = create_location(tmp_path, {name: text})
     label = str(location / name)
-    entity = create_entity(create_store(tmp_path), build_server_agent(), label, description, [])
+    entity = create_entity(create_store(tmp_path), label, description, [])
+    holder = Letter.ENTITY.format_id(entity)
     before = list_changes(database)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
@@ -501,46 +477,9 @@ def test_survey_refused_by_a_duplicate_names_the_path_and_the_way_out(
 
     assert failed
     assert message.splitlines()[1:] == [
-        f"- location is {format_value(str(location))}. {entity} already has the label {format_value(label)} and the "
+        f"- location is {format_value(str(location))}. {holder} already has the label {format_value(label)} and the "
         f'description "{description}", which the inventory gives to that path. Use this location again after '
-        f"edit_entity gives {entity} another label or description. Or use a location without that path."
+        f"edit_entity gives {holder} another label or description. Or use a location without that path."
     ]
     assert unchanged == before
     assert not failed_again
-
-
-@pytest.mark.parametrize(
-    ("label", "description", "alias"),
-    [("ledger", "table of postings", "gl")],
-)
-def test_merge_into_the_terms_of_a_third_entity_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str, description: str, alias: str
-) -> None:
-    """
-    Arrange: an entity with a label only, one with a description only, and a third with that label and description.
-    Act: merge the first two on the server.
-    Assert: the error names the entities sent and the third entity, and nothing is stored.
-    """
-    database = find_database(create_store(tmp_path))
-    store = open_store(database)
-    first, second, third = write_edits(
-        store,
-        build_server_agent(),
-        [
-            Create(label=label),
-            Create(description=description, aliases=[alias]),
-            Create(label=label, description=description),
-        ],
-    )
-    before = list_changes(database)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
-
-    failed, _, message = call_tool("merge_entities", {"entities": [first, second]})
-
-    assert failed
-    assert message.splitlines()[1:] == [
-        f'- entities is ["{first}", "{second}"]. {third} already has the label "{label}" and the '
-        f'description "{description}", which the merged entity would get. Use these entities again after '
-        f"edit_entity gives {third} another label or description."
-    ]
-    assert list_changes(database) == before

@@ -5,8 +5,8 @@ from collections.abc import Callable
 from itertools import takewhile
 from pathlib import Path
 
-from agent_skills_mcp.atlas.disk import find_disk_paths
-from agent_skills_mcp.atlas.records import Closed
+from agent_skills_mcp.atlas.inventory.disk import find_disk_paths
+from agent_skills_mcp.atlas.models.base import Closed
 
 
 class Listing(Closed):

@@ -4,13 +4,13 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue
 
-from agent_skills_mcp.atlas.inventory import Reason
-from agent_skills_mcp.atlas.listing import ClosedRules
-from agent_skills_mcp.atlas.mcp import count_ranges, lease_range, tag_inventory
-from agent_skills_mcp.atlas.tagging import Checked, NotSurveyed, Tag
-from agent_skills_mcp.atlas.vocabulary import Start
+from agent_skills_mcp.atlas.errors import NotSurveyed
+from agent_skills_mcp.atlas.inventory.listing import ClosedRules
+from agent_skills_mcp.atlas.mcp import count_ranges, tag_inventory
+from agent_skills_mcp.atlas.models.inventory import Checked, Reason, Tag
 
 from .files import run_git, write_files
+from .ranges import lease_every_range
 from .reads import read_inventory, select_changes
 from .tools import call_store, call_tool, open_store, run_tool, survey_location
 
@@ -237,7 +237,7 @@ def test_closed_rules_at_the_location_or_above_it_refuse_the_survey(
         survey_location(database, str(location / inner))
 
     assert refused.value.paths == [location / ".gitignore"]
-    assert len(call_store(open_store(database), select_changes)) == len(Start)
+    assert not call_store(open_store(database), select_changes)
 
 
 def write_rules_link(rules: Path) -> None:
@@ -498,17 +498,17 @@ def test_status_and_a_lease_pass_over_a_closed_path(
 ) -> None:
     """
     Arrange: a surveyed location with two files, one of which is closed after the survey.
-    Act: lease a range.
-    Assert: the lease is on the open file, and status counts one unreadable file.
+    Act: lease ranges until none is left.
+    Assert: the only lease is on the open file, and status counts one unreadable file.
     """
     location = write_files(user_path / "repo", contents)
     database = user_path / "atlas.sqlite3"
     survey_location(database, str(location))
     close_path(location / closed)
 
-    leased = run_tool(database, lease_range)
+    leased = lease_every_range(database)
 
-    assert leased.path == str(location / "a.txt")
+    assert [each.path for each in leased] == [str(location / "a.txt")]
     assert run_tool(database, count_ranges).files_unreadable == 1
 
 
@@ -532,7 +532,7 @@ def test_a_closed_repository_at_the_location_or_above_it_refuses_the_survey(
         survey_location(database, str(location / inner))
 
     assert refused.value.paths == [location / ".git"]
-    assert len(call_store(open_store(database), select_changes)) == len(Start)
+    assert not call_store(open_store(database), select_changes)
 
 
 @pytest.mark.parametrize("closed", [".git", ".git/objects", ".git/refs"])

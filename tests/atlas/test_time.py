@@ -6,21 +6,18 @@ from pathlib import Path
 import pytest
 from time_machine import Traveller
 
-from agent_skills_mcp.atlas.chunks import LeaseEnded
-from agent_skills_mcp.atlas.decisions import Created, New
-from agent_skills_mcp.atlas.inventory import Reason
+from agent_skills_mcp.atlas.errors import LeaseEnded
 from agent_skills_mcp.atlas.mcp import (
     commit_range,
-    lease_range,
     mark_range,
     merge_entities,
     resolve_range,
     tag_inventory,
 )
-from agent_skills_mcp.atlas.tagging import Tag
+from agent_skills_mcp.atlas.models.inventory import Reason, Tag
 
 from .files import survey_files
-from .ranges import commit_once, mark_once
+from .ranges import build_create, commit_once, lease_next_range, mark_once
 from .reads import list_changes
 from .tools import open_store, run_tool, survey_location, watch_write_lock
 
@@ -36,14 +33,14 @@ def tag_every_file(database: Path, location: Path) -> None:
 
 
 def merge_every_file_name(database: Path, location: Path) -> None:
-    leased = run_tool(database, lease_range)
+    leased = lease_next_range(database)
     items = run_tool(database, mark_range, leased.range, ["text=ledger", "text=orders", "text=items"])
     run_tool(database, commit_range, leased.range)
     decided = run_tool(
         database,
         resolve_range,
         leased.range,
-        [Created(create=New(item=each.id, label=each.quotes[0], description=str(location))) for each in items],
+        [build_create(each.id, each.quotes[0], str(location)) for each in items],
     )
     run_tool(database, merge_entities, [each.entity for each in decided.decided])
 
@@ -53,13 +50,13 @@ def test_every_change_of_a_survey_has_one_time(tmp_path: Path, contents: dict[st
     """
     Arrange: a new database.
     Act: survey a folder.
-    Assert: the changes have two times. One is of the database and the other is of the survey.
+    Assert: the changes have one time.
     """
     open_store(tmp_path / "atlas.sqlite3")
 
     database, _ = survey_files(tmp_path, contents)
 
-    assert len({each.at for each in list_changes(database)}) == 2
+    assert len({each.at for each in list_changes(database)}) == 1
 
 
 @pytest.mark.parametrize("contents", [{"db/a.sql": "ledger orders items\n", "db/b.sql": "ledger\n"}])
@@ -103,7 +100,7 @@ def test_a_lease_that_ends_while_the_call_waits_for_the_lock_is_refused(
     blocked: float,
     limit: float,
     later: float,
-    call: Callable[[Path, str, str], None],
+    call: Callable[[Path, int, str], object],
 ) -> None:
     """
     Arrange: a leased range, and another worker that holds the write lock until the lease has ended.
@@ -111,7 +108,7 @@ def test_a_lease_that_ends_while_the_call_waits_for_the_lock_is_refused(
     Assert: the call waits, and is then refused because the lease ended. Another worker gets the range.
     """
     database, _ = survey_files(tmp_path, contents)
-    leased = run_tool(database, lease_range)
+    leased = lease_next_range(database)
 
     with ThreadPoolExecutor() as pool, open_store(database).connect() as other:
         held = other.begin()
@@ -126,4 +123,4 @@ def test_a_lease_that_ends_while_the_call_waits_for_the_lock_is_refused(
 
     assert started
     assert waiting == {running}
-    assert run_tool(database, lease_range).text == leased.text
+    assert lease_next_range(database).text == leased.text

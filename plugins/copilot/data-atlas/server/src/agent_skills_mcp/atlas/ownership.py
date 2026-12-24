@@ -3,7 +3,7 @@ from pathlib import Path
 
 from sqlalchemy import Connection, Text, column, select, table
 
-from agent_skills_mcp.atlas.records import Closed
+from agent_skills_mcp.atlas.models.base import Closed
 
 
 def get_application_id() -> int:

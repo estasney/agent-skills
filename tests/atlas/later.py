@@ -23,8 +23,8 @@ depends_on = None
 
 
 def upgrade():
-    with op.batch_alter_table("annotation", recreate="always", table_kwargs={{"sqlite_strict": True}}) as annotation:
-        annotation.add_column(sa.Column("note", sa.Text()))
+    with op.batch_alter_table("mention", recreate="always", table_kwargs={{"sqlite_strict": True}}) as mention:
+        mention.add_column(sa.Column("note", sa.Text()))
     for statement in {list(statements)!r}:
         op.execute(statement)
 """,
