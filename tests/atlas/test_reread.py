@@ -3,8 +3,9 @@ from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
 
+import hypothesis
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, given
 from hypothesis import strategies as st
 from sqlalchemy import Connection, select
 
@@ -13,31 +14,32 @@ from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.models.changes import Rehashed
 from agent_skills_mcp.atlas.models.entities import Mentioned
 from agent_skills_mcp.atlas.models.extraction import Decided, Stage
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import get_mentions
 from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, revise
 
 from .files import survey_files
 from .ranges import build_match, commit_once, finish_range, lease_every_range, lease_next_range, mark_once
 from .reads import find_inventoried, read_history
-from .tools import call_store, choose_settings, open_store, run_tool, survey_location
+from .tools import call_store, run_tool, survey_location
 from .writes import create_entity, end_leases
 
 
-def survey_file(tmp_path: Path, name: str, data: bytes) -> tuple[Path, Path]:
-    database, location = survey_files(tmp_path, {name: data})
-    return database, location / name
+def survey_file(tmp_path: Path, name: str, data: bytes, **chosen: object) -> tuple[Settings, Path]:
+    settings, location = survey_files(tmp_path, {name: data}, **chosen)
+    return settings, location / name
 
 
-def edit_file(database: Path, file: Path, data: bytes) -> None:
+def edit_file(settings: Settings, file: Path, data: bytes) -> None:
     file.unlink()
     file.write_bytes(data)
-    survey_location(database, str(file.parent))
+    survey_location(settings, str(file.parent))
 
 
-def link_file(database: Path, file: Path, target: str) -> None:
+def link_file(settings: Settings, file: Path, target: str) -> None:
     file.unlink()
     file.symlink_to(target)
-    survey_location(database, str(file.parent))
+    survey_location(settings, str(file.parent))
 
 
 def list_lines(found: list[Mentioned]) -> list[int]:
@@ -50,8 +52,8 @@ def read_hash(connection: Connection, entity: int) -> str | None:
     )
 
 
-def read_hashes(database: Path, file: Path) -> tuple[str | None, list[tuple[str, str]]]:
-    store = open_store(database)
+def read_hashes(settings: Settings, file: Path) -> tuple[str | None, list[tuple[str, str]]]:
+    store = settings.engine
     entity = call_store(store, find_inventoried, str(file.resolve()))
     assert entity is not None
     changed = [
@@ -88,20 +90,20 @@ def test_an_edited_finished_file_is_read_again_and_keeps_its_old_mentions(
     Act: lease, mark and resolve the new text.
     Assert: the lease has the new text, the old mention is unchanged and the new one is added, and the file is done.
     """
-    database, file = survey_file(tmp_path, name, first.encode())
-    entity = create_entity(open_store(database), label, description, [])
-    finish_range(database, lease_next_range(database), [directive], entity)
-    before = run_tool(database, get_mentions, [entity]).result
-    edit_file(database, file, second.encode())
+    settings, file = survey_file(tmp_path, name, first.encode())
+    entity = create_entity(settings.engine, label, description, [])
+    finish_range(settings, lease_next_range(settings), [directive], entity)
+    before = run_tool(settings, get_mentions, [entity]).result
+    edit_file(settings, file, second.encode())
 
-    leased = lease_next_range(database)
-    finish_range(database, leased, [directive], entity)
+    leased = lease_next_range(settings)
+    finish_range(settings, leased, [directive], entity)
 
-    after = run_tool(database, get_mentions, [entity]).result
+    after = run_tool(settings, get_mentions, [entity]).result
     assert (leased.stage, leased.text) == (Stage.MARK, second)
     assert all(each in after for each in before)
     assert list_lines(after) == expected
-    assert lease_every_range(database) == []
+    assert lease_every_range(settings) == []
 
 
 @parametrize_terms()
@@ -127,27 +129,27 @@ def test_the_latest_survey_decides_the_version_in_any_sequence_of_edits(
     Assert: each text that is not empty is handed out the first time only, no mention is ever lost, and status counts
     the file as neither changed nor missing.
     """
-    database, file = survey_file(tmp_path, name, b"")
-    entity = create_entity(open_store(database), label, description, [])
+    settings, file = survey_file(tmp_path, name, b"")
+    entity = create_entity(settings.engine, label, description, [])
     read: list[str] = []
     held: list[Mentioned] = []
 
     for text in texts:
-        edit_file(database, file, text.encode())
-        leases = lease_every_range(database)
+        edit_file(settings, file, text.encode())
+        leases = lease_every_range(settings)
         for leased in leases:
-            finish_range(database, leased, [directive], entity)
-        now = run_tool(database, get_mentions, [entity]).result
+            finish_range(settings, leased, [directive], entity)
+        now = run_tool(settings, get_mentions, [entity]).result
         assert [each.text for each in leases] == ([text] if text and text not in read else [])
         assert all(each in now for each in held)
         assert len(now) == len(held) + len(leases)
-        found = run_tool(database, count_ranges)
+        found = run_tool(settings, count_ranges)
         assert (found.not_leased, found.files_changed, found.files_missing, found.done) == (0, 0, 0, int(bool(text)))
         read.append(text)
         held = now
 
 
-@settings(max_examples=30, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@hypothesis.settings(max_examples=30, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(texts=st.lists(st.sampled_from([b"a\n", b"b\n", b"c\n", b"", b"\xff"]), min_size=1, max_size=8))
 @pytest.mark.parametrize("name", ["f.txt"])
 def test_one_current_hash_and_every_change_logged(
@@ -158,13 +160,13 @@ def test_one_current_hash_and_every_change_logged(
     Act: write each content in turn and survey.
     Assert: the file has one content hash, that of the last content, and the change log has one per change of bytes.
     """
-    database, file = survey_file(tmp_path_factory.mktemp(name), name, texts[0])
+    settings, file = survey_file(tmp_path_factory.mktemp(name), name, texts[0])
 
     for data in texts[1:]:
-        edit_file(database, file, data)
+        edit_file(settings, file, data)
 
     hashes = [sha256(data).hexdigest() for data in texts]
-    assert read_hashes(database, file) == (
+    assert read_hashes(settings, file) == (
         hashes[-1],
         [(before, after) for before, after in pairwise(hashes) if before != after],
     )
@@ -195,17 +197,16 @@ def test_unfinished_ranges_of_an_old_version_wait_until_it_is_back(
     Assert: the edited file gives each of its own ranges. The first text goes on where it stopped. The marked range is at
     stage resolve with its item, and the others are at stage mark.
     """
-    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
-    database, file = survey_file(tmp_path, name, first.encode())
-    leased = lease_next_range(database)
-    marked = run_tool(database, mark, leased.range, [directive]).result
-    run_tool(database, commit, leased.range)
-    end_leases(database)
+    settings, file = survey_file(tmp_path, name, first.encode(), range_max=limit)
+    leased = lease_next_range(settings)
+    marked = run_tool(settings, mark, leased.range, [directive]).result
+    run_tool(settings, commit, leased.range)
+    end_leases(settings)
 
-    edit_file(database, file, second.encode())
-    new = lease_every_range(database)
-    edit_file(database, file, first.encode())
-    back = lease_every_range(database)
+    edit_file(settings, file, second.encode())
+    new = lease_every_range(settings)
+    edit_file(settings, file, first.encode())
+    back = lease_every_range(settings)
 
     texts = first.splitlines(keepends=True)
     assert [each.text for each in new] == second.splitlines(keepends=True)
@@ -225,15 +226,14 @@ def test_ranges_of_an_old_version_are_not_leased_before_the_next_survey(
     Act: lease, and read the status.
     Assert: no range is handed out, and the file counts as changed, because the latest survey found the other version.
     """
-    choose_settings(tmp_path / "atlas.sqlite3", range_max=len(first) // 2)
-    database, file = survey_file(tmp_path, name, first.encode())
-    lease_next_range(database)
-    edit_file(database, file, second.encode())
+    settings, file = survey_file(tmp_path, name, first.encode(), range_max=len(first) // 2)
+    lease_next_range(settings)
+    edit_file(settings, file, second.encode())
     file.write_bytes(first.encode())
 
-    leases = lease_every_range(database)
+    leases = lease_every_range(settings)
 
-    found = run_tool(database, count_ranges)
+    found = run_tool(settings, count_ranges)
     assert (found.not_leased, found.files_changed) == (0, 1)
     assert leases == []
 
@@ -249,19 +249,19 @@ def test_an_item_of_an_old_version_can_be_revised(
     Act: revise the match of the old item to the second entity.
     Assert: the old mention moves to the second entity, with its line and quote as they were.
     """
-    database, file = survey_file(tmp_path, name, first.encode())
+    settings, file = survey_file(tmp_path, name, first.encode())
     entity, other = (
-        create_entity(open_store(database), label, description, []),
-        create_entity(open_store(database), description, label, []),
+        create_entity(settings.engine, label, description, []),
+        create_entity(settings.engine, description, label, []),
     )
-    item = finish_range(database, lease_next_range(database), [directive], entity)
-    [before] = run_tool(database, get_mentions, [entity]).result
-    edit_file(database, file, second.encode())
+    item = finish_range(settings, lease_next_range(settings), [directive], entity)
+    [before] = run_tool(settings, get_mentions, [entity]).result
+    edit_file(settings, file, second.encode())
 
-    result = run_tool(database, revise, [build_match(item, other)]).result
+    result = run_tool(settings, revise, [build_match(item, other)]).result
 
     assert result == [Decided(item=item, entity=other)]
-    assert run_tool(database, get_mentions, [other]).result == [before.model_copy(update={"entity": other})]
+    assert run_tool(settings, get_mentions, [other]).result == [before.model_copy(update={"entity": other})]
 
 
 def parametrize_edited_texts() -> pytest.MarkDecorator:
@@ -270,12 +270,12 @@ def parametrize_edited_texts() -> pytest.MarkDecorator:
     )
 
 
-def edit_marked_file(folder: Path, name: str, first: str, second: str, directive: str) -> tuple[Path, int]:
-    database, file = survey_file(folder, name, first.encode())
-    leased = lease_next_range(database)
-    run_tool(database, mark, leased.range, [directive])
-    edit_file(database, file, second.encode())
-    return database, leased.range
+def edit_marked_file(folder: Path, name: str, first: str, second: str, directive: str) -> tuple[Settings, int]:
+    settings, file = survey_file(folder, name, first.encode())
+    leased = lease_next_range(settings)
+    run_tool(settings, mark, leased.range, [directive])
+    edit_file(settings, file, second.encode())
+    return settings, leased.range
 
 
 @parametrize_edited_texts()
@@ -287,7 +287,7 @@ def test_a_lease_on_the_old_version_is_refused_after_the_edit(
     first: str,
     second: str,
     directive: str,
-    call: Callable[[Path, int, str], object],
+    call: Callable[[Settings, int, str], object],
     said: str,
 ) -> None:
     """
@@ -295,10 +295,10 @@ def test_a_lease_on_the_old_version_is_refused_after_the_edit(
     Act: mark or commit under the old lease.
     Assert: the call is refused because the file changed.
     """
-    database, held = edit_marked_file(tmp_path, name, first, second, directive)
+    settings, held = edit_marked_file(tmp_path, name, first, second, directive)
 
     with pytest.raises(Refusal, match=said):
-        call(database, held, directive)
+        call(settings, held, directive)
 
 
 @parametrize_edited_texts()
@@ -310,9 +310,9 @@ def test_the_next_lease_after_the_edit_has_the_new_text(
     Act: lease a range.
     Assert: it has the new text.
     """
-    database, _ = edit_marked_file(tmp_path, name, first, second, directive)
+    settings, _ = edit_marked_file(tmp_path, name, first, second, directive)
 
-    leased = lease_next_range(database)
+    leased = lease_next_range(settings)
 
     assert leased.text == second
 
@@ -325,11 +325,11 @@ def test_a_link_replaced_by_a_file_with_the_same_bytes_is_read(tmp_path: Path, n
     Act: survey again and lease all.
     Assert: the text of the file is handed out.
     """
-    database, file = survey_file(tmp_path, name, b"")
-    link_file(database, file, target)
-    edit_file(database, file, target.encode())
+    settings, file = survey_file(tmp_path, name, b"")
+    link_file(settings, file, target)
+    edit_file(settings, file, target.encode())
 
-    leases = lease_every_range(database)
+    leases = lease_every_range(settings)
 
     assert [each.text for each in leases] == [target]
 
@@ -342,12 +342,12 @@ def test_a_file_replaced_by_a_link_with_the_same_bytes_is_not_changed(tmp_path: 
     Act: survey again, read the status and lease all.
     Assert: the file had a range before. The link does not count as a changed file, and nothing is handed out.
     """
-    database, file = survey_file(tmp_path, name, target.encode())
-    before = run_tool(database, count_ranges)
-    link_file(database, file, target)
+    settings, file = survey_file(tmp_path, name, target.encode())
+    before = run_tool(settings, count_ranges)
+    link_file(settings, file, target)
 
-    found = run_tool(database, count_ranges)
-    leases = lease_every_range(database)
+    found = run_tool(settings, count_ranges)
+    leases = lease_every_range(settings)
 
     assert before.not_leased == 1
     assert (found.not_leased, found.files_changed) == (0, 0)
@@ -365,14 +365,13 @@ def test_unfinished_ranges_of_an_old_version_do_not_hide_the_new_ones(
     Act: lease all.
     Assert: each range of the new version is handed out again, and none of the old version.
     """
-    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
-    database, file = survey_file(tmp_path, name, first.encode())
-    lease_every_range(database)
-    edit_file(database, file, second.encode())
-    lease_every_range(database)
-    end_leases(database)
+    settings, file = survey_file(tmp_path, name, first.encode(), range_max=limit)
+    lease_every_range(settings)
+    edit_file(settings, file, second.encode())
+    lease_every_range(settings)
+    end_leases(settings)
 
-    leases = lease_every_range(database)
+    leases = lease_every_range(settings)
 
     assert [each.text for each in leases] == second.splitlines(keepends=True)
 
@@ -388,17 +387,17 @@ def test_a_text_file_that_turns_binary_and_back_keeps_its_mentions(
     Act: replace its bytes with binary data and survey, then restore the text and survey, and lease all after each.
     Assert: nothing is handed out, the file does not count as changed, and the mentions stay as they are.
     """
-    database, file = survey_file(tmp_path, name, text.encode())
-    entity = create_entity(open_store(database), label, description, [])
-    finish_range(database, lease_next_range(database), [directive], entity)
-    before = run_tool(database, get_mentions, [entity]).result
+    settings, file = survey_file(tmp_path, name, text.encode())
+    entity = create_entity(settings.engine, label, description, [])
+    finish_range(settings, lease_next_range(settings), [directive], entity)
+    before = run_tool(settings, get_mentions, [entity]).result
 
     assert before
     for data in (binary, text.encode()):
-        edit_file(database, file, data)
-        assert lease_every_range(database) == []
-        assert run_tool(database, count_ranges).files_changed == 0
-        assert run_tool(database, get_mentions, [entity]).result == before
+        edit_file(settings, file, data)
+        assert lease_every_range(settings) == []
+        assert run_tool(settings, count_ranges).files_changed == 0
+        assert run_tool(settings, get_mentions, [entity]).result == before
 
 
 @parametrize_terms()
@@ -420,18 +419,18 @@ def test_an_edit_seen_from_two_nested_folders_is_read_once(
     Act: survey both folders, in either order, and finish every range that is handed out.
     Assert: the new text is handed out once, the file has one content hash, and both mentions are held.
     """
-    database, file = survey_file(tmp_path, name, first.encode())
-    survey_location(database, str(file.parent.parent))
-    entity = create_entity(open_store(database), label, description, [])
-    finish_range(database, lease_next_range(database), [directive], entity)
+    settings, file = survey_file(tmp_path, name, first.encode())
+    survey_location(settings, str(file.parent.parent))
+    entity = create_entity(settings.engine, label, description, [])
+    finish_range(settings, lease_next_range(settings), [directive], entity)
     file.write_bytes(second.encode())
     for folder in folders:
-        survey_location(database, str(file.parent / folder))
+        survey_location(settings, str(file.parent / folder))
 
-    leases = lease_every_range(database)
+    leases = lease_every_range(settings)
     for leased in leases:
-        finish_range(database, leased, [directive], entity)
+        finish_range(settings, leased, [directive], entity)
 
     assert [each.text for each in leases] == [second]
-    assert read_hashes(database, file)[0] == sha256(second.encode()).hexdigest()
-    assert len(run_tool(database, get_mentions, [entity]).result) == len([first, second])
+    assert read_hashes(settings, file)[0] == sha256(second.encode()).hexdigest()
+    assert len(run_tool(settings, get_mentions, [entity]).result) == len([first, second])

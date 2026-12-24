@@ -12,7 +12,7 @@ from agent_skills_mcp.atlas.tools.entities import edit_entity
 from agent_skills_mcp.models.settings import UserSettings
 
 from .reads import search_candidates
-from .tools import call_store, find_database, limit_candidates, run_tool
+from .tools import call_store, limit_candidates, run_tool
 from .writes import create_entity, create_named_entities, create_store, write_merge
 
 
@@ -69,7 +69,7 @@ def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: s
     Act: search, and look up candidates.
     Assert: both give only the entity with the similar name.
     """
-    store = create_store(tmp_path)
+    store = create_store(tmp_path).engine
     entity = create_entity(store, label, label, [])
     create_entity(store, other, other, [])
 
@@ -87,7 +87,7 @@ def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sen
     Act: search.
     Assert: nothing is found.
     """
-    store = create_store(tmp_path)
+    store = create_store(tmp_path).engine
     create_entity(store, label, label, [])
 
     assert call_store(store, search_names, limit_candidates(limit), sent) == []
@@ -116,7 +116,7 @@ def test_the_threshold_decides_what_is_similar(
     Act: search.
     Assert: the names whose similarity is at least the threshold come back, most similar first.
     """
-    store = create_store(tmp_path)
+    store = create_store(tmp_path).engine
     for label in labels:
         create_entity(store, label, label, [])
 
@@ -153,7 +153,7 @@ def test_a_word_inside_a_joined_name_finds_it(tmp_path: Path, inside: dict[str, 
     Act: search for each word inside each name.
     Assert: every search finds the name.
     """
-    store = create_store(tmp_path)
+    store = create_store(tmp_path).engine
     for label in inside:
         create_entity(store, label, label, [])
 
@@ -180,7 +180,7 @@ def test_names_that_contain_the_search_come_before_similar_names(
     Act: search.
     Assert: the names that contain the search come first, then the similar name.
     """
-    store = create_store(tmp_path)
+    store = create_store(tmp_path).engine
     for label in labels:
         create_entity(store, label, label, [])
 
@@ -199,7 +199,7 @@ def test_equally_similar_names_come_lowest_id_first(tmp_path: Path, labels: list
     Act: search.
     Assert: they come back lowest id first.
     """
-    store = create_store(tmp_path)
+    store = create_store(tmp_path).engine
     ids = [create_entity(store, label, label, []) for label in labels]
 
     assert [each.id for each in call_store(store, search_names, limit_candidates(limit), sent)] == ids
@@ -215,7 +215,7 @@ def test_trigrams_of_two_names_are_not_added_up(tmp_path: Path, names: list[str]
     Act: search.
     Assert: the entity is not found.
     """
-    store = create_store(tmp_path)
+    store = create_store(tmp_path).engine
     create_entity(store, names[0], names[0], names[1:])
     wanted = split_trigrams(sent)
     together = {gram for name in names for gram in split_trigrams(name)}
@@ -234,7 +234,7 @@ def test_the_most_similar_name_of_an_entity_is_the_match(
     Act: search.
     Assert: the entity comes back once, with the more similar name.
     """
-    store = create_store(tmp_path)
+    store = create_store(tmp_path).engine
     entity = create_entity(store, names[0], names[0], names[1:])
 
     assert [(each.id, each.match) for each in call_store(store, search_names, limit_candidates(limit), sent)] == [
@@ -254,9 +254,10 @@ def test_the_index_has_the_trigrams_of_every_name(
     Act: merge the entities.
     Assert: the index of the kept entity has the trigrams of the names of both.
     """
-    store = create_store(tmp_path)
+    settings = create_store(tmp_path)
+    store = settings.engine
     kept, gone = create_named_entities(store, [(names[0], names[0], names[1:]), (other[0], other[0], other[1:])])
-    run_tool(find_database(store), edit_entity, kept, aliases=[added])
+    run_tool(settings, edit_entity, kept, aliases=[added])
 
     write_merge(store, [kept, gone])
 
@@ -309,7 +310,7 @@ def generate_names(seed: int, count: int) -> list[str]:
 
 @pytest.fixture(name="large", scope="module")
 def create_large_store(tmp_path_factory: pytest.TempPathFactory) -> Engine:
-    store = create_store(tmp_path_factory.mktemp("large"))
+    store = create_store(tmp_path_factory.mktemp("large")).engine
     names = generate_names(7, 100_000)
     create_named_entities(store, [(names[at], names[at], names[at + 1 : at + 10]) for at in range(0, len(names), 10)])
     return store

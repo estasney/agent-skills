@@ -5,21 +5,23 @@ from functools import partial
 from itertools import permutations
 from pathlib import Path
 
+import hypothesis
 import pytest
 from fastmcp import Client
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, given
 from hypothesis import strategies as st
 from pydantic import JsonValue
 from time_machine import Traveller
 
 from agent_skills_mcp.atlas.errors import ItemsRefused, Refusal
 from agent_skills_mcp.atlas.models.extraction import Counts, Leased, NothingLeft, Stage
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_range, mark
 
 from .files import survey_files, write_files
 from .ranges import lease_every_range, lease_next_range
 from .reads import list_items, list_rows
-from .tools import build_server, call_store, choose_settings, open_store, run_tool, survey_location
+from .tools import build_server, build_settings, call_store, run_tool, survey_location
 
 
 def build_counts(not_leased: int, held: int, waiting: int, changed: int, missing: int) -> Counts:
@@ -34,8 +36,8 @@ def build_counts(not_leased: int, held: int, waiting: int, changed: int, missing
     )
 
 
-def count_mentions(database: Path) -> int:
-    return len(call_store(open_store(database), list_rows)["mention"])
+def count_mentions(settings: Settings) -> int:
+    return len(call_store(settings.engine, list_rows)["mention"])
 
 
 @pytest.mark.parametrize(
@@ -58,15 +60,14 @@ def test_ranges_end_at_the_last_line_end_within_the_limit(
     Act: lease ranges until none is left.
     Assert: each range ends at its last line end within the limit, or at the limit when a line is longer.
     """
-    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
-    database, _ = survey_files(tmp_path, {file: text.encode()})
+    settings, _ = survey_files(tmp_path, {file: text.encode()}, range_max=limit)
 
-    result = [each.text for each in lease_every_range(database)]
+    result = [each.text for each in lease_every_range(settings)]
 
     assert result == expected
 
 
-@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@hypothesis.settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(
     text=st.text(alphabet=st.sampled_from(["a", "\u00e9", "\U0001f600", " ", "\n", "\r"]), min_size=1, max_size=60),
     limit=st.integers(min_value=1, max_value=12),
@@ -78,10 +79,9 @@ def test_ranges_cover_every_code_point_once(tmp_path_factory: pytest.TempPathFac
     Assert: the ranges join to the whole text, and none is longer than the limit.
     """
     folder = tmp_path_factory.mktemp("cover")
-    choose_settings(folder / "atlas.sqlite3", range_max=limit)
-    database, _ = survey_files(folder, {"f.txt": text.encode()})
+    settings, _ = survey_files(folder, {"f.txt": text.encode()}, range_max=limit)
 
-    result = [each.text for each in lease_every_range(database)]
+    result = [each.text for each in lease_every_range(settings)]
 
     assert "".join(result) == text
     assert all(len(each) <= limit for each in result)
@@ -101,9 +101,9 @@ def test_only_text_files_are_leased(tmp_path: Path, contents: dict[str, bytes], 
     Act: lease ranges until none is left.
     Assert: each leased range is of a text file, in the mark stage, with its absolute path.
     """
-    database, location = survey_files(tmp_path, contents)
+    settings, location = survey_files(tmp_path, contents)
 
-    result = lease_every_range(database)
+    result = lease_every_range(settings)
 
     assert [each.path for each in result] == [str(location / name) for name in expected]
     assert {each.stage for each in result} == {Stage.MARK}
@@ -118,11 +118,10 @@ def test_a_held_range_is_not_leased_again(tmp_path: Path, clock: Traveller, text
     Act: ask for another range before the lease ends.
     Assert: nothing is left to lease.
     """
-    choose_settings(tmp_path / "atlas.sqlite3", lease_seconds=lease)
-    database, _ = survey_files(tmp_path, {file: text.encode()})
-    lease_next_range(database)
+    settings, _ = survey_files(tmp_path, {file: text.encode()}, lease_seconds=lease)
+    lease_next_range(settings)
 
-    result = run_tool(database, lease_range)
+    result = run_tool(settings, lease_range)
 
     assert result == NothingLeft()
 
@@ -138,12 +137,11 @@ def test_a_range_whose_lease_ended_is_leased_again_with_a_new_id(
     Act: ask for a range.
     Assert: the same text comes back in the mark stage under a new R id.
     """
-    choose_settings(tmp_path / "atlas.sqlite3", lease_seconds=lease)
-    database, _ = survey_files(tmp_path, {file: text.encode()})
-    first = lease_next_range(database)
+    settings, _ = survey_files(tmp_path, {file: text.encode()}, lease_seconds=lease)
+    first = lease_next_range(settings)
     clock.shift(timedelta(seconds=later))
 
-    result = lease_next_range(database)
+    result = lease_next_range(settings)
 
     assert (result.text, result.path, result.stage) == (first.text, first.path, Stage.MARK)
     assert result.range != first.range
@@ -171,18 +169,17 @@ def test_a_call_with_an_ended_lease_is_refused(
     Act: mark or commit the range.
     Assert: the call is refused because the lease ended, and nothing is stored.
     """
-    choose_settings(tmp_path / "atlas.sqlite3", lease_seconds=lease)
-    database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(database)
+    settings, _ = survey_files(tmp_path, {file: text.encode()}, lease_seconds=lease)
+    leased = lease_next_range(settings)
     clock.shift(timedelta(seconds=later))
 
     with pytest.raises(Refusal, match=said):
         match call:
             case "mark":
-                run_tool(database, mark, leased.range, [directive])
+                run_tool(settings, mark, leased.range, [directive])
             case _:
-                run_tool(database, commit, leased.range)
-    assert count_mentions(database) == 0
+                run_tool(settings, commit, leased.range)
+    assert count_mentions(settings) == 0
 
 
 @pytest.mark.parametrize("text", ["alpha beta\n"])
@@ -203,14 +200,13 @@ def test_each_successful_call_renews_the_lease(
     Act: commit the range.
     Assert: the commit is accepted, because the mark renewed the lease.
     """
-    choose_settings(tmp_path / "atlas.sqlite3", lease_seconds=lease)
-    database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(database)
+    settings, _ = survey_files(tmp_path, {file: text.encode()}, lease_seconds=lease)
+    leased = lease_next_range(settings)
     clock.shift(timedelta(seconds=step))
-    run_tool(database, mark, leased.range, [directive])
+    run_tool(settings, mark, leased.range, [directive])
     clock.shift(timedelta(seconds=step))
 
-    result = run_tool(database, commit, leased.range)
+    result = run_tool(settings, commit, leased.range)
 
     assert result.stage == Stage.RESOLVE
 
@@ -235,16 +231,15 @@ def test_a_refused_call_does_not_renew_the_lease(
     Act: commit the range.
     Assert: the commit is refused, because a refused call changes nothing.
     """
-    choose_settings(tmp_path / "atlas.sqlite3", lease_seconds=lease)
-    database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(database)
+    settings, _ = survey_files(tmp_path, {file: text.encode()}, lease_seconds=lease)
+    leased = lease_next_range(settings)
     clock.shift(timedelta(seconds=step))
     with pytest.raises(ItemsRefused):
-        run_tool(database, mark, leased.range, [directive])
+        run_tool(settings, mark, leased.range, [directive])
     clock.shift(timedelta(seconds=step))
 
     with pytest.raises(Refusal, match=said):
-        run_tool(database, commit, leased.range)
+        run_tool(settings, commit, leased.range)
 
 
 @pytest.mark.parametrize("said", ["changed since"])
@@ -261,16 +256,16 @@ def test_a_call_after_the_file_changed_is_refused(
     Act: mark or commit the range.
     Assert: the call is refused because the file changed.
     """
-    database, location = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(database)
+    settings, location = survey_files(tmp_path, {file: text.encode()})
+    leased = lease_next_range(settings)
     (location / file).write_bytes(after)
 
     with pytest.raises(Refusal, match=said):
         match call:
             case "mark":
-                run_tool(database, mark, leased.range, [directive])
+                run_tool(settings, mark, leased.range, [directive])
             case _:
-                run_tool(database, commit, leased.range)
+                run_tool(settings, commit, leased.range)
 
 
 @pytest.mark.parametrize("said", ["is gone since"])
@@ -285,12 +280,12 @@ def test_a_call_after_the_file_was_removed_is_refused(
     Act: mark the range.
     Assert: the call is refused because the file is missing.
     """
-    database, location = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(database)
+    settings, location = survey_files(tmp_path, {file: text.encode()})
+    leased = lease_next_range(settings)
     (location / file).unlink()
 
     with pytest.raises(Refusal, match=said):
-        run_tool(database, mark, leased.range, [directive])
+        run_tool(settings, mark, leased.range, [directive])
 
 
 @pytest.mark.parametrize("said", ["is not a range that lease_range returned"])
@@ -303,10 +298,10 @@ def test_a_range_never_leased_is_refused(tmp_path: Path, unknown: int, file: str
     Act: commit an R id.
     Assert: the call is refused because no lease_range call returned it.
     """
-    database, _ = survey_files(tmp_path, {file: data})
+    settings, _ = survey_files(tmp_path, {file: data})
 
     with pytest.raises(Refusal, match=said):
-        run_tool(database, commit, unknown)
+        run_tool(settings, commit, unknown)
 
 
 @pytest.mark.parametrize(
@@ -341,10 +336,10 @@ def test_mark_replies_one_item_per_name(
     Act: mark directives whose quotes share names after normalization.
     Assert: the reply has one M item per normalized name, each with the set of its quotes.
     """
-    database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(database)
+    settings, _ = survey_files(tmp_path, {file: text.encode()})
+    leased = lease_next_range(settings)
 
-    result = run_tool(database, mark, leased.range, directives).result
+    result = run_tool(settings, mark, leased.range, directives).result
 
     assert [each.quotes for each in result] == expected
     assert len({each.id for each in result}) == len(expected)
@@ -359,10 +354,10 @@ def test_mark_gives_candidates_from_the_store(tmp_path: Path, name: str, text: s
     Act: mark the file name.
     Assert: the item's candidates include the file's entity, by its alias.
     """
-    database, location = survey_files(tmp_path, {notes: text.encode(), name: data})
-    leased = next(each for each in lease_every_range(database) if each.path.endswith(notes))
+    settings, location = survey_files(tmp_path, {notes: text.encode(), name: data})
+    leased = next(each for each in lease_every_range(settings) if each.path.endswith(notes))
 
-    [result] = run_tool(database, mark, leased.range, [f"text={name}"]).result
+    [result] = run_tool(settings, mark, leased.range, [f"text={name}"]).result
 
     assert str(location / name) in [each.label for each in result.candidates]
 
@@ -376,13 +371,13 @@ def test_a_position_is_stored_once(tmp_path: Path, text: str, directive: str, ti
     Act: mark the same directive in several calls.
     Assert: one mention is stored, and every reply gives the same M item.
     """
-    database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(database)
+    settings, _ = survey_files(tmp_path, {file: text.encode()})
+    leased = lease_next_range(settings)
 
-    result = {run_tool(database, mark, leased.range, [directive]).result[0].id for _ in range(times)}
+    result = {run_tool(settings, mark, leased.range, [directive]).result[0].id for _ in range(times)}
 
     assert len(result) == 1
-    assert count_mentions(database) == 1
+    assert count_mentions(settings) == 1
 
 
 @pytest.mark.parametrize(("text", "directive", "quote"), [("alpha beta\n", "text=beta", "beta")])
@@ -393,13 +388,13 @@ def test_marks_become_items_only_at_commit(tmp_path: Path, text: str, directive:
     Act: read the items, then commit and read them again.
     Assert: there is no item before the commit, and one item with the quote after it.
     """
-    database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(database)
-    run_tool(database, mark, leased.range, [directive])
+    settings, _ = survey_files(tmp_path, {file: text.encode()})
+    leased = lease_next_range(settings)
+    run_tool(settings, mark, leased.range, [directive])
 
-    before = list_items(database)
-    run_tool(database, commit, leased.range)
-    after = list_items(database)
+    before = list_items(settings)
+    run_tool(settings, commit, leased.range)
+    after = list_items(settings)
 
     assert before == []
     assert [[each.quote for each in kept.mentions] for kept in after] == [[quote]]
@@ -417,16 +412,16 @@ def test_a_range_redone_after_its_lease_ended_keeps_only_the_committed_marks(
     Act: mark it again under the new lease and commit.
     Assert: the items are the marks of the committing lease only.
     """
-    database, _ = survey_files(tmp_path, {file: text.encode()})
-    first = lease_next_range(database)
-    run_tool(database, mark, first.range, [dropped])
+    settings, _ = survey_files(tmp_path, {file: text.encode()})
+    first = lease_next_range(settings)
+    run_tool(settings, mark, first.range, [dropped])
     clock.shift(timedelta(seconds=later))
-    second = lease_next_range(database)
+    second = lease_next_range(settings)
 
-    run_tool(database, mark, second.range, [redone])
-    run_tool(database, commit, second.range)
+    run_tool(settings, mark, second.range, [redone])
+    run_tool(settings, commit, second.range)
 
-    assert [(kept.lease, kept.name) for kept in list_items(database)] == [(second.range, redone.removeprefix("text="))]
+    assert [(kept.lease, kept.name) for kept in list_items(settings)] == [(second.range, redone.removeprefix("text="))]
 
 
 @pytest.mark.parametrize("said", ["It takes no more marks"])
@@ -439,12 +434,12 @@ def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, directive: s
     Act: mark the range again.
     Assert: the call is refused because the mark stage is closed.
     """
-    database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(database)
-    run_tool(database, commit, leased.range)
+    settings, _ = survey_files(tmp_path, {file: text.encode()})
+    leased = lease_next_range(settings)
+    run_tool(settings, commit, leased.range)
 
     with pytest.raises(Refusal, match=said):
-        run_tool(database, mark, leased.range, [directive])
+        run_tool(settings, mark, leased.range, [directive])
 
 
 @pytest.mark.parametrize("text", ["ab\ncd\nef\n"])
@@ -476,16 +471,15 @@ def test_status_counts_ranges_through_the_mark_stage(
     Act: read the status before any lease, after one lease, after its commit, and after the lease ended.
     Assert: the counts move from not leased to held to waiting for resolve.
     """
-    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
-    database, _ = survey_files(tmp_path, {file: text.encode()})
+    settings, _ = survey_files(tmp_path, {file: text.encode()}, range_max=limit)
 
-    fresh = run_tool(database, count_ranges)
-    leased = lease_next_range(database)
-    holding = run_tool(database, count_ranges)
-    run_tool(database, commit, leased.range)
-    committed = run_tool(database, count_ranges)
+    fresh = run_tool(settings, count_ranges)
+    leased = lease_next_range(settings)
+    holding = run_tool(settings, count_ranges)
+    run_tool(settings, commit, leased.range)
+    committed = run_tool(settings, count_ranges)
     clock.shift(timedelta(seconds=later))
-    ended = run_tool(database, count_ranges)
+    ended = run_tool(settings, count_ranges)
 
     assert [fresh, holding, committed, ended] == expected
 
@@ -502,13 +496,13 @@ def test_status_counts_files_changed_or_missing(
     Act: lease ranges until none is left, and read the status.
     Assert: one file changed, one missing, and only the unchanged file's range is held.
     """
-    database, location = survey_files(tmp_path, contents)
+    settings, location = survey_files(tmp_path, contents)
     (location / rewritten).write_bytes(data)
     (location / removed).unlink()
 
-    lease_every_range(database)
+    lease_every_range(settings)
 
-    result = run_tool(database, count_ranges)
+    result = run_tool(settings, count_ranges)
 
     assert result == expected
 
@@ -537,13 +531,12 @@ def test_nested_surveys_lease_every_range(
     Act: lease until nothing is left.
     Assert: every range of every file is handed out once, with the file's absolute path.
     """
-    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
-    database = tmp_path / "atlas.sqlite3"
+    settings = build_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     root = write_files(tmp_path, contents)
     for location in locations:
-        survey_location(database, str(root / location))
+        survey_location(settings, str(root / location))
 
-    leases = lease_every_range(database)
+    leases = lease_every_range(settings)
 
     assert sorted((each.path, each.text) for each in leases) == sorted(
         (str(root / name), line) for name, data in contents.items() for line in data.decode().splitlines(keepends=True)
@@ -560,12 +553,12 @@ def test_nested_surveys_count_no_file_as_missing(
     Act: read the status.
     Assert: each file's range counts as not leased, and no file as changed or missing.
     """
-    database = tmp_path / "atlas.sqlite3"
+    settings = build_settings(tmp_path / "atlas.sqlite3")
     root = write_files(tmp_path, contents)
     for location in locations:
-        survey_location(database, str(root / location))
+        survey_location(settings, str(root / location))
 
-    result = run_tool(database, count_ranges)
+    result = run_tool(settings, count_ranges)
 
     assert result == build_counts(len(contents), 0, 0, 0, 0)
 
@@ -590,23 +583,22 @@ def test_a_second_survey_gives_ranges_to_new_text_files(
     Assert: status counts the ranges of the new text files as not leased and the earlier ones as held, and
     lease_range hands out only the new ones.
     """
-    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
-    database, location = survey_files(tmp_path, contents)
-    before = lease_every_range(database)
+    settings, location = survey_files(tmp_path, contents, range_max=limit)
+    before = lease_every_range(settings)
     write_files(location, added)
 
-    survey_location(database, str(location))
+    survey_location(settings, str(location))
 
-    assert run_tool(database, count_ranges) == build_counts(len(texts), len(before), 0, 0, 0)
-    assert [each.text for each in lease_every_range(database)] == texts
+    assert run_tool(settings, count_ranges) == build_counts(len(texts), len(before), 0, 0, 0)
+    assert [each.text for each in lease_every_range(settings)] == texts
 
 
-def run_worker(database: Path) -> list[str]:
+def run_worker(settings: Settings) -> list[str]:
     done: list[str] = []
-    while isinstance(leased := run_tool(database, lease_range), Leased):
+    while isinstance(leased := run_tool(settings, lease_range), Leased):
         word = leased.text.split()[0]
-        run_tool(database, mark, leased.range, [f"text={word}"] if leased.text.count(word) == 1 else [])
-        run_tool(database, commit, leased.range)
+        run_tool(settings, mark, leased.range, [f"text={word}"] if leased.text.count(word) == 1 else [])
+        run_tool(settings, commit, leased.range)
         done.append(leased.text)
     return done
 
@@ -621,23 +613,22 @@ def test_parallel_workers_each_take_a_range_once(
     Act: run workers in parallel. Each leases, marks and commits until nothing is left.
     Assert: every range was committed by exactly one worker, and status counts each as held for its resolve stage.
     """
-    choose_settings(tmp_path / "atlas.sqlite3", range_max=limit)
     contents = {f"f{file}.txt": "".join(f"w{file}x{line}\n" for line in range(lines)).encode() for file in range(files)}
-    database, _ = survey_files(tmp_path, contents)
-    total = run_tool(database, count_ranges).not_leased
+    settings, _ = survey_files(tmp_path, contents, range_max=limit)
+    total = run_tool(settings, count_ranges).not_leased
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        result = [text for done in pool.map(run_worker, [database] * workers) for text in done]
+        result = [text for done in pool.map(run_worker, [settings] * workers) for text in done]
 
     assert len(result) == total
     assert sorted("".join(result).splitlines()) == sorted(
         line for data in contents.values() for line in data.decode().splitlines()
     )
-    assert run_tool(database, count_ranges) == build_counts(0, total, 0, 0, 0)
+    assert run_tool(settings, count_ranges) == build_counts(0, total, 0, 0, 0)
 
 
-async def run_mcp_round(database: Path, directives: list[str]) -> tuple[JsonValue, JsonValue, JsonValue]:
-    async with Client(build_server(database)) as client:
+async def run_mcp_round(settings: Settings, directives: list[str]) -> tuple[JsonValue, JsonValue, JsonValue]:
+    async with Client(build_server(settings)) as client:
         leased = await client.call_tool("lease_range", {})
         match leased.structured_content:
             case {"range": str(bound)}:
@@ -685,9 +676,9 @@ def test_the_tools_reply_through_the_server(
     Assert: the lease has an R id, stage, path, text and an empty list of items. The mark reply has one M item with both quotes. The status
     gives counts only, with the one range held.
     """
-    database, location = survey_files(tmp_path, {file: text.encode()})
+    settings, location = survey_files(tmp_path, {file: text.encode()})
 
-    leased, marked, counted = asyncio.run(run_mcp_round(database, directives))
+    leased, marked, counted = asyncio.run(run_mcp_round(settings, directives))
 
     assert leased == {"range": bound, "stage": stage, "path": str(location / file), "text": text, "items": []}
     assert marked == {"result": replied}
@@ -706,10 +697,10 @@ def test_a_symbolic_link_is_not_leased(tmp_path: Path, target: str, link: str, d
     """
     location = write_files(tmp_path / "repo", {target: data})
     (location / link).symlink_to(location / target)
-    database = tmp_path / "atlas.sqlite3"
-    survey_location(database, str(location))
+    settings = build_settings(tmp_path / "atlas.sqlite3")
+    survey_location(settings, str(location))
 
-    result = [each.path for each in lease_every_range(database)]
+    result = [each.path for each in lease_every_range(settings)]
 
     assert result == [str(location / target)]
 
@@ -723,15 +714,15 @@ def test_parallel_marks_on_one_range_lose_no_writes(tmp_path: Path, words: int, 
     Assert: every word is one item with one mention.
     """
     text = " ".join(f"w{word}y" for word in range(words)) + "\n"
-    database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(database)
+    settings, _ = survey_files(tmp_path, {file: text.encode()})
+    leased = lease_next_range(settings)
     sent = [f"text=w{word}y" for word in range(words)]
 
     with ThreadPoolExecutor(max_workers=threads) as pool:
-        list(pool.map(partial(run_tool, database, mark), [leased.range] * len(sent), [[one] for one in sent]))
-    run_tool(database, commit, leased.range)
+        list(pool.map(partial(run_tool, settings, mark), [leased.range] * len(sent), [[one] for one in sent]))
+    run_tool(settings, commit, leased.range)
 
-    assert sorted((kept.name, len(kept.mentions)) for kept in list_items(database)) == sorted(
+    assert sorted((kept.name, len(kept.mentions)) for kept in list_items(settings)) == sorted(
         (one.removeprefix("text="), 1) for one in sent
     )
 
@@ -744,14 +735,14 @@ def test_one_occurrence_is_one_mention(tmp_path: Path, text: str, names: list[st
     Act: mark the same occurrence again with a span that begins with white space.
     Assert: the call is refused, and one mention is stored.
     """
-    database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(database)
-    run_tool(database, mark, leased.range, names)
+    settings, _ = survey_files(tmp_path, {file: text.encode()})
+    leased = lease_next_range(settings)
+    run_tool(settings, mark, leased.range, names)
 
     with pytest.raises(ItemsRefused):
-        run_tool(database, mark, leased.range, [edged])
+        run_tool(settings, mark, leased.range, [edged])
 
-    assert count_mentions(database) == len(names)
+    assert count_mentions(settings) == len(names)
 
 
 @pytest.mark.parametrize(("text", "nested"), [("customer account\n", ["text=customer%20account", "text=account"])])
@@ -762,9 +753,9 @@ def test_a_name_inside_another_is_its_own_mention(tmp_path: Path, text: str, nes
     Act: mark both names.
     Assert: each is its own item.
     """
-    database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = lease_next_range(database)
+    settings, _ = survey_files(tmp_path, {file: text.encode()})
+    leased = lease_next_range(settings)
 
-    result = run_tool(database, mark, leased.range, nested).result
+    result = run_tool(settings, mark, leased.range, nested).result
 
     assert len(result) == len(nested)

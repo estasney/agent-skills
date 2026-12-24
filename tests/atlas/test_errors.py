@@ -5,6 +5,7 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from agent_skills_mcp.atlas.models.ids import Letter
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.problems import Problem
 
 from .files import survey_files
@@ -31,21 +32,21 @@ def fill_line(line: str, values: dict[str, JsonValue]) -> str:
     return line
 
 
-def call_refused_tool(database: Path, tool: str, arguments: JsonValue) -> tuple[bool, str]:
-    failed, _, message = call_tool(database, tool, TypeAdapter(dict[str, JsonValue]).validate_python(arguments))
+def call_refused_tool(settings: Settings, tool: str, arguments: JsonValue) -> tuple[bool, str]:
+    failed, _, message = call_tool(settings, tool, TypeAdapter(dict[str, JsonValue]).validate_python(arguments))
     return failed, message
 
 
-def arrange_values(tmp_path: Path, name: str, text: str) -> dict[str, JsonValue]:
-    database, location = survey_files(tmp_path, {name: text})
+def arrange_values(tmp_path: Path, name: str, text: str) -> tuple[Settings, dict[str, JsonValue]]:
+    settings, location = survey_files(tmp_path, {name: text})
     (tmp_path / "elsewhere").mkdir()
-    return {
+    return settings, {
         "<location>": str(location),
-        "<database>": str(database),
+        "<database>": str(settings.database),
         "<elsewhere>": str(tmp_path / "elsewhere"),
         "<absent>": str(tmp_path / "absent"),
         "<text file>": str(location / name),
-        "<range>": Letter.RANGE.format_id(lease_next_range(database).range),
+        "<range>": Letter.RANGE.format_id(lease_next_range(settings).range),
         "<directives>": read_parameter_text("mark", "directives").partition("\n")[0].removesuffix("."),
     }
 
@@ -225,10 +226,10 @@ def test_each_kind_of_error_is_one_plain_line(
     Act: send the call through the MCP server.
     Assert: the call fails with a header and one line that names what was sent, what is wrong and what is accepted.
     """
-    values = arrange_values(tmp_path, name, text)
+    settings, values = arrange_values(tmp_path, name, text)
     expected = fill_line(line, values)
 
-    failed, message = call_refused_tool(Path(str(values["<database>"])), tool, fill_template(arguments, values))
+    failed, message = call_refused_tool(settings, tool, fill_template(arguments, values))
 
     assert failed, f"{tool} accepted {arguments}"
     assert message == f"The call is refused and nothing changed. It has 1 problem.\n{expected}"
@@ -303,19 +304,18 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     Act: send the call through the MCP server.
     Assert: the error has one line per bad item, and nothing is stored.
     """
-    values = arrange_values(tmp_path, name, text)
-    database = tmp_path / "atlas.sqlite3"
+    settings, values = arrange_values(tmp_path, name, text)
     expected = [fill_line(line, values) for line in lines]
 
-    failed, message = call_refused_tool(Path(str(values["<database>"])), tool, fill_template(arguments, values))
+    failed, message = call_refused_tool(settings, tool, fill_template(arguments, values))
 
     assert failed, f"the {tool} call was accepted"
     assert message.splitlines() == [
         f"The call is refused and nothing changed. It has {len(lines)} problems.",
         *expected,
     ]
-    assert [row.reason for row in read_inventory(database, Path(str(values["<location>"])))] == [None]
-    assert list_items(database) == []
+    assert [row.reason for row in read_inventory(settings, Path(str(values["<location>"])))] == [None]
+    assert list_items(settings) == []
 
 
 @pytest.mark.parametrize(

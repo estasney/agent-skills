@@ -11,6 +11,7 @@ from agent_skills_mcp.atlas.errors import Refusal
 from agent_skills_mcp.atlas.inventory.survey import create_entries
 from agent_skills_mcp.atlas.models.changes import build_server_agent
 from agent_skills_mcp.atlas.models.inventory import Checked, Kind, Reason, State, Tag
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import edit_entity, get_mentions, merge_entities, search_entities
 from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, resolve, revise
 from agent_skills_mcp.atlas.tools.inventory import tag_inventory
@@ -18,20 +19,20 @@ from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 from .files import create_location, run_git, survey_files, write_files
 from .ranges import build_create, build_match, lease_every_range, lease_next_range
 from .reads import Filed, list_aliases, list_rows, read_inventory
-from .tools import call_store, open_store, run_tool, survey_location
+from .tools import call_store, run_tool, survey_location
 from .writes import create_entities, create_loose_entity, create_store, end_leases
 
 
-def list_texts(database: Path) -> list[str]:
-    return [each.text for each in lease_every_range(database)]
+def list_texts(settings: Settings) -> list[str]:
+    return [each.text for each in lease_every_range(settings)]
 
 
 def select_states(connection: Connection) -> dict[str, State | None]:
     return dict(connection.execute(select(orm.File.path, orm.File.state)).all())
 
 
-def read_state(database: Path, path: Path) -> State | None:
-    return call_store(open_store(database), select_states)[str(path.absolute())]
+def read_state(settings: Settings, path: Path) -> State | None:
+    return call_store(settings.engine, select_states)[str(path.absolute())]
 
 
 @pytest.mark.parametrize(
@@ -45,15 +46,15 @@ def test_an_edited_file_is_read_again_after_each_unfinished_lease(
     Act: lease every range.
     Assert: each lease had the text of its survey, and nothing else is open or counted as changed.
     """
-    database, location = create_location(tmp_path, {})
+    settings, location = create_location(tmp_path, {})
     read: list[list[str]] = []
     for content in contents:
         write_files(location, {name: content})
-        survey_location(database, str(location))
-        read.append(list_texts(database))
-        end_leases(database)
+        survey_location(settings, str(location))
+        read.append(list_texts(settings))
+        end_leases(settings)
 
-    counts = run_tool(database, count_ranges)
+    counts = run_tool(settings, count_ranges)
 
     assert read == [[content] for content in contents]
     assert (counts.not_leased, counts.files_changed) == (1, 0)
@@ -69,15 +70,15 @@ def test_a_survey_leaves_the_files_of_a_repository_that_git_did_not_enter(
     Act: survey both, in either order.
     Assert: the files of both are leased.
     """
-    database, location = create_location(tmp_path, outer)
+    settings, location = create_location(tmp_path, outer)
     write_files(location / max(order), inner)
     for each in order:
         run_git(location / each, "init", "-q")
 
     for each in order:
-        survey_location(database, str(location / each))
+        survey_location(settings, str(location / each))
 
-    assert sorted(list_texts(database)) == sorted([*outer.values(), *inner.values()])
+    assert sorted(list_texts(settings)) == sorted([*outer.values(), *inner.values()])
 
 
 @pytest.mark.parametrize("contents", [{"a.txt": "a", "c/.gitignore": "*.log\n", "c/b.txt": "b"}])
@@ -91,14 +92,14 @@ def test_a_known_file_in_a_closed_folder_is_unreadable(
     Act: survey again.
     Assert: the known file below it is unreadable, and the count names it.
     """
-    database, location = survey_files(user_path, contents)
+    settings, location = survey_files(user_path, contents)
     close_path(location / closed)
 
-    survey_location(database, str(location))
+    survey_location(settings, str(location))
 
-    found = call_store(open_store(database), select_states)
+    found = call_store(settings.engine, select_states)
     assert found[str(location.resolve() / file)] == State.UNREADABLE
-    assert run_tool(database, count_ranges).files_unreadable == list(found.values()).count(State.UNREADABLE)
+    assert run_tool(settings, count_ranges).files_unreadable == list(found.values()).count(State.UNREADABLE)
 
 
 @pytest.mark.parametrize(
@@ -112,16 +113,16 @@ def test_the_entity_of_a_lost_lease_is_not_found_after_the_next_decision(
     Act: under one lease after the other, create an entity for its item.
     Assert: a search finds only the last one.
     """
-    database, _ = survey_files(tmp_path, {f"{label}s.txt": text})
-    leased = lease_next_range(database)
-    [item] = run_tool(database, mark, leased.range, [f"text={label}"]).result
-    run_tool(database, commit, leased.range)
+    settings, _ = survey_files(tmp_path, {f"{label}s.txt": text})
+    leased = lease_next_range(settings)
+    [item] = run_tool(settings, mark, leased.range, [f"text={label}"]).result
+    run_tool(settings, commit, leased.range)
     for description in descriptions:
-        end_leases(database)
-        leased = lease_next_range(database)
-        run_tool(database, resolve, leased.range, [build_create(item.id, label, description)])
+        end_leases(settings)
+        leased = lease_next_range(settings)
+        run_tool(settings, resolve, leased.range, [build_create(item.id, label, description)])
 
-    found = run_tool(database, search_entities, label).result
+    found = run_tool(settings, search_entities, label).result
 
     assert [each.description for each in found] == descriptions[-1:]
 
@@ -137,12 +138,11 @@ def test_a_kept_entity_can_take_the_terms_of_the_merged_one(
     Act: give the kept one the label and the description that the other one had.
     Assert: it has them.
     """
-    store = create_store(tmp_path)
-    database = Path(tmp_path / "atlas.sqlite3")
-    ids = create_entities(store, [kept, gone])
-    run_tool(database, merge_entities, ids)
+    settings = create_store(tmp_path)
+    ids = create_entities(settings.engine, [kept, gone])
+    run_tool(settings, merge_entities, ids)
 
-    found = run_tool(database, edit_entity, ids[0], label=gone[0], description=gone[1])
+    found = run_tool(settings, edit_entity, ids[0], label=gone[0], description=gone[1])
 
     assert (found.id, found.label, found.description) == (ids[0], *gone)
 
@@ -163,13 +163,13 @@ def test_entities_with_the_same_name_merge_in_one_call(
     Act: merge them in one call.
     Assert: the kept entity has each name once.
     """
-    store = create_store(tmp_path)
-    ids = create_entities(store, entities)
+    settings = create_store(tmp_path)
+    ids = create_entities(settings.engine, entities)
 
-    found = run_tool(tmp_path / "atlas.sqlite3", merge_entities, ids)
+    found = run_tool(settings, merge_entities, ids)
 
     assert (found.id, found.aliases) == (ids[0], aliases)
-    assert call_store(store, list_aliases, ids[0]) == aliases
+    assert call_store(settings.engine, list_aliases, ids[0]) == aliases
 
 
 @pytest.mark.parametrize("names", [["ledger", "stock", "orders"]])
@@ -182,20 +182,20 @@ def test_a_match_on_the_oldest_id_of_a_merged_chain_lands_on_the_last_target(
     Act: revise a mention with the id that was merged first.
     Assert: the decision and every mention stand on the entity that is left.
     """
-    database, _ = survey_files(tmp_path, {"names.txt": " ".join(names)})
-    leased = lease_next_range(database)
-    items = [each.id for each in run_tool(database, mark, leased.range, [f"text={name}" for name in names]).result]
-    run_tool(database, commit, leased.range)
+    settings, _ = survey_files(tmp_path, {"names.txt": " ".join(names)})
+    leased = lease_next_range(settings)
+    items = [each.id for each in run_tool(settings, mark, leased.range, [f"text={name}" for name in names]).result]
+    run_tool(settings, commit, leased.range)
     decisions = [build_create(item, name, description) for item, name in zip(items, names, strict=True)]
-    lowest, middle, first = [each.entity for each in run_tool(database, resolve, leased.range, [*decisions]).decided]
-    run_tool(database, commit, leased.range)
-    run_tool(database, merge_entities, [middle, first])
-    run_tool(database, merge_entities, [lowest, middle])
+    lowest, middle, first = [each.entity for each in run_tool(settings, resolve, leased.range, [*decisions]).decided]
+    run_tool(settings, commit, leased.range)
+    run_tool(settings, merge_entities, [middle, first])
+    run_tool(settings, merge_entities, [lowest, middle])
 
-    [decided] = run_tool(database, revise, [build_match(items[-1], first)]).result
+    [decided] = run_tool(settings, revise, [build_match(items[-1], first)]).result
 
     assert (decided.entity, decided.redirected_from) == (lowest, first)
-    assert sorted(each.quote for each in run_tool(database, get_mentions, [lowest]).result) == sorted(names)
+    assert sorted(each.quote for each in run_tool(settings, get_mentions, [lowest]).result) == sorted(names)
 
 
 @pytest.mark.parametrize(("contents", "gone", "reason"), [({"x.txt": "x", "y.txt": "y"}, "x.txt", Reason.DOC)])
@@ -207,15 +207,15 @@ def test_a_reason_for_a_file_that_a_lease_found_missing_is_stored(
     Act: send the reason of the deleted file.
     Assert: it is stored, and only the other file is asked for.
     """
-    database, location = survey_files(tmp_path, contents)
+    settings, location = survey_files(tmp_path, contents)
     (location / gone).unlink()
-    lease_every_range(database)
+    lease_every_range(settings)
     rest = sorted(contents.keys() - {gone})
 
-    checked = run_tool(database, tag_inventory, str(location), [Tag(entry=gone, reason=reason)])
+    checked = run_tool(settings, tag_inventory, str(location), [Tag(entry=gone, reason=reason)])
 
     assert checked == Checked(done=False, missing=rest, extra=[], repeated=[], unopened=[])
-    assert Filed(entry=gone, reason=reason) in read_inventory(database, location)
+    assert Filed(entry=gone, reason=reason) in read_inventory(settings, location)
 
 
 @pytest.mark.parametrize("said", ["which the inventory gives to that path"])
@@ -230,15 +230,15 @@ def test_a_file_that_becomes_a_folder_does_not_take_the_terms_of_an_entity(
     Act: survey again.
     Assert: the survey is refused, and no table changed.
     """
-    database, location = survey_files(tmp_path, {name: text})
-    store = open_store(database)
+    settings, location = survey_files(tmp_path, {name: text})
+    store = settings.engine
     create_loose_entity(store, str(location.resolve() / name), description)
     (location / name).unlink()
     write_files(location, {below: text})
     before = call_store(store, list_rows)
 
     with pytest.raises(Refusal, match=said):
-        survey_location(database, str(location))
+        survey_location(settings, str(location))
 
     assert call_store(store, list_rows) == before
 
@@ -253,16 +253,16 @@ def test_a_pipe_in_the_place_of_a_file_is_a_missing_file(
     Act: mark a name in the range and survey again.
     Assert: the mark says that the file is gone, the survey ends, and the file counts as missing.
     """
-    database, location = survey_files(tmp_path, {name: text})
-    leased = lease_next_range(database)
+    settings, location = survey_files(tmp_path, {name: text})
+    leased = lease_next_range(settings)
     (location / name).unlink()
     os.mkfifo(location / name)
 
     with pytest.raises(Refusal, match=said):
-        run_tool(database, mark, leased.range, [directive])
-    survey_location(database, str(location))
+        run_tool(settings, mark, leased.range, [directive])
+    survey_location(settings, str(location))
 
-    assert run_tool(database, count_ranges).files_missing == 1
+    assert run_tool(settings, count_ranges).files_missing == 1
 
 
 @pytest.mark.parametrize(("name", "inside", "text"), [("x", "x/y.txt", "text")])
@@ -272,15 +272,15 @@ def test_a_folder_that_becomes_a_file_is_leased(tmp_path: Path, name: str, insid
     Act: survey again.
     Assert: the file is listed and leased, and the file that was in the folder is missing.
     """
-    database, location = survey_files(tmp_path, {inside: inside})
+    settings, location = survey_files(tmp_path, {inside: inside})
     (location / inside).unlink()
     (location / name).rmdir()
     write_files(location, {name: text})
 
-    survey_location(database, str(location))
+    survey_location(settings, str(location))
 
-    assert list_texts(database) == [text]
-    assert (read_state(database, location / name), read_state(database, location / inside)) == (
+    assert list_texts(settings) == [text]
+    assert (read_state(settings, location / name), read_state(settings, location / inside)) == (
         State.LISTED,
         State.MISSING,
     )
@@ -293,13 +293,13 @@ def test_a_deleted_folder_has_no_state(tmp_path: Path, folder: str, file: str) -
     Act: survey again.
     Assert: its file is missing, and the folder itself has no state.
     """
-    database, location = survey_files(tmp_path, {file: file})
+    settings, location = survey_files(tmp_path, {file: file})
     (location / file).unlink()
     (location / folder).rmdir()
 
-    survey_location(database, str(location))
+    survey_location(settings, str(location))
 
-    assert (read_state(database, location / folder), read_state(database, location / file)) == (None, State.MISSING)
+    assert (read_state(settings, location / folder), read_state(settings, location / file)) == (None, State.MISSING)
 
 
 @pytest.mark.parametrize("state", list(State))
@@ -310,10 +310,10 @@ def test_a_file_whose_text_is_the_name_of_a_state_is_leased(tmp_path: Path, name
     Act: lease every range and commit the mark stage.
     Assert: the text is leased, and the commit is taken.
     """
-    database, _ = survey_files(tmp_path, {name: state.value})
+    settings, _ = survey_files(tmp_path, {name: state.value})
 
-    [leased] = lease_every_range(database)
-    run_tool(database, commit, leased.range)
+    [leased] = lease_every_range(settings)
+    run_tool(settings, commit, leased.range)
 
     assert leased.text == state.value
 
@@ -324,7 +324,7 @@ def test_the_root_folder_gets_no_empty_name(tmp_path: Path) -> None:
     Act: create the entry of the root folder.
     Assert: it has no alias, because its path has no file name.
     """
-    store = create_store(tmp_path)
+    store = create_store(tmp_path).engine
 
     entries = call_store(store, create_entries, build_server_agent(), {Path(os.sep): Kind.DIRECTORY}, datetime.now(UTC))
 

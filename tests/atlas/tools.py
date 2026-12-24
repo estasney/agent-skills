@@ -3,7 +3,6 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
-from functools import cache
 from inspect import signature
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,11 +23,10 @@ from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.plain_errors import PlainErrors
 from tests.replies import join_text
 
-CHOSEN: dict[Path, Settings] = {}
-
 
 def build_settings(database: Path, **chosen: object) -> Settings:
     user = UserSettings()
+    database.parent.mkdir(parents=True, exist_ok=True)
     return Settings.model_validate(
         {
             "database": database,
@@ -40,17 +38,14 @@ def build_settings(database: Path, **chosen: object) -> Settings:
     )
 
 
-def choose_settings(database: Path, **chosen: object) -> None:
-    """Start the server of a test with settings other than the defaults."""
-    CHOSEN[database.resolve()] = build_settings(database.resolve(), **chosen)
+def create_database(database: Path) -> Settings:
+    settings = build_settings(database)
+    settings.engine.dispose()
+    return settings
 
 
-def find_settings(database: Path) -> Settings:
-    return CHOSEN.get(database.resolve()) or build_settings(database.resolve())
-
-
-def build_server(database: Path) -> FastMCP:
-    server = build_atlas_server(find_settings(database))
+def build_server(settings: Settings) -> FastMCP:
+    server = build_atlas_server(settings)
     server.add_middleware(PlainErrors())
     return server
 
@@ -59,36 +54,19 @@ def limit_candidates(limit: int, **chosen: object) -> Settings:
     return build_settings(Path("data-atlas.sqlite3"), candidate_limit=limit, **chosen)
 
 
-@cache
-def open_engine(database: Path) -> Engine:
-    database.parent.mkdir(parents=True, exist_ok=True)
-    return build_settings(database).engine
-
-
 def set_base(connection: Connection, base: str) -> None:
     connection.execute(update(orm.Setting).where(orm.Setting.name == "base").values(value=base))
 
 
-def open_store(database: Path, base: str | None = None) -> Engine:
-    engine = open_engine(database.resolve())
-    if base is not None:
-        call_store(engine, set_base, base)
-    return engine
-
-
-def run_tool[**P, R](database: Path, function: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
-    kwargs.setdefault("engine", open_store(database))
+def run_tool[**P, R](settings: Settings, function: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
+    kwargs.setdefault("engine", settings.engine)
     if "settings" in signature(function).parameters:
-        kwargs.setdefault("settings", find_settings(database))
+        kwargs.setdefault("settings", settings)
     return function(*args, **kwargs)
 
 
-def survey_location(database: Path, location: str) -> Survey:
-    return run_tool(database, list_inventory, location)
-
-
-def find_database(store: Engine) -> Path:
-    return Path(str(store.url.database))
+def survey_location(settings: Settings, location: str) -> Survey:
+    return run_tool(settings, list_inventory, location)
 
 
 def call_store[**P, R](
@@ -107,9 +85,9 @@ def run_export(database: Path, variables: Mapping[str, str]) -> subprocess.Compl
     )
 
 
-def call_tool(database: Path, name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
+def call_tool(settings: Settings, name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
     async def run() -> tuple[bool, JsonValue, str]:
-        async with Client(build_server(database)) as client:
+        async with Client(build_server(settings)) as client:
             result = await client.call_tool(name, arguments, raise_on_error=False)
             said = join_text(result.content)
             return result.is_error, result.structured_content, said

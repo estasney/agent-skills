@@ -1,8 +1,9 @@
 import re
 from urllib.parse import quote
 
+import hypothesis
 import pytest
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 from agent_skills_mcp.atlas.errors import Refusal
@@ -37,7 +38,7 @@ def draw_span(draw: st.DrawFn) -> tuple[str, tuple[str, str, str, str]]:
     return text, (text[before:start], text[start:first], text[last:end], text[end:after])
 
 
-@settings(max_examples=300, deadline=None)
+@hypothesis.settings(max_examples=300, deadline=None)
 @given(case=draw_span())
 def test_generated_directives_resolve_as_a_regular_expression_finds_them(
     case: tuple[str, tuple[str, str, str, str]],

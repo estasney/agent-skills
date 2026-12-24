@@ -7,6 +7,7 @@ from pydantic import JsonValue
 
 from agent_skills_mcp.atlas.models.changes import Created, Described, build_worker_agent
 from agent_skills_mcp.atlas.models.ids import Letter
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import (
     edit_entity,
     get_entities,
@@ -20,13 +21,13 @@ from agent_skills_mcp.problems import format_value
 from .files import create_location, survey_files
 from .ranges import build_create, lease_next_range
 from .reads import find_inventoried, list_changes, read_history
-from .tools import call_store, call_tool, find_database, open_store, run_tool
+from .tools import call_store, call_tool, run_tool
 from .writes import create_entity, create_store
 
 
-def list_descriptions(database: Path, entity: int) -> list[str]:
+def list_descriptions(settings: Settings, entity: int) -> list[str]:
     found: list[str] = []
-    for each in call_store(open_store(database), read_history, entity):
+    for each in call_store(settings.engine, read_history, entity):
         match each:
             case Created(description=description) | Described(after=description):
                 found.append(description)
@@ -35,12 +36,12 @@ def list_descriptions(database: Path, entity: int) -> list[str]:
     return found
 
 
-def create_marked_entities(database: Path, names: dict[str, str]) -> list[int]:
-    leased = lease_next_range(database)
-    items = run_tool(database, mark, leased.range, [f"text={name}" for name in names]).result
-    run_tool(database, commit, leased.range)
+def create_marked_entities(settings: Settings, names: dict[str, str]) -> list[int]:
+    leased = lease_next_range(settings)
+    items = run_tool(settings, mark, leased.range, [f"text={name}" for name in names]).result
+    run_tool(settings, commit, leased.range)
     decided = run_tool(
-        database,
+        settings,
         resolve,
         leased.range,
         [
@@ -48,7 +49,7 @@ def create_marked_entities(database: Path, names: dict[str, str]) -> list[int]:
             for item, (name, description) in zip(items, names.items(), strict=True)
         ],
     )
-    run_tool(database, commit, leased.range)
+    run_tool(settings, commit, leased.range)
     return [each.entity for each in decided.decided]
 
 
@@ -119,15 +120,15 @@ def test_correction_replies_with_the_resulting_entity(
     Act: call merge_entities or edit_entity on the server.
     Assert: the reply is the resulting entity in the shape of get_entities, and the last change is the worker's.
     """
-    database = find_database(create_store(tmp_path))
+    settings = create_store(tmp_path)
     for each in entities:
-        create_entity(open_store(database), *each)
+        create_entity(settings.engine, *each)
 
-    failed, result, _ = call_tool(database, tool, arguments)
+    failed, result, _ = call_tool(settings, tool, arguments)
 
     assert not failed
     assert result == expected
-    assert list_changes(database)[-1].agent == build_worker_agent()
+    assert list_changes(settings)[-1].agent == build_worker_agent()
 
 
 @pytest.mark.parametrize(
@@ -148,16 +149,16 @@ def test_merge_chain_moves_every_mention_to_the_lowest_id(
     Act: merge the middle one into the lowest, named by the id that was merged first.
     Assert: the lowest id has every mention and name, and each merged id leads to it.
     """
-    database, _ = survey_files(tmp_path, {file: text})
-    lowest, middle, highest = create_marked_entities(database, names)
-    run_tool(database, merge_entities, [highest, middle])
+    settings, _ = survey_files(tmp_path, {file: text})
+    lowest, middle, highest = create_marked_entities(settings, names)
+    run_tool(settings, merge_entities, [highest, middle])
 
-    result = run_tool(database, merge_entities, [highest, lowest])
+    result = run_tool(settings, merge_entities, [highest, lowest])
 
     assert (result.id, result.label, result.redirected_from) == (lowest, next(iter(names)), None)
     assert {result.label, *result.aliases} == set(names)
-    assert {each.quote for each in run_tool(database, get_mentions, [lowest]).result} == set(names)
-    assert [(each.id, each.redirected_from) for each in run_tool(database, get_entities, [middle, highest]).result] == [
+    assert {each.quote for each in run_tool(settings, get_mentions, [lowest]).result} == set(names)
+    assert [(each.id, each.redirected_from) for each in run_tool(settings, get_entities, [middle, highest]).result] == [
         (lowest, middle),
         (lowest, highest),
     ]
@@ -185,11 +186,13 @@ def parametrize_merges() -> pytest.MarkDecorator:
     )
 
 
-def create_rewritten_entities(folder: Path, entities: list[tuple[str, str]], rewrite: str) -> tuple[Path, list[int]]:
-    database = find_database(create_store(folder))
-    ids = [create_entity(open_store(database), *each, []) for each in entities]
-    run_tool(database, edit_entity, ids[-1], description=rewrite)
-    return database, ids
+def create_rewritten_entities(
+    folder: Path, entities: list[tuple[str, str]], rewrite: str
+) -> tuple[Settings, list[int]]:
+    settings = create_store(folder)
+    ids = [create_entity(settings.engine, *each, []) for each in entities]
+    run_tool(settings, edit_entity, ids[-1], description=rewrite)
+    return settings, ids
 
 
 @parametrize_merges()
@@ -201,13 +204,13 @@ def test_merge_keeps_the_descriptions_of_each_entity(
     Act: merge them in order.
     Assert: the kept entity has its own description, and each entity has every description that it had in its history.
     """
-    database, ids = create_rewritten_entities(tmp_path, entities, rewrite)
+    settings, ids = create_rewritten_entities(tmp_path, entities, rewrite)
 
     for one, other in merges:
-        run_tool(database, merge_entities, [ids[one], ids[other]])
+        run_tool(settings, merge_entities, [ids[one], ids[other]])
 
-    assert run_tool(database, get_entities, [ids[0]]).result[0].description == current
-    held = [description for entity in ids for description in list_descriptions(database, entity)]
+    assert run_tool(settings, get_entities, [ids[0]]).result[0].description == current
+    held = [description for entity in ids for description in list_descriptions(settings, entity)]
     assert held == [*(description for _, description in entities), rewrite]
 
 
@@ -223,17 +226,17 @@ def test_edit_of_a_merged_id_changes_the_kept_entity(
     Act: edit the description of the merged id.
     Assert: the kept entity has the new description, and the reply says which id was sent.
     """
-    database = find_database(create_store(tmp_path))
+    settings = create_store(tmp_path)
     kept, gone = (
-        create_entity(open_store(database), *first, []),
-        create_entity(open_store(database), *second, []),
+        create_entity(settings.engine, *first, []),
+        create_entity(settings.engine, *second, []),
     )
-    run_tool(database, merge_entities, [kept, gone])
+    run_tool(settings, merge_entities, [kept, gone])
 
-    result = run_tool(database, edit_entity, gone, description=description)
+    result = run_tool(settings, edit_entity, gone, description=description)
 
     assert (result.id, result.redirected_from, result.description) == (kept, gone, description)
-    assert run_tool(database, get_entities, [kept]).result[0].description == description
+    assert run_tool(settings, get_entities, [kept]).result[0].description == description
 
 
 @pytest.mark.parametrize(
@@ -248,13 +251,13 @@ def test_edit_keeps_old_values(
     Act: edit its label and description.
     Assert: the old label still finds it, and its history holds both descriptions.
     """
-    database = find_database(create_store(tmp_path))
-    entity = create_entity(open_store(database), label, description, [])
+    settings = create_store(tmp_path)
+    entity = create_entity(settings.engine, label, description, [])
 
-    run_tool(database, edit_entity, entity, label=new_label, description=new_description)
+    run_tool(settings, edit_entity, entity, label=new_label, description=new_description)
 
-    assert [(each.id, each.match) for each in run_tool(database, search_entities, label).result] == [(entity, label)]
-    assert list_descriptions(database, entity) == [description, new_description]
+    assert [(each.id, each.match) for each in run_tool(settings, search_entities, label).result] == [(entity, label)]
+    assert list_descriptions(settings, entity) == [description, new_description]
 
 
 @pytest.mark.parametrize(("name", "text", "aliases"), [("orders.sql", "select 1;\n", ["orders script"])])
@@ -264,12 +267,12 @@ def test_inventory_file_takes_aliases(tmp_path: Path, name: str, text: str, alia
     Act: edit it with new aliases only.
     Assert: it has its name and the new aliases, with its label and description unchanged.
     """
-    database, location = survey_files(tmp_path, {name: text})
-    file = call_store(open_store(database), find_inventoried, str(location / name))
+    settings, location = survey_files(tmp_path, {name: text})
+    file = call_store(settings.engine, find_inventoried, str(location / name))
     assert file is not None
-    [before] = run_tool(database, get_entities, [file]).result
+    [before] = run_tool(settings, get_entities, [file]).result
 
-    result = run_tool(database, edit_entity, file, aliases=aliases)
+    result = run_tool(settings, edit_entity, file, aliases=aliases)
 
     assert result == before.model_copy(update={"aliases": sorted([name, *aliases])})
 
@@ -286,18 +289,18 @@ def test_parallel_edits_all_stay(
     Act: edit its label, its description and its aliases at the same time, each alias in its own call.
     Assert: every edit is in the result, and none undid another.
     """
-    database = find_database(create_store(tmp_path))
-    entity = create_entity(open_store(database), label, description, [])
+    settings = create_store(tmp_path)
+    entity = create_entity(settings.engine, label, description, [])
 
     with ThreadPoolExecutor(len(aliases) + 2) as pool:
         for done in [
-            pool.submit(partial(run_tool, database, edit_entity), entity, label=new_label),
-            pool.submit(partial(run_tool, database, edit_entity), entity, description=new_description),
-            *(pool.submit(partial(run_tool, database, edit_entity), entity, aliases=[alias]) for alias in aliases),
+            pool.submit(partial(run_tool, settings, edit_entity), entity, label=new_label),
+            pool.submit(partial(run_tool, settings, edit_entity), entity, description=new_description),
+            *(pool.submit(partial(run_tool, settings, edit_entity), entity, aliases=[alias]) for alias in aliases),
         ]:
             done.result()
 
-    [result] = run_tool(database, get_entities, [entity]).result
+    [result] = run_tool(settings, get_entities, [entity]).result
     assert (result.label, result.description) == (new_label, new_description)
     assert result.aliases == sorted([*aliases, label])
 
@@ -407,16 +410,16 @@ def test_refused_correction_says_why_and_changes_nothing(
     Act: send a merge or an edit that cannot be done.
     Assert: the error has one plain line per problem, and the change log is unchanged.
     """
-    database, _ = survey_files(tmp_path, {name: text})
+    settings, _ = survey_files(tmp_path, {name: text})
     for each in entities:
-        create_entity(open_store(database), *each)
-    before = list_changes(database)
+        create_entity(settings.engine, *each)
+    before = list_changes(settings)
 
-    failed, _, message = call_tool(database, tool, arguments)
+    failed, _, message = call_tool(settings, tool, arguments)
 
     assert failed
     assert message.splitlines()[1:] == lines
-    assert list_changes(database) == before
+    assert list_changes(settings) == before
 
 
 @pytest.mark.parametrize(
@@ -431,15 +434,15 @@ def test_merge_of_a_merged_pair_refused(
     Act: merge the same two ids again.
     Assert: the call is refused because both ids lead to one entity.
     """
-    database = find_database(create_store(tmp_path))
+    settings = create_store(tmp_path)
     kept, gone = (
-        create_entity(open_store(database), *first, []),
-        create_entity(open_store(database), *second, []),
+        create_entity(settings.engine, *first, []),
+        create_entity(settings.engine, *second, []),
     )
-    run_tool(database, merge_entities, [kept, gone])
+    run_tool(settings, merge_entities, [kept, gone])
 
     failed, _, message = call_tool(
-        database, "merge_entities", {"entities": [Letter.ENTITY.format_id(each) for each in (gone, kept)]}
+        settings, "merge_entities", {"entities": [Letter.ENTITY.format_id(each) for each in (gone, kept)]}
     )
 
     assert failed
@@ -456,16 +459,16 @@ def test_survey_refused_by_a_duplicate_names_the_path_and_the_way_out(
     Act: call list_inventory on the folder, then edit the entity as the error says and call it again.
     Assert: the first call names the location, the entity and the path, and stores nothing. The second call succeeds.
     """
-    database, location = create_location(tmp_path, {name: text})
+    settings, location = create_location(tmp_path, {name: text})
     label = str(location / name)
-    entity = create_entity(create_store(tmp_path), label, description, [])
+    entity = create_entity(create_store(tmp_path).engine, label, description, [])
     holder = Letter.ENTITY.format_id(entity)
-    before = list_changes(database)
+    before = list_changes(settings)
 
-    failed, _, message = call_tool(database, "list_inventory", {"location": str(location)})
-    unchanged = list_changes(database)
-    run_tool(database, edit_entity, entity, description=rewrite)
-    failed_again, _, _ = call_tool(database, "list_inventory", {"location": str(location)})
+    failed, _, message = call_tool(settings, "list_inventory", {"location": str(location)})
+    unchanged = list_changes(settings)
+    run_tool(settings, edit_entity, entity, description=rewrite)
+    failed_again, _, _ = call_tool(settings, "list_inventory", {"location": str(location)})
 
     assert failed
     assert message.splitlines()[1:] == [

@@ -16,7 +16,7 @@ from agent_skills_mcp.atlas.tools.extraction import count_ranges
 from .files import survey_files, write_files
 from .ranges import lease_next_range
 from .reads import list_rows
-from .tools import call_store, open_store, run_tool, survey_location
+from .tools import build_settings, call_store, run_tool, survey_location
 
 
 @pytest.mark.parametrize("folder", ["a%20b", "what?", "one#two", "with space", "50%", "%s"])
@@ -30,12 +30,12 @@ def test_a_folder_name_with_special_characters_holds_a_database(
     Assert: the database is at that path, and the next call finds the range in it.
     """
     location = write_files(tmp_path / "repo", {name: text})
-    database = tmp_path / folder / "atlas.sqlite3"
+    settings = build_settings(tmp_path / folder / "atlas.sqlite3")
 
-    survey_location(database, str(location))
+    survey_location(settings, str(location))
 
-    assert database.is_file()
-    assert lease_next_range(database).text == text
+    assert settings.database.is_file()
+    assert lease_next_range(settings).text == text
 
 
 @pytest.mark.parametrize("contents", [{"f.txt": "see ledger\n"}])
@@ -48,12 +48,12 @@ def test_calls_at_the_same_time_on_one_engine_all_answer(
     Act: count its ranges from several threads at the same time.
     Assert: every call has the same answer.
     """
-    database, _ = survey_files(tmp_path, contents)
+    settings, _ = survey_files(tmp_path, contents)
 
     with ThreadPoolExecutor(callers) as pool:
-        counted = list(pool.map(partial(run_tool, function=count_ranges), [database] * callers))
+        counted = list(pool.map(partial(run_tool, function=count_ranges), [settings] * callers))
 
-    assert counted == [run_tool(database, count_ranges)] * callers
+    assert counted == [run_tool(settings, count_ranges)] * callers
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
@@ -64,7 +64,7 @@ def test_no_rows_change_nothing(tmp_path: Path, name: str, statement: Insert | U
     Act: run an insert, an update and a delete for a list of no rows.
     Assert: every row is as before.
     """
-    store = open_store(tmp_path / name)
+    store = build_settings(tmp_path / name).engine
     before = call_store(store, list_rows)
 
     call_store(store, execute_each, statement, [])

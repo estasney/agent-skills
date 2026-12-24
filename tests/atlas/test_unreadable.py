@@ -53,12 +53,12 @@ def test_status_counts_an_unreadable_file_and_the_others(
     Act: survey the files again.
     Assert: in the count of the ranges, the unreadable file and the range of the other file each count once.
     """
-    database, location = survey_files(tmp_path, dict.fromkeys(names, text))
+    settings, location = survey_files(tmp_path, dict.fromkeys(names, text))
     block(location / blocked, monkeypatch)
 
-    survey_location(database, str(location))
+    survey_location(settings, str(location))
 
-    assert run_tool(database, count_ranges) == build_counts(1, 1)
+    assert run_tool(settings, count_ranges) == build_counts(1, 1)
 
 
 @pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
@@ -71,10 +71,10 @@ def test_an_unreadable_file_is_passed_over_by_a_lease(
     Act: lease a range.
     Assert: the lease is on the other file.
     """
-    database, location = survey_files(tmp_path, dict.fromkeys(names, text))
+    settings, location = survey_files(tmp_path, dict.fromkeys(names, text))
     block(location / blocked, monkeypatch)
 
-    result = lease_next_range(database)
+    result = lease_next_range(settings)
 
     assert result.path == str(location / names[1])
 
@@ -89,11 +89,11 @@ def test_only_an_unreadable_file_left_is_nothing_to_lease(
     Act: lease a range.
     Assert: nothing is left to lease.
     """
-    database, location = survey_files(tmp_path, dict.fromkeys(names, text))
+    settings, location = survey_files(tmp_path, dict.fromkeys(names, text))
     block(location / blocked, monkeypatch)
-    lease_next_range(database)
+    lease_next_range(settings)
 
-    result = run_tool(database, lease_range)
+    result = run_tool(settings, lease_range)
 
     assert result == NothingLeft()
 
@@ -113,13 +113,13 @@ def test_a_mark_in_an_unreadable_file_is_refused_with_its_name(
     Act: mark a name in the range.
     Assert: the call is refused with a line that names the file.
     """
-    database, location = survey_files(tmp_path, {name: text})
-    leased = lease_next_range(database).range
+    settings, location = survey_files(tmp_path, {name: text})
+    leased = lease_next_range(settings).range
 
     with monkeypatch.context() as patched:
         block(location / name, patched)
         with pytest.raises(Refusal, match=said) as refused:
-            run_tool(database, mark, leased, [directive])
+            run_tool(settings, mark, leased, [directive])
 
     assert refused.value.wrong == f"{location / name} {said}"
 
@@ -136,21 +136,21 @@ def test_a_refused_mark_works_after_the_file_can_be_read_again(
     Act: mark the same name under the same lease.
     Assert: the mark is stored, and the range can be committed.
     """
-    database, location = survey_files(tmp_path, {name: text})
-    leased = lease_next_range(database).range
+    settings, location = survey_files(tmp_path, {name: text})
+    leased = lease_next_range(settings).range
     with monkeypatch.context() as patched:
         block(location / name, patched)
         with pytest.raises(Refusal, match=said):
-            run_tool(database, mark, leased, [directive])
+            run_tool(settings, mark, leased, [directive])
     if (location / name).parent.is_symlink():
         (location / name).parent.unlink()
         (location / name).parent.mkdir()
         (location / name).write_text(text, encoding="utf-8")
 
-    result = run_tool(database, mark, leased, [directive]).result
+    result = run_tool(settings, mark, leased, [directive]).result
 
     assert [each.quotes for each in result] == [[directive.removeprefix("text=")]]
-    assert run_tool(database, commit, leased).range == leased
+    assert run_tool(settings, commit, leased).range == leased
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError, NotADirectoryError])
@@ -163,15 +163,15 @@ def test_file_that_goes_before_it_is_read_is_missing(
     Act: lease a range.
     Assert: nothing is left, and the file counts as missing and not as unreadable.
     """
-    database, _ = survey_files(tmp_path, {name: text})
+    settings, _ = survey_files(tmp_path, {name: text})
 
     def lose(path: Path) -> bytes:
         raise error(path)
 
     monkeypatch.setattr(Path, "read_bytes", lose)
 
-    result = run_tool(database, lease_range)
+    result = run_tool(settings, lease_range)
 
-    counts = run_tool(database, count_ranges)
+    counts = run_tool(settings, count_ranges)
     assert result == NothingLeft()
     assert (counts.files_missing, counts.files_unreadable) == (1, 0)

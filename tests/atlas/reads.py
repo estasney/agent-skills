@@ -14,7 +14,7 @@ from agent_skills_mcp.atlas.queries.locations import build_location_condition
 from agent_skills_mcp.atlas.queries.places import join_places
 from agent_skills_mcp.atlas.settings import Settings
 
-from .tools import build_settings, call_store, open_store
+from .tools import call_store
 
 
 @dataclass(frozen=True)
@@ -105,8 +105,8 @@ def select_items(connection: Connection) -> list[Kept]:
     ]
 
 
-def list_items(database: Path) -> list[Kept]:
-    return call_store(open_store(database), select_items)
+def list_items(settings: Settings) -> list[Kept]:
+    return call_store(settings.engine, select_items)
 
 
 def select_inventory(connection: Connection, location: Path) -> list[Filed]:
@@ -123,16 +123,16 @@ def select_inventory(connection: Connection, location: Path) -> list[Filed]:
     )
 
 
-def read_inventory(database: Path, location: Path) -> list[Filed]:
-    return call_store(open_store(database), select_inventory, location.expanduser().resolve())
+def read_inventory(settings: Settings, location: Path) -> list[Filed]:
+    return call_store(settings.engine, select_inventory, location.expanduser().resolve())
 
 
 def search_candidates(connection: Connection, name: str, settings: Settings) -> list[Candidate]:
     return search.find_candidates(connection, settings, [name])[name]
 
 
-def find_candidates(database: Path, name: str) -> list[Candidate]:
-    return call_store(open_store(database), search_candidates, name, build_settings(database))
+def find_candidates(settings: Settings, name: str) -> list[Candidate]:
+    return call_store(settings.engine, search_candidates, name, settings)
 
 
 def list_rows(connection: Connection) -> dict[str, list[tuple[object, ...]]]:
@@ -153,8 +153,8 @@ def select_changes(connection: Connection) -> list[Change]:
     ]
 
 
-def list_changes(database: Path) -> list[Change]:
-    return call_store(open_store(database), select_changes)
+def list_changes(settings: Settings) -> list[Change]:
+    return call_store(settings.engine, select_changes)
 
 
 def read_history(connection: Connection, entity: int) -> list[Body]:

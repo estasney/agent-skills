@@ -13,6 +13,7 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.database.engine import create_database_engine
 from agent_skills_mcp.atlas.models.extraction import Decision
 from agent_skills_mcp.atlas.models.inventory import Reason, Tag
+from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tools.entities import (
     edit_entity,
     get_entities,
@@ -25,11 +26,11 @@ from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import survey_files, write_files
 from .ranges import build_create, build_match, fill_database, lease_next_range
-from .tools import open_store, run_tool, survey_location
+from .tools import build_settings, create_database, run_tool, survey_location
 
 
 def create_by_classes(path: Path) -> None:
-    open_store(path)
+    create_database(path)
 
 
 def build_migration_config() -> Config:
@@ -118,7 +119,7 @@ def test_every_table_is_strict(tmp_path: Path, name: str, prefixes: tuple[str, .
     Act: create one.
     Assert: every table is STRICT, except those of SQLite and of its full-text search.
     """
-    open_store(tmp_path / name)
+    create_database(tmp_path / name)
 
     tables = read_rows(tmp_path / name, "SELECT name, strict FROM pragma_table_list WHERE schema = 'main'")
     assert [table for table, strict in tables if not strict and not str(table).startswith(prefixes)] == []
@@ -161,7 +162,7 @@ def copy_filled_rows(folder: Path, database: Path, create: Callable[[Path], None
     filled, _ = fill_database(folder / "filled")
     create(database)
     with closing(sqlite3.connect(database, isolation_level=None)) as connection:
-        connection.execute("ATTACH ? AS filled", (str(filled),))
+        connection.execute("ATTACH ? AS filled", (str(filled.database),))
         for table in (
             "entity",
             "name",
@@ -273,7 +274,7 @@ def test_the_connection_of_an_engine_has_the_pragmas(tmp_path: Path, name: str, 
     Act: read the pragmas through a connection of its engine.
     Assert: foreign keys are checked, the journal is a write-ahead log, synchronous is NORMAL, and a call waits 60 seconds for a lock.
     """
-    with open_store(tmp_path / name).begin() as connection:
+    with build_settings(tmp_path / name).engine.begin() as connection:
         found = {statement: connection.execute(text(statement)).scalar_one() for statement in expected}
 
     assert found == expected
@@ -295,25 +296,25 @@ def list_statements(work: Callable[[], None]) -> list[str]:
     return list(issued)
 
 
-def call_every_tool(database: Path, location: Path) -> None:
-    leased = lease_next_range(database)
-    items = [each.id for each in run_tool(database, mark, leased.range, ["text=ledger", "text=orders"]).result]
-    run_tool(database, commit, leased.range)
-    decisions: list[Decision] = [build_create(item, f"thing {item}", "a database table") for item in items]
-    one, other = [each.entity for each in run_tool(database, resolve, leased.range, decisions).decided]
-    run_tool(database, commit, leased.range)
+def call_every_tool(settings: Settings, location: Path) -> None:
+    leased = lease_next_range(settings)
+    items = [each.id for each in run_tool(settings, mark, leased.range, ["text=ledger", "text=orders"]).result]
+    run_tool(settings, commit, leased.range)
+    decisions: list[Decision] = [build_create(item, f"thing {item}", "a settings table") for item in items]
+    one, other = [each.entity for each in run_tool(settings, resolve, leased.range, decisions).decided]
+    run_tool(settings, commit, leased.range)
     write_files(location, {"a.sql": "a new text", "new/d.sql": "a new file"})
-    survey_location(database, str(location))
-    run_tool(database, tag_inventory, str(location), [Tag(entry="a.sql", reason=Reason.SOURCE)])
-    run_tool(database, lease_range)
-    run_tool(database, count_ranges)
-    run_tool(database, revise, [build_match(items[0], other)])
-    run_tool(database, edit_entity, one, label="ledgers", description="a table", aliases=["books"])
-    run_tool(database, merge_entities, [one, other])
-    run_tool(database, get_entities, [one, other])
-    run_tool(database, get_mentions, [one])
+    survey_location(settings, str(location))
+    run_tool(settings, tag_inventory, str(location), [Tag(entry="a.sql", reason=Reason.SOURCE)])
+    run_tool(settings, lease_range)
+    run_tool(settings, count_ranges)
+    run_tool(settings, revise, [build_match(items[0], other)])
+    run_tool(settings, edit_entity, one, label="ledgers", description="a table", aliases=["books"])
+    run_tool(settings, merge_entities, [one, other])
+    run_tool(settings, get_entities, [one, other])
+    run_tool(settings, get_mentions, [one])
     for name in ("ledgers", "ledgre"):
-        run_tool(database, search_entities, name)
+        run_tool(settings, search_entities, name)
 
 
 def recreate_indexes(database: Path, order: Callable[[list[str]], list[str]]) -> None:
@@ -345,8 +346,8 @@ def test_the_tools_read_no_table_from_end_to_end(
     Assert: each step uses an index. Only the select of the lease and the two of the count go through a whole table, the
     one of the files.
     """
-    database, location = survey_files(tmp_path, contents)
-    issued = list_statements(lambda: call_every_tool(database, location))
-    recreate_indexes(database, order)
+    settings, location = survey_files(tmp_path, contents)
+    issued = list_statements(lambda: call_every_tool(settings, location))
+    recreate_indexes(settings.database, order)
 
-    assert [table for statement in issued for table in list_scanned(database, statement)] == read_whole
+    assert [table for statement in issued for table in list_scanned(settings.database, statement)] == read_whole
