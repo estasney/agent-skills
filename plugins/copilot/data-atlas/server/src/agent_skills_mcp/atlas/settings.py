@@ -3,11 +3,22 @@ from functools import cached_property
 from pathlib import Path
 
 from pydantic import Field, PositiveFloat, PositiveInt
-from sqlalchemy import Engine
+from sqlalchemy import URL, Engine, create_engine, event
+from sqlalchemy.engine.interfaces import DBAPIConnection
+from sqlalchemy.pool import ConnectionPoolEntry
 
-from agent_skills_mcp.atlas.database.engine import create_database_engine, migrate_database
+from agent_skills_mcp.atlas.database.migrate import migrate_database
 from agent_skills_mcp.atlas.models.base import Closed
 from agent_skills_mcp.models.settings import UserSettings
+
+
+def set_pragmas(dbapi_connection: DBAPIConnection, record: ConnectionPoolEntry) -> None:
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.execute("PRAGMA synchronous=NORMAL")
+    cursor.close()
+    dbapi_connection.autocommit = False
 
 
 class Settings(Closed):
@@ -20,7 +31,8 @@ class Settings(Closed):
 
     @cached_property
     def _engine(self) -> Engine:
-        engine = create_database_engine(self.database)
+        engine = create_engine(URL.create("sqlite", database=str(self.database)))
+        event.listen(engine, "connect", set_pragmas)
         migrate_database(engine, self.base)
         return engine
 

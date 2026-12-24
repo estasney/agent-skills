@@ -9,7 +9,6 @@ from sqlalchemy import Engine, TextClause, event, text
 from sqlalchemy.exc import IntegrityError
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.database.engine import create_database_engine
 from agent_skills_mcp.atlas.models.extraction import Decision
 from agent_skills_mcp.atlas.models.inventory import Reason, Tag
 from agent_skills_mcp.atlas.settings import Settings
@@ -35,9 +34,10 @@ def create_by_classes(path: Path) -> Engine:
 def create_by_revisions(path: Path) -> Engine:
     config = Config()
     config.set_main_option("script_location", "agent_skills_mcp.atlas.database:migrations")
-    engine = create_database_engine(path)
+    engine = build_settings(path).get_engine()
     with engine.begin() as connection:
         config.attributes["connection"] = connection
+        command.downgrade(config, "base")
         command.upgrade(config, "head")
     return engine
 
