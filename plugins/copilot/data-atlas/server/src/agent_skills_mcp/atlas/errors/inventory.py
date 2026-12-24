@@ -14,7 +14,7 @@ class LocationRefused(ArgumentRefused):
 
 class NotSurveyed(LocationRefused):
     def __init__(self, location: Path) -> None:
-        super().__init__(f"{location} has not been surveyed", "a location that inventory_list has surveyed")
+        super().__init__(f"{location} has not been surveyed", "a location that list_inventory has surveyed")
 
 
 class PathTaken(LocationRefused):

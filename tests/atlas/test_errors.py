@@ -10,14 +10,13 @@ from agent_skills_mcp.atlas.errors.entities import NothingToEdit, TermsTaken
 from agent_skills_mcp.atlas.errors.extraction import NoTextPrefix, Unmatched
 from agent_skills_mcp.atlas.errors.inventory import ClosedRules, GitMissing, GitRefused
 from agent_skills_mcp.atlas.models.ids import Letter
-from agent_skills_mcp.atlas.tools import read_tool_texts
 from agent_skills_mcp.models.settings import describe_atlas_database
 from agent_skills_mcp.problems import Problem
 
 from .files import survey_files
 from .ranges import lease_next_range
 from .reads import list_items, read_inventory
-from .tools import call_tool
+from .tools import call_tool, read_parameter_text
 from .writes import create_foreign_table
 
 
@@ -44,10 +43,6 @@ def call_refused_tool(tool: str, arguments: JsonValue) -> tuple[bool, str]:
     return failed, message
 
 
-def read_parameter_text(tool: str, parameter: str) -> str:
-    return read_tool_texts().find_tool(tool).parameters[parameter].partition("\n")[0].removesuffix(".")
-
-
 def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str) -> dict[str, JsonValue]:
     database, location = survey_files(tmp_path, {name: text})
     (tmp_path / "elsewhere").mkdir()
@@ -59,7 +54,7 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
         "<absent>": str(tmp_path / "absent"),
         "<text file>": str(location / name),
         "<range>": Letter.RANGE.format_id(lease_next_range(database).range),
-        "<directives>": read_parameter_text("mark", "directives"),
+        "<directives>": read_parameter_text("mark", "directives").partition("\n")[0].removesuffix("."),
         "<accepted>": describe_atlas_database(),
     }
 
@@ -69,13 +64,13 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
     ("tool", "arguments", "line"),
     [
         pytest.param(
-            "inventory_list",
+            "list_inventory",
             {"location": 3},
             "- location is 3. Input should be a valid string. Use a string.",
             id="wrong type",
         ),
         pytest.param(
-            "inventory_tag",
+            "tag_inventory",
             {"location": "<location>", "tags": [{"entry": "f.txt", "reason": "maybe"}]},
             "- tags[0].reason is \"maybe\". Input should be 'source', 'doc', 'config', 'data', "
             "'generated', 'vendored', 'test-data' or 'unknown'. Use one of \"source\", \"doc\", "
@@ -83,13 +78,13 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
             id="value outside the enum",
         ),
         pytest.param(
-            "inventory_tag",
+            "tag_inventory",
             {"location": "<location>", "tags": [{"reason": "doc"}]},
             "- tags[0].entry is missing. Use a string.",
             id="missing field",
         ),
         pytest.param(
-            "inventory_tag",
+            "tag_inventory",
             {"location": "<location>", "tags": [{"entry": "f.txt", "reason": "doc", "why": "x"}]},
             '- tags[0].why is "x". This field is not accepted here. Use only entry, reason.',
             id="extra field",
@@ -101,7 +96,7 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
             id="missing argument",
         ),
         pytest.param(
-            "status",
+            "count_ranges",
             {"limit": 5},
             "- limit is 5. This field is not accepted here. Use no fields.",
             id="unknown argument",
@@ -211,28 +206,28 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
             id="resolve before the mark commit",
         ),
         pytest.param(
-            "inventory_list",
+            "list_inventory",
             {"location": "<absent>"},
             '- location is "<absent>". There is no file or folder at <absent>. Use the path of an existing '
             "folder or file.",
             id="location does not exist",
         ),
         pytest.param(
-            "inventory_list",
+            "list_inventory",
             {"location": "<database>"},
             '- location is "<database>". <database> is the database. The database is never part of a '
             "source. Use a folder or file other than the database.",
             id="location is the database",
         ),
         pytest.param(
-            "inventory_list",
+            "list_inventory",
             {"location": "~nobodyhere/x"},
             '- location is "~nobodyhere/x". The home folder in ~nobodyhere/x is not known. Use the path of an '
             "existing folder or file.",
             id="list in an unknown home folder",
         ),
         pytest.param(
-            "inventory_tag",
+            "tag_inventory",
             {"location": "~nobodyhere/x", "tags": [{"entry": "f.txt", "reason": "doc"}]},
             '- location is "~nobodyhere/x". The home folder in ~nobodyhere/x is not known. Use the path of an '
             "existing folder or file.",
@@ -268,7 +263,7 @@ def test_each_kind_of_error_is_one_plain_line(
     ("tool", "arguments", "lines"),
     [
         pytest.param(
-            "inventory_tag",
+            "tag_inventory",
             {
                 "location": "<location>",
                 "tags": [
@@ -369,7 +364,7 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
         ),
     ],
 )
-@pytest.mark.parametrize(("tool", "arguments"), [("inventory_list", {"location": "<location>"}), ("status", {})])
+@pytest.mark.parametrize(("tool", "arguments"), [("list_inventory", {"location": "<location>"}), ("count_ranges", {})])
 def test_a_bad_database_setting_is_one_plain_line(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -404,7 +399,7 @@ def test_a_bad_database_setting_is_one_plain_line(
         "It has no application id. Its tables and indexes are notes. Use <accepted>."
     ],
 )
-@pytest.mark.parametrize(("tool", "arguments"), [("inventory_list", {"location": "<location>"}), ("status", {})])
+@pytest.mark.parametrize(("tool", "arguments"), [("list_inventory", {"location": "<location>"}), ("count_ranges", {})])
 def test_a_database_of_another_program_is_one_plain_line(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

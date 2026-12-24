@@ -7,19 +7,11 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 from time_machine import Traveller
 
-from agent_skills_mcp.atlas.mcp import (
-    commit_range,
-    count_ranges,
-    get_entities,
-    get_mentions,
-    mark_range,
-    merge_entities,
-    resolve_range,
-    revise_decisions,
-)
 from agent_skills_mcp.atlas.models import changes
 from agent_skills_mcp.atlas.models.extraction import Decided, Decision
 from agent_skills_mcp.atlas.models.ids import Letter
+from agent_skills_mcp.atlas.tools.entities import get_entities, get_mentions, merge_entities
+from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, resolve, revise
 from agent_skills_mcp.problems import format_value
 
 from .files import survey_files
@@ -30,7 +22,7 @@ from .writes import create_entities
 
 
 def read_quotes(database: Path, entity: int) -> list[str]:
-    return [each.quote for each in run_tool(database, get_mentions, [entity])]
+    return [each.quote for each in run_tool(database, get_mentions, [entity]).result]
 
 
 def parametrize_corrections() -> pytest.MarkDecorator:
@@ -61,11 +53,11 @@ def test_a_match_corrected_and_corrected_back_keeps_the_full_history(
     start = len(list_changes(database))
     item = finish_range(database, lease_next_range(database), [f"text={name}" for name in names], first)
 
-    replies = [run_tool(database, revise_decisions, [build_match(item, entity)]) for entity in (second, first)]
+    replies = [run_tool(database, revise, [build_match(item, entity)]).result for entity in (second, first)]
 
     assert replies == [[Decided(item=item, entity=second)], [Decided(item=item, entity=first)]]
     assert (read_quotes(database, first), read_quotes(database, second)) == (names, [])
-    assert [each.aliases for each in run_tool(database, get_entities, [first, second])] == [
+    assert [each.aliases for each in run_tool(database, get_entities, [first, second]).result] == [
         sorted(names),
         sorted(names),
     ]
@@ -95,9 +87,9 @@ def test_a_create_after_a_match_moves_the_mentions_to_the_new_entity(
     item = finish_range(database, lease_next_range(database), [f"text={name}"], wrong)
     before = run_tool(database, count_ranges)
 
-    [result] = run_tool(database, revise_decisions, [build_create(item, label, description)])
+    [result] = run_tool(database, revise, [build_create(item, label, description)]).result
 
-    [found, old] = run_tool(database, get_entities, [result.entity, wrong])
+    [found, old] = run_tool(database, get_entities, [result.entity, wrong]).result
     assert (found.label, found.description, found.aliases) == (label, description, [name])
     assert (read_quotes(database, result.entity), read_quotes(database, wrong)) == ([name], [])
     assert old.aliases == [name]
@@ -156,7 +148,7 @@ def test_a_match_is_corrected_after_its_file_is_gone(
     item = finish_range(database, lease_next_range(database), [f"text={name}"], wrong)
     (tmp_path / file).unlink()
 
-    run_tool(database, revise_decisions, [build_match(item, right)])
+    run_tool(database, revise, [build_match(item, right)])
 
     assert (read_quotes(database, wrong), read_quotes(database, right)) == ([], [name])
 
@@ -180,10 +172,10 @@ def test_two_agents_revising_one_item_both_stay_in_the_history(
     sent: list[list[Decision]] = [[build_match(item, entity)] for entity in others]
 
     with ThreadPoolExecutor(len(others)) as pool:
-        replies = list(pool.map(partial(run_tool, database, revise_decisions), sent))
+        replies = list(pool.map(partial(run_tool, database, revise), sent))
 
     gained = [each.entity for each in list_changes(database)[start:] if isinstance(each.body, changes.Decided)]
-    assert [each.entity for reply in replies for each in reply] == others
+    assert [each.entity for reply in replies for each in reply.result] == others
     assert sorted(gained) == sorted(others)
     assert {entity: read_quotes(database, entity) for entity in (wrong, *others)} == {
         wrong: [],
@@ -217,7 +209,7 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
     for lease in range(abandoned):
         clock.move_to(start - timedelta(seconds=(abandoned - lease) * later))
         leased = lease_next_range(database)
-        run_tool(database, mark_range, leased.range, [f"text={name}"])
+        run_tool(database, mark, leased.range, [f"text={name}"])
     clock.move_to(start)
     item = finish_range(database, lease_next_range(database), [f"text={name}"], wrong)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
@@ -312,9 +304,9 @@ def test_refused_revision_says_why_and_changes_nothing(
         create_entities(open_store(database), terms)[0],
     )
     second = lease_next_range(database)
-    run_tool(database, mark_range, second.range, [f"text={waiting}"])
-    run_tool(database, commit_range, second.range)
-    run_tool(database, mark_range, lease_next_range(database).range, [f"text={open_mark}"])
+    run_tool(database, mark, second.range, [f"text={waiting}"])
+    run_tool(database, commit, second.range)
+    run_tool(database, mark, lease_next_range(database).range, [f"text={open_mark}"])
     before = list_changes(database), run_tool(database, count_ranges)
 
     failed, _, message = call_tool("revise", {"decisions": decisions})
@@ -346,11 +338,11 @@ def test_one_entity_created_twice_in_a_call_names_the_other_decision(
     database, _ = survey_files(tmp_path, contents)
     [entity] = create_entities(open_store(database), terms)
     leased = lease_next_range(database)
-    items = [each.id for each in run_tool(database, mark_range, leased.range, [f"text={name}" for name in names])]
-    run_tool(database, commit_range, leased.range)
+    items = [each.id for each in run_tool(database, mark, leased.range, [f"text={name}" for name in names]).result]
+    run_tool(database, commit, leased.range)
     if tool == "revise":
-        run_tool(database, resolve_range, leased.range, [build_match(item, entity) for item in items])
-        run_tool(database, commit_range, leased.range)
+        run_tool(database, resolve, leased.range, [build_match(item, entity) for item in items])
+        run_tool(database, commit, leased.range)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     decisions: list[JsonValue] = [
         {"create": {"item": Letter.ITEM.format_id(item), "label": label, "description": description}} for item in items

@@ -10,20 +10,11 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.errors.extraction import FileMissing
 from agent_skills_mcp.atlas.errors.inventory import PathTaken
 from agent_skills_mcp.atlas.inventory.survey import create_entries
-from agent_skills_mcp.atlas.mcp import (
-    commit_range,
-    count_ranges,
-    edit_entity,
-    get_mentions,
-    mark_range,
-    merge_entities,
-    resolve_range,
-    revise_decisions,
-    search_entities,
-    tag_inventory,
-)
 from agent_skills_mcp.atlas.models.changes import build_server_agent
 from agent_skills_mcp.atlas.models.inventory import Checked, Kind, Reason, State, Tag
+from agent_skills_mcp.atlas.tools.entities import edit_entity, get_mentions, merge_entities, search_entities
+from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, resolve, revise
+from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import create_location, run_git, survey_files, write_files
 from .ranges import build_create, build_match, lease_every_range, lease_next_range
@@ -124,14 +115,14 @@ def test_the_entity_of_a_lost_lease_is_not_found_after_the_next_decision(
     """
     database, _ = survey_files(tmp_path, {f"{label}s.txt": text})
     leased = lease_next_range(database)
-    [item] = run_tool(database, mark_range, leased.range, [f"text={label}"])
-    run_tool(database, commit_range, leased.range)
+    [item] = run_tool(database, mark, leased.range, [f"text={label}"]).result
+    run_tool(database, commit, leased.range)
     for description in descriptions:
         end_leases(database)
         leased = lease_next_range(database)
-        run_tool(database, resolve_range, leased.range, [build_create(item.id, label, description)])
+        run_tool(database, resolve, leased.range, [build_create(item.id, label, description)])
 
-    found = run_tool(database, search_entities, label)
+    found = run_tool(database, search_entities, label).result
 
     assert [each.description for each in found] == descriptions[-1:]
 
@@ -194,20 +185,18 @@ def test_a_match_on_the_oldest_id_of_a_merged_chain_lands_on_the_last_target(
     """
     database, _ = survey_files(tmp_path, {"names.txt": " ".join(names)})
     leased = lease_next_range(database)
-    items = [each.id for each in run_tool(database, mark_range, leased.range, [f"text={name}" for name in names])]
-    run_tool(database, commit_range, leased.range)
+    items = [each.id for each in run_tool(database, mark, leased.range, [f"text={name}" for name in names]).result]
+    run_tool(database, commit, leased.range)
     decisions = [build_create(item, name, description) for item, name in zip(items, names, strict=True)]
-    lowest, middle, first = [
-        each.entity for each in run_tool(database, resolve_range, leased.range, [*decisions]).decided
-    ]
-    run_tool(database, commit_range, leased.range)
+    lowest, middle, first = [each.entity for each in run_tool(database, resolve, leased.range, [*decisions]).decided]
+    run_tool(database, commit, leased.range)
     run_tool(database, merge_entities, [middle, first])
     run_tool(database, merge_entities, [lowest, middle])
 
-    [decided] = run_tool(database, revise_decisions, [build_match(items[-1], first)])
+    [decided] = run_tool(database, revise, [build_match(items[-1], first)]).result
 
     assert (decided.entity, decided.redirected_from) == (lowest, first)
-    assert sorted(each.quote for each in run_tool(database, get_mentions, [lowest])) == sorted(names)
+    assert sorted(each.quote for each in run_tool(database, get_mentions, [lowest]).result) == sorted(names)
 
 
 @pytest.mark.parametrize(("contents", "gone", "reason"), [({"x.txt": "x", "y.txt": "y"}, "x.txt", Reason.DOC)])
@@ -267,7 +256,7 @@ def test_a_pipe_in_the_place_of_a_file_is_a_missing_file(tmp_path: Path, name: s
     os.mkfifo(location / name)
 
     with pytest.raises(FileMissing):
-        run_tool(database, mark_range, leased.range, [directive])
+        run_tool(database, mark, leased.range, [directive])
     survey_location(database, str(location))
 
     assert run_tool(database, count_ranges).files_missing == 1
@@ -321,7 +310,7 @@ def test_a_file_whose_text_is_the_name_of_a_state_is_leased(tmp_path: Path, name
     database, _ = survey_files(tmp_path, {name: state.value})
 
     [leased] = lease_every_range(database)
-    run_tool(database, commit_range, leased.range)
+    run_tool(database, commit, leased.range)
 
     assert leased.text == state.value
 

@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import Connection, Engine, event
 
-from agent_skills_mcp.atlas.mcp import count_ranges, get_entities, merge_entities, search_entities
+from agent_skills_mcp.atlas.tools.entities import get_entities, merge_entities, search_entities
+from agent_skills_mcp.atlas.tools.extraction import count_ranges
 
 from .files import survey_files
 from .ranges import lease_next_range
@@ -35,8 +36,8 @@ def test_entity_merged_during_a_read_is_answered_as_it_was(
     kept, gone = create_entities(open_store(database), names)
     run_after_the_first_select(open_store(database), table, lambda: run_tool(database, merge_entities, [kept, gone]))
 
-    [result] = run_tool(database, get_entities, [gone])
-    [after] = run_tool(database, get_entities, [gone])
+    [result] = run_tool(database, get_entities, [gone]).result
+    [after] = run_tool(database, get_entities, [gone]).result
 
     assert (result.id, result.label, result.description) == (gone, *names[1])
     assert (after.id, after.redirected_from) == (kept, gone)
@@ -55,7 +56,7 @@ def test_entity_merged_during_a_search_is_answered_as_it_was(
     kept, gone = create_entities(open_store(database), names)
     run_after_the_first_select(open_store(database), table, lambda: run_tool(database, merge_entities, [kept, gone]))
 
-    [result] = run_tool(database, search_entities, names[1][0])
+    [result] = run_tool(database, search_entities, names[1][0]).result
 
     assert (result.id, result.label, result.description) == (gone, *names[1])
 

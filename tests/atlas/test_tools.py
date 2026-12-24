@@ -1,11 +1,6 @@
-import asyncio
-
-from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas.tools import read_tool_texts
-
-from .tools import build_environment_server
+from .tools import list_served_tools
 
 
 def list_properties(schema: JsonValue) -> list[tuple[str, JsonValue]]:
@@ -32,58 +27,41 @@ def read_description(schema: JsonValue) -> JsonValue:
             return None
 
 
-def list_served_tools() -> dict[str, tuple[str | None, list[tuple[str, JsonValue]]]]:
-    async def list_tools() -> dict[str, tuple[str | None, list[tuple[str, JsonValue]]]]:
-        async with Client(build_environment_server()) as client:
-            return {
-                tool.name: (
-                    tool.description,
-                    list_properties(TypeAdapter(JsonValue).validate_python(tool.input_schema)),
-                )
-                for tool in await client.list_tools()
-            }
-
-    return asyncio.run(list_tools())
+def has_text(description: JsonValue) -> bool:
+    match description:
+        case str() if description.strip():
+            return True
+        case _:
+            return False
 
 
-def test_every_tool_is_served_with_its_text() -> None:
+def test_every_tool_has_a_text() -> None:
     """
-    Arrange: the texts of the tool registry.
-    Act: list the tools of the server.
-    Assert: the server and the registry have the same tools, and each one is served with its description.
+    Arrange: the server.
+    Act: list its tools.
+    Assert: each one has a description that is not blank.
     """
-    texts = read_tool_texts()
-
     served = list_served_tools()
 
-    assert {name: description for name, (description, _) in served.items()} == {
-        name: text.description for name, text in texts.tools.items()
+    assert served
+    assert [name for name, tool in served.items() if not has_text(tool.description)] == []
+
+
+def test_every_parameter_has_a_text() -> None:
+    """
+    Arrange: the server.
+    Act: list the parameters of every tool, at every depth of the schema.
+    Assert: each one has a description that is not blank.
+    """
+    served = {
+        name: list_properties(TypeAdapter(JsonValue).validate_python(tool.input_schema))
+        for name, tool in list_served_tools().items()
     }
 
-
-def test_every_parameter_is_served_with_its_text() -> None:
-    """
-    Arrange: the texts of the tool registry.
-    Act: list the parameters of every tool, at every depth of the schema.
-    Assert: each one is served with the text of its tool or else the shared text, and no text is left unused.
-    """
-    texts = read_tool_texts()
-
-    served = list_served_tools()
-
+    assert any(served.values())
     assert [
         (tool, name)
-        for tool, (_, properties) in served.items()
+        for tool, properties in served.items()
         for name, schema in properties
-        if read_description(schema) is None or read_description(schema) != texts.find_tool(tool).parameters.get(name)
+        if not has_text(read_description(schema))
     ] == []
-    used = {tool: {name for name, _ in properties} for tool, (_, properties) in served.items()}
-    assert [
-        (tool, name) for tool, text in texts.tools.items() for name in text.parameters if name not in used[tool]
-    ] == []
-    assert {
-        name
-        for tool, names in used.items()
-        for name in names
-        if name in texts.parameters and name not in texts.tools[tool].parameters
-    } == set(texts.parameters)

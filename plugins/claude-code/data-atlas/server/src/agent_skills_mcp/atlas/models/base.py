@@ -7,6 +7,10 @@ class Closed(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class Results[Each](Closed):
+    result: list[Each]
+
+
 def refuse_blank(text: str) -> str:
     if not text.strip():
         raise ValueError("It must have a character that is not white space")

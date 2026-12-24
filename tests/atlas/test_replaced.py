@@ -10,20 +10,13 @@ from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import git, orm
 from agent_skills_mcp.atlas.errors.extraction import FileMissing
-from agent_skills_mcp.atlas.mcp import (
-    count_ranges,
-    edit_entity,
-    get_entities,
-    get_mentions,
-    lease_range,
-    list_inventory,
-    mark_range,
-    tag_inventory,
-)
 from agent_skills_mcp.atlas.models.changes import Body, KindChanged
 from agent_skills_mcp.atlas.models.entities import Found
 from agent_skills_mcp.atlas.models.extraction import NothingLeft, Stage
 from agent_skills_mcp.atlas.models.inventory import Checked, Kind, Reason, Row, Tag
+from agent_skills_mcp.atlas.tools.entities import edit_entity, get_entities, get_mentions
+from agent_skills_mcp.atlas.tools.extraction import count_ranges, lease_range, mark
+from agent_skills_mcp.atlas.tools.inventory import list_inventory, tag_inventory
 
 from .files import survey_files, write_files
 from .ranges import finish_range, lease_next_range
@@ -80,7 +73,7 @@ def read_kind(connection: Connection, entity: int) -> tuple[Kind, bool, str]:
 
 
 def read_aliases(database: Path, entity: int) -> list[str]:
-    [found] = run_tool(database, get_entities, [entity])
+    [found] = run_tool(database, get_entities, [entity]).result
     match found:
         case Found(aliases=held):
             return held
@@ -116,7 +109,7 @@ def test_an_older_listing_never_replaces_a_newer_one(
     """
     Arrange: a surveyed folder, and a survey that is held after it listed the disk.
     Act: ignore a file, start a second survey while the first is held, then let the first one go on.
-    Assert: the second survey waits for the first, and inventory_tag asks only for the files of the second listing.
+    Assert: the second survey waits for the first, and tag_inventory asks only for the files of the second listing.
     """
     database, repo = survey_files(tmp_path, files)
     listed, released = Event(), Event()
@@ -235,13 +228,13 @@ def test_a_half_finished_file_that_turns_into_a_folder_keeps_its_mention_and_lea
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, repo, entity = create_half_finished_file(tmp_path, name, folder, text, directive, label, description)
-    before = run_tool(database, get_mentions, [entity])
+    before = run_tool(database, get_mentions, [entity]).result
 
     replace_path(repo / name, folder)
     survey_location(database, str(repo))
 
     assert before
-    assert run_tool(database, get_mentions, [entity]) == before
+    assert run_tool(database, get_mentions, [entity]).result == before
     assert run_tool(database, lease_range) == NothingLeft()
 
 
@@ -266,7 +259,7 @@ def test_a_file_that_was_a_folder_for_a_while_goes_on_with_its_ranges(
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, repo, entity = create_half_finished_file(tmp_path, name, folder, text, directive, label, description)
-    before = run_tool(database, get_mentions, [entity])
+    before = run_tool(database, get_mentions, [entity]).result
     replace_path(repo / name, folder)
     survey_location(database, str(repo))
 
@@ -275,7 +268,7 @@ def test_a_file_that_was_a_folder_for_a_while_goes_on_with_its_ranges(
     leased = lease_next_range(database)
 
     assert before
-    assert run_tool(database, get_mentions, [entity]) == before
+    assert run_tool(database, get_mentions, [entity]).result == before
     assert (leased.stage, leased.text) == (Stage.MARK, rest)
     assert run_tool(database, lease_range) == NothingLeft()
 
@@ -305,7 +298,7 @@ def test_a_location_that_changes_kind_asks_only_for_what_is_there(
     """
     Arrange: a surveyed location that is then replaced by the other kind.
     Act: survey it again.
-    Assert: the survey and inventory_tag ask for the new entries only.
+    Assert: the survey and tag_inventory ask for the new entries only.
     """
     database, location = replace_surveyed_location(tmp_path, first, second)
 
@@ -357,14 +350,14 @@ def test_a_file_that_left_the_listing_is_not_asked_for_and_keeps_its_records(
     """
     Arrange: a surveyed folder with an untagged, finished file that has a mention.
     Act: delete the file, or ignore it, and survey again.
-    Assert: inventory_tag no longer asks for it. Its history and its mention are unchanged. Status counts it as missing
+    Assert: tag_inventory no longer asks for it. Its history and its mention are unchanged. Status counts it as missing
     only when it is not on disk.
     """
     database, repo = survey_files(tmp_path, {name: text})
     entity = create_entity(open_store(database), label, description, [])
     finish_range(database, lease_next_range(database), [directive], entity)
     file = find_entity(database, repo / name)
-    mentions = run_tool(database, get_mentions, [entity])
+    mentions = run_tool(database, get_mentions, [entity]).result
     history = read_bodies(database, file)
     write_files(repo, {**others, **ignored})
     if not ignored:
@@ -374,7 +367,7 @@ def test_a_file_that_left_the_listing_is_not_asked_for_and_keeps_its_records(
 
     assert run_tool(database, tag_inventory, str(repo), []) == build_reply(expected)
     assert mentions
-    assert run_tool(database, get_mentions, [entity]) == mentions
+    assert run_tool(database, get_mentions, [entity]).result == mentions
     assert history
     assert read_bodies(database, file) == history
     assert run_tool(database, count_ranges).files_missing == int(not ignored)
@@ -481,7 +474,7 @@ def test_a_mark_is_refused_while_a_folder_is_in_the_place_of_the_file(
     database, _, held = replace_held_file(tmp_path, name, text, folder)
 
     with pytest.raises(FileMissing):
-        run_tool(database, mark_range, held, [directive])
+        run_tool(database, mark, held, [directive])
 
 
 @parametrize_held_files()
@@ -497,7 +490,7 @@ def test_a_range_held_while_its_file_turns_into_a_folder_goes_on_when_the_file_i
     replace_path(repo / name, text)
     survey_location(database, str(repo))
 
-    [item] = run_tool(database, mark_range, held, [directive])
+    [item] = run_tool(database, mark, held, [directive]).result
 
     assert "".join(item.quotes) in directive
 
@@ -506,8 +499,8 @@ def test_a_range_held_while_its_file_turns_into_a_folder_goes_on_when_the_file_i
 def test_an_open_database_in_the_location_is_never_listed(tmp_path: Path, files: dict[str, str], database: str) -> None:
     """
     Arrange: a folder that holds the database, and another connection that keeps its side files on disk.
-    Act: survey the folder twice, before and after the database exists, and ask with inventory_tag after each.
-    Assert: neither the surveys nor inventory_tag name the database or its side files.
+    Act: survey the folder twice, before and after the database exists, and ask with tag_inventory after each.
+    Assert: neither the surveys nor tag_inventory name the database or its side files.
     """
     repo = tmp_path / "repo"
     write_files(repo, files)

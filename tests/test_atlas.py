@@ -10,11 +10,10 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
+from agent_skills_mcp.atlas.deps import read_atlas_settings
 from agent_skills_mcp.atlas.errors.extraction import DirectiveRefused
 from agent_skills_mcp.atlas.extraction.directives import Directive, parse_directive
-from agent_skills_mcp.atlas.mount import read_atlas_settings
 from agent_skills_mcp.atlas.settings import get_variable_name
-from agent_skills_mcp.atlas.tools import read_tool_texts
 from agent_skills_mcp.models.settings import describe_atlas_database
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
@@ -23,6 +22,7 @@ from agent_skills_mcp.uv_commands import build_sync_command
 from skillbuild.build import build_catalog
 from skillbuild.catalog import load_harnesses
 from skillbuild.render import create_environment, render_hooks
+from tests.atlas.tools import list_served_tools, read_parameter_text
 from tests.replies import join_text
 
 
@@ -171,7 +171,7 @@ def test_the_atlas_limits_come_from_the_settings_file(
         pytest.param(".", "{data_dir} is a folder.", id="folder"),
     ],
 )
-@pytest.mark.parametrize("tool", ["atlas_status"])
+@pytest.mark.parametrize("tool", ["atlas_count_ranges"])
 def test_a_refusal_names_the_setting_that_the_user_wrote(tmp_path: Path, chosen: str, said: str, tool: str) -> None:
     """
     Arrange: a settings file whose atlas_database is in the home folder of an unknown user or is a folder.
@@ -230,7 +230,7 @@ def test_a_changed_setting_is_used_by_the_next_call(
     async def call() -> str:
         async with Client(build_server(settings)) as client:
             await client.call_tool("update_settings", change)
-            await client.call_tool("atlas_inventory_list", {"location": str(source)})
+            await client.call_tool("atlas_list_inventory", {"location": str(source)})
             return join_text((await client.call_tool("atlas_lease_range", {})).content)
 
     leased = asyncio.run(call())
@@ -287,7 +287,7 @@ def test_the_directives_text_lists_the_characters_to_percent_encode(
     Act: parse a Text Directive that has each text raw as its start term.
     Assert: the characters whose text is refused or read as another text are white space and the ones in backticks.
     """
-    listed = read_tool_texts().find_tool(tool).parameters[parameter]
+    listed = read_parameter_text(tool, parameter)
     named = {one or other for one, other in re.findall(r"`` (`) ``|`([^`])`", listed)}
 
     refused = {each for each in string.printable if not is_kept_raw(around.format(each))}
@@ -326,12 +326,10 @@ def test_a_wrong_settings_file_leaves_every_tool_listed(tmp_path: Path, wrong: s
 
     listed = asyncio.run(list_descriptions())
 
-    assert {f"atlas_{name}": text.description for name, text in read_tool_texts().tools.items()}.items() <= (
-        listed.items()
-    )
+    assert {f"atlas_{name}": tool.description for name, tool in list_served_tools().items()}.items() <= (listed.items())
 
 
-@pytest.mark.parametrize("tool", ["atlas_status", "get_settings"])
+@pytest.mark.parametrize("tool", ["atlas_count_ranges", "get_settings"])
 @pytest.mark.parametrize(
     ("wrong", "said"),
     [
@@ -357,7 +355,7 @@ def test_a_wrong_settings_file_is_reported(tmp_path: Path, tool: str, wrong: str
 
 
 @pytest.mark.parametrize(
-    ("tool", "answered"), [("atlas_status", "Restart the server to make a new one at a path with no file")]
+    ("tool", "answered"), [("atlas_count_ranges", "Restart the server to make a new one at a path with no file")]
 )
 @pytest.mark.parametrize(
     ("wrong", "repair"),

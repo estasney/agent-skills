@@ -7,19 +7,12 @@ from sqlalchemy import Connection, event, insert, select, update
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import execute_each
 from agent_skills_mcp.atlas.export.graph import build_graph
-from agent_skills_mcp.atlas.mcp import (
-    count_ranges,
-    get_entities,
-    get_mentions,
-    list_inventory,
-    merge_entities,
-    revise_decisions,
-    search_entities,
-    tag_inventory,
-)
 from agent_skills_mcp.atlas.models.extraction import Leased, Stage
 from agent_skills_mcp.atlas.models.inventory import Reason, Survey, Tag
 from agent_skills_mcp.atlas.settings import DatabaseSettings
+from agent_skills_mcp.atlas.tools.entities import get_entities, get_mentions, merge_entities, search_entities
+from agent_skills_mcp.atlas.tools.extraction import count_ranges, revise
+from agent_skills_mcp.atlas.tools.inventory import list_inventory, tag_inventory
 
 from .files import create_location, survey_files, write_files, write_pair
 from .ranges import build_match, lease_next_range
@@ -241,8 +234,8 @@ def test_search_sends_the_same_number_of_statements(tmp_path: Path, small: int, 
 
     def search_name(size: int) -> int:
         database, _ = survey_files(tmp_path / str(size), build_contents(size))
-        assert len(run_tool(database, search_entities, name)) == size
-        return count_statements(database, lambda: run_tool(database, search_entities, name))
+        assert len(run_tool(database, search_entities, name).result) == size
+        return count_statements(database, lambda: run_tool(database, search_entities, name).result)
 
     assert search_name(small) == search_name(large)
 
@@ -257,8 +250,8 @@ def test_lookup_of_mentions_sends_the_same_number_of_statements(tmp_path: Path, 
 
     def ask_mentions(size: int) -> int:
         database, entity, _ = create_mentioned(tmp_path / str(size), files=size, marks=1)
-        assert len(run_tool(database, get_mentions, [entity])) == size
-        return count_statements(database, lambda: run_tool(database, get_mentions, [entity]))
+        assert len(run_tool(database, get_mentions, [entity]).result) == size
+        return count_statements(database, lambda: run_tool(database, get_mentions, [entity]).result)
 
     assert ask_mentions(small) == ask_mentions(large)
 
@@ -274,8 +267,8 @@ def test_lookup_of_entities_sends_the_same_number_of_statements(tmp_path: Path, 
     def ask_entities(size: int) -> int:
         database = tmp_path / str(size) / "atlas.sqlite3"
         made = create_entities(open_store(database), [(f"name {n}", "a") for n in range(size)])
-        assert [each.id for each in run_tool(database, get_entities, made)] == made
-        return count_statements(database, lambda: run_tool(database, get_entities, made))
+        assert [each.id for each in run_tool(database, get_entities, made).result] == made
+        return count_statements(database, lambda: run_tool(database, get_entities, made).result)
 
     assert ask_entities(small) == ask_entities(large)
 
@@ -293,8 +286,8 @@ def test_a_match_of_many_marks_sends_the_same_number_of_statements(
 
     def match_other(size: int) -> int:
         database, _, other = create_mentioned(tmp_path / str(size), files=1, marks=size)
-        sent = count_statements(database, lambda: run_tool(database, revise_decisions, [build_match(item, other)]))
-        assert len(run_tool(database, get_mentions, [other])) == size
+        sent = count_statements(database, lambda: run_tool(database, revise, [build_match(item, other)]).result)
+        assert len(run_tool(database, get_mentions, [other]).result) == size
         return sent
 
     assert match_other(small) == match_other(large)
@@ -311,7 +304,7 @@ def test_merge_sends_the_same_number_of_statements(tmp_path: Path, small: int, l
     def merge_both(size: int) -> int:
         database, entity, other = create_mentioned(tmp_path / str(size), files=size, marks=1)
         sent = count_statements(database, lambda: run_tool(database, merge_entities, [entity, other]))
-        assert len(run_tool(database, get_mentions, [entity])) == size
+        assert len(run_tool(database, get_mentions, [entity]).result) == size
         return sent
 
     assert merge_both(small) == merge_both(large)

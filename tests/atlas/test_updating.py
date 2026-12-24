@@ -13,8 +13,9 @@ from agent_skills_mcp.atlas import opening
 from agent_skills_mcp.atlas.db import build_engine, read_revision
 from agent_skills_mcp.atlas.errors.database import BrokenKey
 from agent_skills_mcp.atlas.inventory.survey import record_survey
-from agent_skills_mcp.atlas.mcp import count_ranges, get_mentions, search_entities
 from agent_skills_mcp.atlas.settings import DatabaseSettings
+from agent_skills_mcp.atlas.tools.entities import get_mentions, search_entities
+from agent_skills_mcp.atlas.tools.extraction import count_ranges
 
 from .later import read_revisions_in
 from .ranges import fill_database
@@ -98,11 +99,11 @@ def test_an_updated_database_answers(tmp_path: Path, release_revision: Release, 
     Assert: they are the same as before, and the new table is STRICT.
     """
     database, _ = fill_database(tmp_path)
-    [entity] = [each.id for each in run_tool(database, search_entities, label)]
-    before = run_tool(database, get_mentions, [entity])
+    [entity] = [each.id for each in run_tool(database, search_entities, label).result]
+    before = run_tool(database, get_mentions, [entity]).result
     release_revision()
 
-    after = run_tool(database, get_mentions, [entity])
+    after = run_tool(database, get_mentions, [entity]).result
 
     assert before
     assert after == before
@@ -170,13 +171,13 @@ def test_a_revision_that_breaks_a_key_is_taken_back(
     assert dump_database(database) == before
 
 
-@pytest.mark.parametrize(("variable", "tool"), [("DATA_ATLAS_DATABASE", "status")])
+@pytest.mark.parametrize(("variable", "tool"), [("DATA_ATLAS_DATABASE", "count_ranges")])
 @pytest.mark.parametrize(
     ("broken", "said"),
     [
         (
             "INSERT INTO mention (item, lease, start, stop, line, quote) VALUES (99, 1, 0, 1, 1, 'a')",
-            "Error calling tool 'status': {database} cannot be used. "
+            "Error calling tool 'count_ranges': {database} cannot be used. "
             "Row 3 of the table mention points at a row that is not there",
         )
     ],

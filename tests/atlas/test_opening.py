@@ -144,7 +144,7 @@ def build_settings(folder: Path, database: Path) -> ServerSettings:
     )
 
 
-@pytest.mark.parametrize("tool", ["atlas_status"])
+@pytest.mark.parametrize("tool", ["atlas_count_ranges"])
 @pytest.mark.parametrize("name", ["absent/atlas.sqlite3"])
 def test_a_start_with_a_missing_folder_makes_nothing_and_the_call_names_the_path(
     tmp_path: Path, tool: str, name: str
@@ -161,7 +161,7 @@ def test_a_start_with_a_missing_folder_makes_nothing_and_the_call_names_the_path
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("tool", ["atlas_status"])
+@pytest.mark.parametrize("tool", ["atlas_count_ranges"])
 @pytest.mark.parametrize(("blocked", "name"), [("data", "atlas.sqlite3")])
 def test_a_data_folder_that_cannot_be_made_does_not_stop_a_database_elsewhere(
     tmp_path: Path, tool: str, blocked: str, name: str
@@ -179,7 +179,7 @@ def test_a_data_folder_that_cannot_be_made_does_not_stop_a_database_elsewhere(
     assert (tmp_path / name).is_file()
 
 
-@pytest.mark.parametrize("tool", ["atlas_status"])
+@pytest.mark.parametrize("tool", ["atlas_count_ranges"])
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
 @pytest.mark.parametrize(
     "waits", [{"DATA_ATLAS_START_TIMEOUT_SECONDS": "0.05", "DATA_ATLAS_BUSY_TIMEOUT_SECONDS": "0.05"}]
@@ -204,7 +204,7 @@ def test_a_locked_empty_file_does_not_stop_the_start(
     assert f"{tmp_path / name} cannot be used. database is locked" in said
 
 
-@pytest.mark.parametrize("tool", ["atlas_status"])
+@pytest.mark.parametrize("tool", ["atlas_count_ranges"])
 @pytest.mark.parametrize("closed", ["held", "held/atlas.sqlite3"])
 @pytest.mark.parametrize("name", ["held/atlas.sqlite3"])
 def test_a_closed_path_reaches_the_agent_with_its_reason(
@@ -225,7 +225,7 @@ def test_a_closed_path_reaches_the_agent_with_its_reason(
     assert "Permission denied" in said
 
 
-@pytest.mark.parametrize("tool", ["atlas_inventory_list"])
+@pytest.mark.parametrize("tool", ["atlas_list_inventory"])
 @pytest.mark.parametrize(("folder", "name"), [("repo", "atlas.sqlite3")])
 @pytest.mark.parametrize("said", ["git is not installed"])
 def test_a_server_without_git_says_that_git_is_missing(
@@ -271,7 +271,7 @@ def test_an_interrupted_creation_can_be_run_again(
     assert DatabaseSettings(database=tmp_path / name).get_engine()
 
 
-@pytest.mark.parametrize("tools", [("atlas_status", "get_settings")])
+@pytest.mark.parametrize("tools", [("atlas_count_ranges", "get_settings")])
 @pytest.mark.parametrize("seconds", [10])
 def test_a_waiting_update_does_not_stop_another_call(
     tmp_path: Path,

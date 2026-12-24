@@ -9,7 +9,7 @@ Data Atlas extracts RDF data from your documents. Give an agent a folder and it 
 3. The agent matches each name to an entity. It creates an entity when none fits.
 4. Search and lookup answer from what was recorded.
 
-The data-atlas plugin has an MCP server with tools for these steps. [tools.toml](tools.toml) describes each tool.
+The data-atlas plugin has an MCP server with tools for these steps. [tools/](tools) has one function for each tool with its description.
 
 ## What it keeps
 

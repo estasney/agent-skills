@@ -14,10 +14,10 @@ from agent_skills_mcp.atlas.entities.names import normalize, split_words
 from agent_skills_mcp.atlas.errors.base import ListRefused
 from agent_skills_mcp.atlas.errors.entities import FileMerged, SameEntity, TermsTaken, UnknownEntity
 from agent_skills_mcp.atlas.export.graph import build_graph
-from agent_skills_mcp.atlas.mcp import edit_entity, get_entities, merge_entities
 from agent_skills_mcp.atlas.models.changes import Described, build_server_agent
 from agent_skills_mcp.atlas.models.entities import Candidate
 from agent_skills_mcp.atlas.models.ids import Letter
+from agent_skills_mcp.atlas.tools.entities import edit_entity, get_entities, merge_entities
 
 from .files import create_location, survey_files
 from .reads import (
@@ -364,7 +364,7 @@ def test_merge_keeps_lower_id_and_moves_names(
     assert (call_store(store, read_label, kept), call_store(store, read_description, kept)) == (label, description)
     assert {label, *call_store(store, list_aliases, kept)} == names
     assert call_store(store, read_target, gone) == kept
-    [found] = run_tool(find_database(store), get_entities, [gone])
+    [found] = run_tool(find_database(store), get_entities, [gone]).result
     assert (found.id, found.redirected_from) == (kept, gone)
     assert all(
         gone not in [each.id for each in call_store(store, search_candidates, name, limit_candidates(20))]
@@ -393,7 +393,7 @@ def test_every_id_of_a_chain_leads_to_the_live_entity(tmp_path: Path, label: str
     """
     database, ids = create_merged_chain(tmp_path, label, description, count)
 
-    found = run_tool(database, get_entities, ids)
+    found = run_tool(database, get_entities, ids).result
 
     assert [(each.id, each.redirected_from) for each in found] == [
         (ids[0], None),

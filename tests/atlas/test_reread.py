@@ -10,16 +10,11 @@ from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.errors.extraction import FileChanged
-from agent_skills_mcp.atlas.mcp import (
-    commit_range,
-    count_ranges,
-    get_mentions,
-    mark_range,
-    revise_decisions,
-)
 from agent_skills_mcp.atlas.models.changes import Rehashed
 from agent_skills_mcp.atlas.models.entities import Mentioned
 from agent_skills_mcp.atlas.models.extraction import Decided, Stage
+from agent_skills_mcp.atlas.tools.entities import get_mentions
+from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, revise
 
 from .files import survey_files
 from .ranges import build_match, commit_once, finish_range, lease_every_range, lease_next_range, mark_once
@@ -96,13 +91,13 @@ def test_an_edited_finished_file_is_read_again_and_keeps_its_old_mentions(
     database, file = survey_file(tmp_path, name, first.encode())
     entity = create_entity(open_store(database), label, description, [])
     finish_range(database, lease_next_range(database), [directive], entity)
-    before = run_tool(database, get_mentions, [entity])
+    before = run_tool(database, get_mentions, [entity]).result
     edit_file(database, file, second.encode())
 
     leased = lease_next_range(database)
     finish_range(database, leased, [directive], entity)
 
-    after = run_tool(database, get_mentions, [entity])
+    after = run_tool(database, get_mentions, [entity]).result
     assert (leased.stage, leased.text) == (Stage.MARK, second)
     assert all(each in after for each in before)
     assert list_lines(after) == expected
@@ -142,7 +137,7 @@ def test_the_latest_survey_decides_the_version_in_any_sequence_of_edits(
         leases = lease_every_range(database)
         for leased in leases:
             finish_range(database, leased, [directive], entity)
-        now = run_tool(database, get_mentions, [entity])
+        now = run_tool(database, get_mentions, [entity]).result
         assert [each.text for each in leases] == ([text] if text and text not in read else [])
         assert all(each in now for each in held)
         assert len(now) == len(held) + len(leases)
@@ -204,8 +199,8 @@ def test_unfinished_ranges_of_an_old_version_wait_until_it_is_back(
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, file = survey_file(tmp_path, name, first.encode())
     leased = lease_next_range(database)
-    marked = run_tool(database, mark_range, leased.range, [directive])
-    run_tool(database, commit_range, leased.range)
+    marked = run_tool(database, mark, leased.range, [directive]).result
+    run_tool(database, commit, leased.range)
     end_leases(database)
 
     edit_file(database, file, second.encode())
@@ -261,13 +256,13 @@ def test_an_item_of_an_old_version_can_be_revised(
         create_entity(open_store(database), description, label, []),
     )
     item = finish_range(database, lease_next_range(database), [directive], entity)
-    [before] = run_tool(database, get_mentions, [entity])
+    [before] = run_tool(database, get_mentions, [entity]).result
     edit_file(database, file, second.encode())
 
-    result = run_tool(database, revise_decisions, [build_match(item, other)])
+    result = run_tool(database, revise, [build_match(item, other)]).result
 
     assert result == [Decided(item=item, entity=other)]
-    assert run_tool(database, get_mentions, [other]) == [before.model_copy(update={"entity": other})]
+    assert run_tool(database, get_mentions, [other]).result == [before.model_copy(update={"entity": other})]
 
 
 def parametrize_edited_texts() -> pytest.MarkDecorator:
@@ -279,7 +274,7 @@ def parametrize_edited_texts() -> pytest.MarkDecorator:
 def edit_marked_file(folder: Path, name: str, first: str, second: str, directive: str) -> tuple[Path, int]:
     database, file = survey_file(folder, name, first.encode())
     leased = lease_next_range(database)
-    run_tool(database, mark_range, leased.range, [directive])
+    run_tool(database, mark, leased.range, [directive])
     edit_file(database, file, second.encode())
     return database, leased.range
 
@@ -390,14 +385,14 @@ def test_a_text_file_that_turns_binary_and_back_keeps_its_mentions(
     database, file = survey_file(tmp_path, name, text.encode())
     entity = create_entity(open_store(database), label, description, [])
     finish_range(database, lease_next_range(database), [directive], entity)
-    before = run_tool(database, get_mentions, [entity])
+    before = run_tool(database, get_mentions, [entity]).result
 
     assert before
     for data in (binary, text.encode()):
         edit_file(database, file, data)
         assert lease_every_range(database) == []
         assert run_tool(database, count_ranges).files_changed == 0
-        assert run_tool(database, get_mentions, [entity]) == before
+        assert run_tool(database, get_mentions, [entity]).result == before
 
 
 @parametrize_terms()
@@ -433,4 +428,4 @@ def test_an_edit_seen_from_two_nested_folders_is_read_once(
 
     assert [each.text for each in leases] == [second]
     assert read_hashes(database, file)[0] == sha256(second.encode()).hexdigest()
-    assert len(run_tool(database, get_mentions, [entity])) == len([first, second])
+    assert len(run_tool(database, get_mentions, [entity]).result) == len([first, second])

@@ -12,14 +12,15 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 from fastmcp import Client, FastMCP
-from pydantic import JsonValue
+from mcp.types import Tool
+from pydantic import JsonValue, TypeAdapter
 from sqlalchemy import Connection, Engine, event, update
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.deps import ReadingEngine
-from agent_skills_mcp.atlas.mcp import build_atlas_server, list_inventory
 from agent_skills_mcp.atlas.models.inventory import Survey
 from agent_skills_mcp.atlas.opening import create_database
+from agent_skills_mcp.atlas.server import build_atlas_server
 from agent_skills_mcp.atlas.settings import (
     DatabaseSettings,
     RangeSearchSettings,
@@ -27,6 +28,7 @@ from agent_skills_mcp.atlas.settings import (
     get_variable_name,
     load_settings,
 )
+from agent_skills_mcp.atlas.tools.inventory import list_inventory
 from agent_skills_mcp.models.settings import AtlasSettings
 from agent_skills_mcp.plain_errors import PlainErrors
 from tests.replies import join_text
@@ -105,6 +107,26 @@ def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonVal
             return result.is_error, result.structured_content, said
 
     return asyncio.run(run())
+
+
+def list_served_tools() -> dict[str, Tool]:
+    async def list_tools() -> dict[str, Tool]:
+        async with Client(build_environment_server()) as client:
+            return {tool.name: tool for tool in await client.list_tools()}
+
+    return asyncio.run(list_tools())
+
+
+def read_parameter_text(tool: str, parameter: str) -> str:
+    match TypeAdapter(JsonValue).validate_python(list_served_tools()[tool].input_schema):
+        case {"properties": {**properties}}:
+            match properties[parameter]:
+                case {"description": str(text)}:
+                    return text
+                case _:
+                    raise LookupError(f"{parameter} of {tool} has no text")
+        case _:
+            raise LookupError(f"{tool} has no parameters")
 
 
 def watch_write_lock(engine: Engine) -> Event:

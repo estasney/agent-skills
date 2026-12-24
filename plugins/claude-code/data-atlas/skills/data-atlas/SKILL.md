@@ -1,13 +1,13 @@
 ---
 name: data-atlas
 description: Extract RDF data from documents into Data Atlas. Use when the user asks to survey a folder or repository for Data Atlas or to find which things its files mention.
-allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_inventory_list, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_inventory_tag, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_lease_range, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_mark, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_resolve, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_commit, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_revise, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_status, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_merge_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_edit_entity
+allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_inventory, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_tag_inventory, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_lease_range, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_mark, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_resolve, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_commit, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_revise, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_count_ranges, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_merge_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_edit_entity
 ---
 
 ## Survey
 
-1. Survey the location with `atlas_inventory_list`.
-2. Give each listed entry its reason with `atlas_inventory_tag`. Repeat until the reply says `done`.
+1. Survey the location with `atlas_list_inventory`.
+2. Give each listed entry its reason with `atlas_tag_inventory`. Repeat until `done` is true.
 3. Name each path in `unopened` to the person. Data Atlas has nothing new from these paths until the person opens them and you survey the location again.
 
 When a tool says that there is no database, show the person the path. They correct `atlas_database` or restart the server to make a new database there.
@@ -16,11 +16,11 @@ When a tool says that there is no database, show the person the path. They corre
 
 You may start `data-atlas:atlas-worker` subagents with the Agent tool. Each one marks and resolves names until no range is left. Its final line counts what it did.
 
-Call `atlas_status` before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
+Call `atlas_count_ranges` before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
 
 Tell the person what failed when a worker cannot start or ends with an error. Do the same when it ends without its line of counts. Use one line for each worker. Then continue.
 
-Call `atlas_status` again after the workers end. Tell the person how much work is left. A later run picks up the work that a worker leaves behind.
+Call `atlas_count_ranges` again after the workers end. Tell the person how much work is left. A later run picks up the work that a worker leaves behind.
 
 ## Mark and resolve names
 

@@ -15,8 +15,8 @@ from time_machine import Traveller
 from agent_skills_mcp.atlas.errors.base import ListRefused
 from agent_skills_mcp.atlas.errors.extraction import FileChanged, FileMissing, LeaseEnded, MarkClosed, UnknownRange
 from agent_skills_mcp.atlas.errors.settings import BadRuntimeSettings
-from agent_skills_mcp.atlas.mcp import commit_range, count_ranges, lease_range, mark_range
 from agent_skills_mcp.atlas.models.extraction import Counts, Leased, NothingLeft, Stage
+from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, lease_range, mark
 
 from .files import survey_files, write_files
 from .ranges import lease_every_range, lease_next_range
@@ -183,9 +183,9 @@ def test_a_call_with_an_ended_lease_is_refused(
     with pytest.raises(LeaseEnded):
         match call:
             case "mark":
-                run_tool(database, mark_range, leased.range, [directive])
+                run_tool(database, mark, leased.range, [directive])
             case _:
-                run_tool(database, commit_range, leased.range)
+                run_tool(database, commit, leased.range)
     assert count_mentions(database) == 0
 
 
@@ -212,10 +212,10 @@ def test_each_successful_call_renews_the_lease(
     database, _ = survey_files(tmp_path, {file: text.encode()})
     leased = lease_next_range(database)
     clock.shift(timedelta(seconds=step))
-    run_tool(database, mark_range, leased.range, [directive])
+    run_tool(database, mark, leased.range, [directive])
     clock.shift(timedelta(seconds=step))
 
-    result = run_tool(database, commit_range, leased.range)
+    result = run_tool(database, commit, leased.range)
 
     assert result.stage == Stage.RESOLVE
 
@@ -244,11 +244,11 @@ def test_a_refused_call_does_not_renew_the_lease(
     leased = lease_next_range(database)
     clock.shift(timedelta(seconds=step))
     with pytest.raises(ListRefused):
-        run_tool(database, mark_range, leased.range, [directive])
+        run_tool(database, mark, leased.range, [directive])
     clock.shift(timedelta(seconds=step))
 
     with pytest.raises(LeaseEnded):
-        run_tool(database, commit_range, leased.range)
+        run_tool(database, commit, leased.range)
 
 
 @pytest.mark.parametrize("text", ["alpha beta\n"])
@@ -271,9 +271,9 @@ def test_a_call_after_the_file_changed_is_refused(
     with pytest.raises(FileChanged):
         match call:
             case "mark":
-                run_tool(database, mark_range, leased.range, [directive])
+                run_tool(database, mark, leased.range, [directive])
             case _:
-                run_tool(database, commit_range, leased.range)
+                run_tool(database, commit, leased.range)
 
 
 @pytest.mark.parametrize("text", ["alpha beta\n"])
@@ -290,7 +290,7 @@ def test_a_call_after_the_file_was_removed_is_refused(tmp_path: Path, text: str,
     (location / file).unlink()
 
     with pytest.raises(FileMissing):
-        run_tool(database, mark_range, leased.range, [directive])
+        run_tool(database, mark, leased.range, [directive])
 
 
 @pytest.mark.parametrize("unknown", [1, 42])
@@ -305,7 +305,7 @@ def test_a_range_never_leased_is_refused(tmp_path: Path, unknown: int, file: str
     database, _ = survey_files(tmp_path, {file: data})
 
     with pytest.raises(UnknownRange):
-        run_tool(database, commit_range, unknown)
+        run_tool(database, commit, unknown)
 
 
 @pytest.mark.parametrize(
@@ -343,7 +343,7 @@ def test_mark_replies_one_item_per_name(
     database, _ = survey_files(tmp_path, {file: text.encode()})
     leased = lease_next_range(database)
 
-    result = run_tool(database, mark_range, leased.range, directives)
+    result = run_tool(database, mark, leased.range, directives).result
 
     assert [each.quotes for each in result] == expected
     assert len({each.id for each in result}) == len(expected)
@@ -361,7 +361,7 @@ def test_mark_gives_candidates_from_the_store(tmp_path: Path, name: str, text: s
     database, location = survey_files(tmp_path, {notes: text.encode(), name: data})
     leased = next(each for each in lease_every_range(database) if each.path.endswith(notes))
 
-    [result] = run_tool(database, mark_range, leased.range, [f"text={name}"])
+    [result] = run_tool(database, mark, leased.range, [f"text={name}"]).result
 
     assert str(location / name) in [each.label for each in result.candidates]
 
@@ -378,7 +378,7 @@ def test_a_position_is_stored_once(tmp_path: Path, text: str, directive: str, ti
     database, _ = survey_files(tmp_path, {file: text.encode()})
     leased = lease_next_range(database)
 
-    result = {run_tool(database, mark_range, leased.range, [directive])[0].id for _ in range(times)}
+    result = {run_tool(database, mark, leased.range, [directive]).result[0].id for _ in range(times)}
 
     assert len(result) == 1
     assert count_mentions(database) == 1
@@ -394,10 +394,10 @@ def test_marks_become_items_only_at_commit(tmp_path: Path, text: str, directive:
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
     leased = lease_next_range(database)
-    run_tool(database, mark_range, leased.range, [directive])
+    run_tool(database, mark, leased.range, [directive])
 
     before = list_items(database)
-    run_tool(database, commit_range, leased.range)
+    run_tool(database, commit, leased.range)
     after = list_items(database)
 
     assert before == []
@@ -418,12 +418,12 @@ def test_a_range_redone_after_its_lease_ended_keeps_only_the_committed_marks(
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
     first = lease_next_range(database)
-    run_tool(database, mark_range, first.range, [dropped])
+    run_tool(database, mark, first.range, [dropped])
     clock.shift(timedelta(seconds=later))
     second = lease_next_range(database)
 
-    run_tool(database, mark_range, second.range, [redone])
-    run_tool(database, commit_range, second.range)
+    run_tool(database, mark, second.range, [redone])
+    run_tool(database, commit, second.range)
 
     assert [(kept.lease, kept.name) for kept in list_items(database)] == [(second.range, redone.removeprefix("text="))]
 
@@ -439,10 +439,10 @@ def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, directive: s
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
     leased = lease_next_range(database)
-    run_tool(database, commit_range, leased.range)
+    run_tool(database, commit, leased.range)
 
     with pytest.raises(MarkClosed):
-        run_tool(database, mark_range, leased.range, [directive])
+        run_tool(database, mark, leased.range, [directive])
 
 
 @pytest.mark.parametrize("text", ["ab\ncd\nef\n"])
@@ -481,7 +481,7 @@ def test_status_counts_ranges_through_the_mark_stage(
     fresh = run_tool(database, count_ranges)
     leased = lease_next_range(database)
     holding = run_tool(database, count_ranges)
-    run_tool(database, commit_range, leased.range)
+    run_tool(database, commit, leased.range)
     committed = run_tool(database, count_ranges)
     clock.shift(timedelta(seconds=later))
     ended = run_tool(database, count_ranges)
@@ -634,8 +634,8 @@ def run_worker(database: Path) -> list[str]:
     done: list[str] = []
     while isinstance(leased := run_tool(database, lease_range), Leased):
         word = leased.text.split()[0]
-        run_tool(database, mark_range, leased.range, [f"text={word}"] if leased.text.count(word) == 1 else [])
-        run_tool(database, commit_range, leased.range)
+        run_tool(database, mark, leased.range, [f"text={word}"] if leased.text.count(word) == 1 else [])
+        run_tool(database, commit, leased.range)
         done.append(leased.text)
     return done
 
@@ -673,7 +673,7 @@ async def run_mcp_round(directives: list[str]) -> tuple[JsonValue, JsonValue, Js
                 marked = await client.call_tool("mark", {"range": bound, "directives": directives})
             case other:
                 pytest.fail(f"unexpected reply {other}")
-        counted = await client.call_tool("status", {})
+        counted = await client.call_tool("count_ranges", {})
         return leased.structured_content, marked.structured_content, counted.structured_content
 
 
@@ -685,7 +685,7 @@ async def run_mcp_round(directives: list[str]) -> tuple[JsonValue, JsonValue, Js
         (
             "R1",
             "mark",
-            [{"id": "M1", "quotes": ["CUST_ACCT", "cust_acct"]}],
+            [{"id": "M1", "quotes": ["CUST_ACCT", "cust_acct"], "candidates": []}],
             {
                 "not_leased": 0,
                 "held": 1,
@@ -712,7 +712,7 @@ def test_the_tools_reply_through_the_server(
     """
     Arrange: a surveyed file and the database setting.
     Act: lease a range, mark it and read the status through the MCP server.
-    Assert: the lease has an R id, stage, path and text. The mark reply has one M item with both quotes. The status
+    Assert: the lease has an R id, stage, path, text and an empty list of items. The mark reply has one M item with both quotes. The status
     gives counts only, with the one range held.
     """
     database, location = survey_files(tmp_path, {file: text.encode()})
@@ -720,7 +720,7 @@ def test_the_tools_reply_through_the_server(
 
     leased, marked, counted = asyncio.run(run_mcp_round(directives))
 
-    assert leased == {"range": bound, "stage": stage, "path": str(location / file), "text": text}
+    assert leased == {"range": bound, "stage": stage, "path": str(location / file), "text": text, "items": []}
     assert marked == {"result": replied}
     assert counted == status_after
 
@@ -759,8 +759,8 @@ def test_parallel_marks_on_one_range_lose_no_writes(tmp_path: Path, words: int, 
     sent = [f"text=w{word}y" for word in range(words)]
 
     with ThreadPoolExecutor(max_workers=threads) as pool:
-        list(pool.map(partial(run_tool, database, mark_range), [leased.range] * len(sent), [[one] for one in sent]))
-    run_tool(database, commit_range, leased.range)
+        list(pool.map(partial(run_tool, database, mark), [leased.range] * len(sent), [[one] for one in sent]))
+    run_tool(database, commit, leased.range)
 
     assert sorted((kept.name, len(kept.mentions)) for kept in list_items(database)) == sorted(
         (one.removeprefix("text="), 1) for one in sent
@@ -777,10 +777,10 @@ def test_one_occurrence_is_one_mention(tmp_path: Path, text: str, names: list[st
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
     leased = lease_next_range(database)
-    run_tool(database, mark_range, leased.range, names)
+    run_tool(database, mark, leased.range, names)
 
     with pytest.raises(ListRefused):
-        run_tool(database, mark_range, leased.range, [edged])
+        run_tool(database, mark, leased.range, [edged])
 
     assert count_mentions(database) == len(names)
 
@@ -796,6 +796,6 @@ def test_a_name_inside_another_is_its_own_mention(tmp_path: Path, text: str, nes
     database, _ = survey_files(tmp_path, {file: text.encode()})
     leased = lease_next_range(database)
 
-    result = run_tool(database, mark_range, leased.range, nested)
+    result = run_tool(database, mark, leased.range, nested).result
 
     assert len(result) == len(nested)

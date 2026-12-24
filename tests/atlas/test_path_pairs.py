@@ -7,18 +7,12 @@ from agent_skills_mcp.atlas.errors.base import ListRefused
 from agent_skills_mcp.atlas.errors.extraction import EntityExists
 from agent_skills_mcp.atlas.errors.inventory import PathTaken
 from agent_skills_mcp.atlas.export.graph import build_graph
-from agent_skills_mcp.atlas.mcp import (
-    commit_range,
-    count_ranges,
-    get_entities,
-    mark_range,
-    resolve_range,
-    search_entities,
-    tag_inventory,
-)
 from agent_skills_mcp.atlas.models.entities import Found
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.models.inventory import Reason, Row, Tag
+from agent_skills_mcp.atlas.tools.entities import get_entities, search_entities
+from agent_skills_mcp.atlas.tools.extraction import commit, count_ranges, mark, resolve
+from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import create_location, write_pair
 from .ranges import build_create, lease_every_range, lease_next_range
@@ -116,8 +110,8 @@ def test_each_file_of_a_pair_keeps_its_path_in_replies_and_the_export(tmp_path: 
     survey_location(database, str(location))
     paths = {find_entity(database, location / entry): str(location / entry) for entry in pair}
 
-    hits = [run_tool(database, search_entities, Path(entry).name) for entry in pair]
-    found = run_tool(database, get_entities, [entity for entity in paths if entity is not None])
+    hits = [run_tool(database, search_entities, Path(entry).name).result for entry in pair]
+    found = run_tool(database, get_entities, [entity for entity in paths if entity is not None]).result
     labels = {str(label) for label in call_store(open_store(database), build_graph).objects(None, RDFS.label)}
 
     assert [{each.id: each.label for each in found if each.id in paths} for found in hits] == [paths] * len(hits)
@@ -195,12 +189,12 @@ def test_a_worker_cannot_create_an_entity_with_the_terms_of_a_file(
     survey_location(database, str(location))
 
     leased = lease_next_range(database).range
-    [item] = run_tool(database, mark_range, leased, [directive])
-    run_tool(database, commit_range, leased)
+    [item] = run_tool(database, mark, leased, [directive]).result
+    run_tool(database, commit, leased)
     held = find_entity(database, location / entry)
 
     with pytest.raises(ListRefused) as refused:
-        run_tool(database, resolve_range, leased, [build_create(item.id, str(location / label), description)])
+        run_tool(database, resolve, leased, [build_create(item.id, str(location / label), description)])
 
     assert held is not None
     assert [each.wrong for each in refused.value.refusals.values()] == [EntityExists(held).wrong]

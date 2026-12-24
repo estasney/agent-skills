@@ -5,8 +5,8 @@ description: Extract RDF data from documents into Data Atlas. Use when the user 
 
 ## Survey
 
-1. Survey the location with `atlas_inventory_list`.
-2. Give each listed entry its reason with `atlas_inventory_tag`. Repeat until the reply says `done`.
+1. Survey the location with `atlas_list_inventory`.
+2. Give each listed entry its reason with `atlas_tag_inventory`. Repeat until `done` is true.
 3. Name each path in `unopened` to the person. Data Atlas has nothing new from these paths until the person opens them and you survey the location again.
 
 When a tool says that there is no database, show the person the path. They correct `atlas_database` or restart the server to make a new database there.
@@ -15,11 +15,11 @@ When a tool says that there is no database, show the person the path. They corre
 
 You may start `atlas-worker` subagents with the task tool. Each one marks and resolves names until no range is left. Its final line counts what it did.
 
-Call `atlas_status` before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
+Call `atlas_count_ranges` before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
 
 Tell the person what failed when a worker cannot start or ends with an error. Do the same when it ends without its line of counts. Use one line for each worker. Then continue.
 
-Call `atlas_status` again after the workers end. Tell the person how much work is left. A later run picks up the work that a worker leaves behind.
+Call `atlas_count_ranges` again after the workers end. Tell the person how much work is left. A later run picks up the work that a worker leaves behind.
 
 ## Mark and resolve names
 

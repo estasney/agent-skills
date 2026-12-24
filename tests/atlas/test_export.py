@@ -12,10 +12,10 @@ from rdflib.namespace import PROV
 
 from agent_skills_mcp.atlas.export.graph import build_graph
 from agent_skills_mcp.atlas.export.terms import Property
-from agent_skills_mcp.atlas.mcp import tag_inventory
 from agent_skills_mcp.atlas.models.changes import Agent, build_server_agent, build_worker_agent
 from agent_skills_mcp.atlas.models.ids import Letter
 from agent_skills_mcp.atlas.models.inventory import Kind, Reason, Tag
+from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import create_location, write_files
 from .reads import find_inventoried

@@ -10,8 +10,9 @@ from agent_skills_mcp.atlas import git
 from agent_skills_mcp.atlas.errors.inventory import ClosedRules
 from agent_skills_mcp.atlas.inventory.disk import find_disk_paths, list_shadowed
 from agent_skills_mcp.atlas.inventory.listing import list_entries, resolve_location
-from agent_skills_mcp.atlas.mcp import count_ranges, mark_range, tag_inventory
 from agent_skills_mcp.atlas.models.inventory import Reason, Row, Tag
+from agent_skills_mcp.atlas.tools.extraction import count_ranges, mark
+from agent_skills_mcp.atlas.tools.inventory import tag_inventory
 
 from .files import create_location, run_git, survey_files, write_files
 from .ranges import lease_every_range, lease_next_range
@@ -124,7 +125,7 @@ def test_a_file_that_git_names_in_other_letters_is_read(
 
     surveyed = survey_location(database, str(location))
     leased = lease_next_range(database)
-    marked = run_tool(database, mark_range, leased.range, [directive])
+    marked = run_tool(database, mark, leased.range, [directive]).result
     counts = run_tool(database, count_ranges)
 
     assert surveyed.result == [Row(entry=held)]
@@ -182,7 +183,7 @@ def test_a_range_held_during_a_rename_in_letter_case_takes_its_marks(
     (location / old).rename(location / new)
     survey_location(database, str(location))
 
-    assert len(run_tool(database, mark_range, leased.range, [directive])) == 1
+    assert len(run_tool(database, mark, leased.range, [directive]).result) == 1
 
 
 @pytest.mark.parametrize(("name", "other", "content"), [("README", "readme", b"\x00\xff")])

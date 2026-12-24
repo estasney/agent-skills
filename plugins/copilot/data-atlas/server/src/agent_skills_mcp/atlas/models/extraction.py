@@ -1,11 +1,11 @@
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import Discriminator, JsonValue, Tag
+from pydantic import Discriminator, Field, JsonValue, Tag
 
 from agent_skills_mcp.atlas.models.base import Closed, Text
 from agent_skills_mcp.atlas.models.entities import Candidate
-from agent_skills_mcp.atlas.models.ids import EntityId, ItemId, RangeId, SentEntity, SentItem
+from agent_skills_mcp.atlas.models.ids import EntityId, ItemId, RangeId, RedirectedFrom, SentEntity, SentItem
 
 
 class Stage(StrEnum):
@@ -48,22 +48,22 @@ class Counts(Closed):
 
 
 class Match(Closed):
-    item: SentItem
-    entity: SentEntity
+    item: SentItem = Field(description="an M id of an item")
+    entity: SentEntity = Field(description="the id of the entity that the item is")
 
 
 class New(Closed):
-    item: SentItem
-    label: Text
-    description: Text
+    item: SentItem = Field(description="an M id of an item")
+    label: Text = Field(description="the name of the new entity")
+    description: Text = Field(description="what tells the new entity apart from others with the same name")
 
 
 class Matched(Closed):
-    match: Match
+    match: Match = Field(description="the choice of an entity that exists")
 
 
 class Created(Closed):
-    create: New
+    create: New = Field(description="a new entity")
 
 
 def choose_decision_tag(sent: Matched | Created | JsonValue) -> str | None:
@@ -95,7 +95,7 @@ type Decision = Annotated[
 class Decided(Closed):
     item: ItemId
     entity: EntityId
-    redirected_from: EntityId | None = None
+    redirected_from: RedirectedFrom = None
 
 
 class Resolved(Closed):

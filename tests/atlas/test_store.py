@@ -13,7 +13,6 @@ from sqlalchemy import Connection, Nullable, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.errors.settings import BadRuntimeSettings
-from agent_skills_mcp.atlas.mcp import count_ranges, list_inventory
 from agent_skills_mcp.atlas.models.changes import build_worker_agent
 from agent_skills_mcp.atlas.models.extraction import Counts
 from agent_skills_mcp.atlas.models.inventory import Kind, Row
@@ -21,6 +20,8 @@ from agent_skills_mcp.atlas.settings import (
     DatabaseSettings,
     load_settings,
 )
+from agent_skills_mcp.atlas.tools.extraction import count_ranges
+from agent_skills_mcp.atlas.tools.inventory import list_inventory
 
 from .files import create_location, write_files
 from .reads import list_changes, list_entities, read_history, read_label
