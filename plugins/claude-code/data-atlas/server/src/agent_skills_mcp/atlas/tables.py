@@ -123,7 +123,7 @@ class Range(Base):
     line: Mapped[int] = mapped_column()
     text: Mapped[str] = mapped_column()
     stage: Mapped[Stage] = mapped_column(default=Stage.mark)
-    held_until: Mapped[float] = mapped_column(default=0)
+    held_until: Mapped[int] = mapped_column(default=0)
 
     file: Mapped[File] = relationship(back_populates="ranges")
     items: Mapped[dict[str, Item]] = relationship(

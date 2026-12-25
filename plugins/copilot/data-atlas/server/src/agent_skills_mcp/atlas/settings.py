@@ -2,13 +2,11 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from alembic.runtime.migration import MigrationContext
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 from sqlalchemy import URL, Engine, create_engine, event
 from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.pool import ConnectionPoolEntry
 
-from agent_skills_mcp.atlas.tables import Base
 from agent_skills_mcp.settings import ServerSettings
 
 
@@ -33,7 +31,7 @@ class Settings(BaseModel):
     def get_engine(self) -> Engine:
         """
         Open the database at this version of the tables. No other code makes an engine.
-        A new file gets the tables and the mark of the newest revision. An older file runs the revisions it lacks.
+        A new file runs every revision, and an older file runs the revisions it lacks.
         A file that cannot reach this version raises, and the server does not start.
         """
         engine = create_engine(URL.create("sqlite", database=str(self.database)))
@@ -42,11 +40,7 @@ class Settings(BaseModel):
         config.set_main_option("script_location", "agent_skills_mcp.atlas:migrations")
         with engine.begin() as connection:
             config.attributes["connection"] = connection
-            if MigrationContext.configure(connection).get_current_revision() is None:
-                Base.metadata.create_all(connection)
-                command.stamp(config, "head")
-            else:
-                command.upgrade(config, "head")
+            command.upgrade(config, "head")
         return engine
 
 

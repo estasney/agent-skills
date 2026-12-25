@@ -17,14 +17,14 @@ def lease_next_range(session: Session, settings: Settings) -> models.Leased | mo
     """Lease the first range that no agent holds. A range that waits for resolve comes before one to mark."""
     free = session.scalars(
         select(tables.Range)
-        .where(is_current(), tables.Range.stage != Stage.done, tables.Range.held_until <= time.time())
+        .where(is_current(), tables.Range.stage != Stage.done, tables.Range.held_until <= int(time.time()))
         .order_by(tables.Range.stage != Stage.resolve, tables.Range.file_id, tables.Range.start)
     ).first()
     match free:
         case None:
             return models.NothingLeft()
         case tables.Range() as leased:
-            leased.held_until = time.time() + settings.lease_seconds
+            leased.held_until = int(time.time()) + settings.lease_seconds
             return models.Leased(
                 range=leased.id,
                 stage=leased.stage,
@@ -40,9 +40,9 @@ def lease_next_range(session: Session, settings: Settings) -> models.Leased | mo
 def hold_range(session: Session, settings: Settings, leased: int) -> tables.Range | models.LeaseEnded:
     """The range of a lease that has not ended, with its lease renewed."""
     held = session.get_one(tables.Range, leased)
-    if held.held_until <= time.time():
+    if held.held_until <= int(time.time()):
         return models.LeaseEnded()
-    held.held_until = time.time() + settings.lease_seconds
+    held.held_until = int(time.time()) + settings.lease_seconds
     return held
 
 
@@ -162,7 +162,7 @@ def commit_stage(session: Session, settings: Settings, leased: int) -> models.Co
 def count_states(session: Session) -> models.Counts:
     state = case(
         (tables.Range.stage == Stage.done, "done"),
-        (tables.Range.held_until > time.time(), "held"),
+        (tables.Range.held_until > int(time.time()), "held"),
         (tables.Range.stage == Stage.resolve, "to_resolve"),
         else_="to_mark",
     )

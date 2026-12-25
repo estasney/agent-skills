@@ -96,7 +96,7 @@ Read [server.py](server.py) first. It makes the settings, the engine and the wri
 | [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. |
 | [deps.py](deps.py) | what a tool or a command receives |
 | [export.py](export.py) | the RDF graph and its command |
-| [migrations/](migrations) | the revisions for a database of an older version |
+| [migrations/](migrations) | the revisions that make the tables. Alembic writes each one. `alembic.ini` in the `server` folder says how. |
 
 ## Tests
 
