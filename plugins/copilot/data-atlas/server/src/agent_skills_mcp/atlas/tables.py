@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from sqlalchemy import ForeignKey, Index, UniqueConstraint
+from sqlalchemy import ColumnElement, ForeignKey, Index, UniqueConstraint, and_
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, attribute_keyed_dict, mapped_column, relationship
 
 from agent_skills_mcp.atlas.models import Reason, Stage
@@ -133,6 +134,16 @@ class Range(Base):
     @property
     def undecided(self) -> list[Item]:
         return [item for item in self.items.values() if item.entity is None]
+
+    @hybrid_property
+    def is_current(self) -> bool:
+        """The range is part of the work: the last survey listed its file with the content that the range was cut from."""
+        return self.file.listed and self.file.hash == self.hash
+
+    @is_current.inplace.expression
+    @classmethod
+    def is_current_in_sql(cls) -> ColumnElement[bool]:
+        return cls.file.has(and_(File.hash == cls.hash, File.listed))
 
 
 class Item(Base):

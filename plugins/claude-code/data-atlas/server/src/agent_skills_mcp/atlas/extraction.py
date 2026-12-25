@@ -9,7 +9,6 @@ from agent_skills_mcp.atlas import models, tables
 from agent_skills_mcp.atlas.directives import Directive, find_places
 from agent_skills_mcp.atlas.models import Stage
 from agent_skills_mcp.atlas.queries.names import select_similar
-from agent_skills_mcp.atlas.queries.ranges import is_current
 from agent_skills_mcp.atlas.settings import Settings
 
 
@@ -17,7 +16,7 @@ def lease_next_range(session: Session, settings: Settings) -> models.Leased | mo
     """Lease the first range that no agent holds. A range that waits for resolve comes before one to mark."""
     free = session.scalars(
         select(tables.Range)
-        .where(is_current(), tables.Range.stage != Stage.done, tables.Range.held_until <= int(time.time()))
+        .where(tables.Range.is_current, tables.Range.stage != Stage.done, tables.Range.held_until <= int(time.time()))
         .order_by(tables.Range.stage != Stage.resolve, tables.Range.file_id, tables.Range.start)
     ).first()
     match free:
@@ -166,5 +165,5 @@ def count_states(session: Session) -> models.Counts:
         (tables.Range.stage == Stage.resolve, "to_resolve"),
         else_="to_mark",
     )
-    counted = session.execute(select(state, func.count()).where(is_current()).group_by(state)).all()
+    counted = session.execute(select(state, func.count()).where(tables.Range.is_current).group_by(state)).all()
     return models.Counts.model_validate(dict(counted))
