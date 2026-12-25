@@ -1,7 +1,6 @@
-from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, GetCoreSchemaHandler, StringConstraints
 from pydantic.json_schema import JsonSchemaValue
@@ -16,26 +15,40 @@ class Results[Each](ClosedModel):
     result: list[Each]
 
 
-@dataclass(frozen=True)
-class LetteredId:
-    """An id that an agent reads and sends as a letter and a number, such as Q12. The code holds the number."""
+class LetteredId(int):
+    """An id that an agent reads and sends as a letter and a number, such as Q12. Its text form has the letter."""
 
-    letter: str
+    letter: ClassVar[str]
 
-    def __get_pydantic_core_schema__(self, source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
+    def __str__(self) -> str:
+        return f"{self.letter}{int(self)}"
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
         return core_schema.no_info_before_validator_function(
-            lambda sent: str(sent).removeprefix(self.letter),
-            core_schema.int_schema(gt=0),
-            serialization=core_schema.plain_serializer_function_ser_schema(lambda number: f"{self.letter}{number}"),
+            lambda sent: str(sent).removeprefix(cls.letter),
+            core_schema.no_info_after_validator_function(cls, core_schema.int_schema(gt=0)),
+            serialization=core_schema.plain_serializer_function_ser_schema(str),
         )
 
-    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: object) -> JsonSchemaValue:
-        return {"type": "string", "pattern": f"^{self.letter}[1-9][0-9]*$"}
+    @classmethod
+    def __get_pydantic_json_schema__(cls, schema: CoreSchema, handler: object) -> JsonSchemaValue:
+        return {"type": "string", "pattern": f"^{cls.letter}[1-9][0-9]*$"}
 
 
-EntityId = Annotated[int, LetteredId("Q")]
-ItemId = Annotated[int, LetteredId("M")]
-RangeId = Annotated[int, LetteredId("R"), Field(description="an R id that lease_range returned")]
+class EntityId(LetteredId):
+    letter = "Q"
+
+
+class ItemId(LetteredId):
+    letter = "M"
+
+
+class RangeId(LetteredId):
+    letter = "R"
+
+
+LeasedRangeId = Annotated[RangeId, Field(description="an R id that lease_range returned")]
 
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 FolderLocation = Annotated[

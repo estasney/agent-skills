@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import ClassVar, override
 
-from sqlalchemy import ColumnElement, ForeignKey, Index, UniqueConstraint, and_
+from sqlalchemy import ColumnElement, Dialect, ForeignKey, Index, Integer, TypeDecorator, UniqueConstraint, and_
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, attribute_keyed_dict, mapped_column, relationship
 
-from agent_skills_mcp.atlas.models import Reason, Stage
+from agent_skills_mcp.atlas.models import EntityId, ItemId, LetteredId, RangeId, Reason, Stage
 
 
 def fold_name(text: str) -> str:
@@ -25,8 +26,31 @@ def split_trigrams(key: str) -> set[str]:
     }
 
 
+class LetteredIdColumn[Id: LetteredId](TypeDecorator[Id]):
+    """An integer column whose values are ids of one type."""
+
+    impl = Integer
+    cache_ok = True
+
+    def __init__(self, id_type: type[Id]) -> None:
+        super().__init__()
+        self.id_type = id_type
+
+    @override
+    def process_bind_param(self, value: Id | None, dialect: Dialect) -> int | None:
+        return None if value is None else int(value)
+
+    @override
+    def process_result_value(self, value: int | None, dialect: Dialect) -> Id | None:
+        return None if value is None else self.id_type(value)
+
+
 class Base(DeclarativeBase):
-    pass
+    type_annotation_map: ClassVar = {
+        EntityId: LetteredIdColumn(EntityId),
+        ItemId: LetteredIdColumn(ItemId),
+        RangeId: LetteredIdColumn(RangeId),
+    }
 
 
 class Entity(Base):
@@ -35,10 +59,10 @@ class Entity(Base):
     __tablename__ = "entity"
     __table_args__ = (UniqueConstraint("label", "description"),)
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[EntityId] = mapped_column(primary_key=True)
     label: Mapped[str] = mapped_column()
     description: Mapped[str] = mapped_column()
-    merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("entity.id"))
+    merged_into_id: Mapped[EntityId | None] = mapped_column(ForeignKey("entity.id"))
 
     merged_into: Mapped[Entity | None] = relationship(remote_side="Entity.id", back_populates="merged_from")
     merged_from: Mapped[list[Entity]] = relationship(back_populates="merged_into")
@@ -74,7 +98,7 @@ class Name(Base):
     __table_args__ = (UniqueConstraint("entity_id", "text"), Index("name_key", "key"))
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    entity_id: Mapped[int] = mapped_column(ForeignKey("entity.id"))
+    entity_id: Mapped[EntityId] = mapped_column(ForeignKey("entity.id"))
     text: Mapped[str] = mapped_column()
     key: Mapped[str] = mapped_column()
     size: Mapped[int] = mapped_column()
@@ -101,7 +125,7 @@ class File(Base):
 
     __tablename__ = "file"
 
-    entity_id: Mapped[int] = mapped_column(ForeignKey("entity.id"), primary_key=True)
+    entity_id: Mapped[EntityId] = mapped_column(ForeignKey("entity.id"), primary_key=True)
     path: Mapped[str] = mapped_column(unique=True)
     hash: Mapped[str] = mapped_column()
     listed: Mapped[bool] = mapped_column()
@@ -117,8 +141,8 @@ class Range(Base):
     __tablename__ = "range"
     __table_args__ = (Index("range_file", "file_id", "hash"),)
 
-    id: Mapped[int] = mapped_column(primary_key=True)
-    file_id: Mapped[int] = mapped_column(ForeignKey("file.entity_id"))
+    id: Mapped[RangeId] = mapped_column(primary_key=True)
+    file_id: Mapped[EntityId] = mapped_column(ForeignKey("file.entity_id"))
     hash: Mapped[str] = mapped_column()
     start: Mapped[int] = mapped_column()
     line: Mapped[int] = mapped_column()
@@ -170,10 +194,10 @@ class Item(Base):
     __tablename__ = "item"
     __table_args__ = (UniqueConstraint("range_id", "key"),)
 
-    id: Mapped[int] = mapped_column(primary_key=True)
-    range_id: Mapped[int] = mapped_column(ForeignKey("range.id"))
+    id: Mapped[ItemId] = mapped_column(primary_key=True)
+    range_id: Mapped[RangeId] = mapped_column(ForeignKey("range.id"))
     key: Mapped[str] = mapped_column()
-    entity_id: Mapped[int | None] = mapped_column(ForeignKey("entity.id"), index=True)
+    entity_id: Mapped[EntityId | None] = mapped_column(ForeignKey("entity.id"), index=True)
 
     range: Mapped[Range] = relationship(back_populates="items")
     entity: Mapped[Entity | None] = relationship(back_populates="items")
@@ -191,7 +215,7 @@ class Mention(Base):
     __table_args__ = (UniqueConstraint("item_id", "start"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    item_id: Mapped[int] = mapped_column(ForeignKey("item.id"))
+    item_id: Mapped[ItemId] = mapped_column(ForeignKey("item.id"))
     start: Mapped[int] = mapped_column()
     stop: Mapped[int] = mapped_column()
     line: Mapped[int] = mapped_column()

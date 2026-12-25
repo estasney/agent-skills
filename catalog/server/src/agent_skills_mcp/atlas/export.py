@@ -20,7 +20,7 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
         graph.bind(prefix, space)
 
     entities = session.scalars(select(Entity)).all()
-    nodes = {entity.id: atlas[f"Q{entity.id}"] for entity in entities}
+    nodes = {entity.id: atlas[str(entity.id)] for entity in entities}
     for entity in entities:
         node = nodes[entity.id]
         graph.add((node, RDFS.label, Literal(entity.label)))

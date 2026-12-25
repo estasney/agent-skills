@@ -34,7 +34,7 @@ def lease_next_range(session: Session, settings: Settings) -> models.LeasedRange
             assert_never(never)
 
 
-def renew_range_lease(session: Session, settings: Settings, leased: int) -> tables.Range | models.LeaseEnded:
+def renew_range_lease(session: Session, settings: Settings, leased: models.RangeId) -> tables.Range | models.LeaseEnded:
     """The range of a lease that has not ended, with its lease renewed."""
     held = session.get_one(tables.Range, leased)
     now = int(time.time())
@@ -57,7 +57,7 @@ def describe_item_with_candidates(session: Session, settings: Settings, item: ta
 
 
 def mark_names(
-    session: Session, settings: Settings, leased: int, directives: Sequence[Directive]
+    session: Session, settings: Settings, leased: models.RangeId, directives: Sequence[Directive]
 ) -> models.NamesMarked | models.LeaseEnded:
     """Store a mention for each directive that matches one place. The reply names each directive that does not."""
     match renew_range_lease(session, settings, leased):
@@ -85,7 +85,7 @@ def mark_names(
 
 
 def resolve_items(
-    session: Session, settings: Settings, leased: int, decisions: Sequence[models.Decision]
+    session: Session, settings: Settings, leased: models.RangeId, decisions: Sequence[models.Decision]
 ) -> models.ItemsResolved | models.LeaseEnded:
     match renew_range_lease(session, settings, leased):
         case models.LeaseEnded() as ended:
@@ -136,7 +136,7 @@ def choose_entity(session: Session, decision: models.Decision) -> tables.Entity:
 
 
 def commit_range_stage(
-    session: Session, settings: Settings, leased: int
+    session: Session, settings: Settings, leased: models.RangeId
 ) -> models.StageCommitted | models.ItemsUndecided | models.LeaseEnded:
     match renew_range_lease(session, settings, leased):
         case models.LeaseEnded() as ended:

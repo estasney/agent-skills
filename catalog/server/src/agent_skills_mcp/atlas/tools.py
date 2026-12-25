@@ -80,7 +80,7 @@ def lease_range(
 
 
 def mark(
-    range: models.RangeId,
+    range: models.LeasedRangeId,
     directives: Annotated[
         list[Directive],
         Field(
@@ -109,7 +109,7 @@ def mark(
 
 
 def commit(
-    range: models.RangeId,
+    range: models.LeasedRangeId,
     settings: Settings = GetSettingsDep,
     sessions: sessionmaker[Session] = GetWriteSessionmakerDep,
 ) -> models.StageCommitted | models.ItemsUndecided | models.LeaseEnded:
@@ -127,7 +127,7 @@ def commit(
 
 
 def resolve(
-    range: models.RangeId,
+    range: models.LeasedRangeId,
     decisions: Annotated[
         list[models.Decision],
         Field(

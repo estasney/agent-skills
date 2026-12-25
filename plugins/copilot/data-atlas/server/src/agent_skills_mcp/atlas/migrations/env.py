@@ -1,11 +1,21 @@
+from typing import Literal
+
 from alembic import context
+from alembic.autogenerate.api import AutogenContext
 from sqlalchemy import Connection, create_engine
 
-from agent_skills_mcp.atlas.tables import Base
+from agent_skills_mcp.atlas.tables import Base, LetteredIdColumn
+
+
+def render_item(kind: str, item: object, autogen: AutogenContext) -> str | Literal[False]:
+    """A revision has an id column as the integer that the database stores."""
+    return "sa.Integer()" if isinstance(item, LetteredIdColumn) else False
 
 
 def run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=Base.metadata, render_as_batch=True)
+    context.configure(
+        connection=connection, target_metadata=Base.metadata, render_as_batch=True, render_item=render_item
+    )
     with context.begin_transaction():
         context.run_migrations()
 
