@@ -1,6 +1,6 @@
 import asyncio
-from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Callable, Generator
+from contextlib import asynccontextmanager, contextmanager
 
 from fastmcp.dependencies import Depends
 from fastmcp.server.dependencies import get_context
@@ -40,6 +40,17 @@ def read_settings() -> Settings:
 
 
 ReadSettingsDep = Depends(read_settings)
+
+
+@contextmanager
+def open_session(settings: Settings = ReadSettingsDep) -> Generator[Session]:
+    engine = settings.get_engine()
+    with Session(engine) as session:
+        yield session
+    engine.dispose()
+
+
+OpenSessionDep = Depends(open_session)
 
 
 def run_command(command: Callable[..., None]) -> None:
