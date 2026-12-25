@@ -11,7 +11,7 @@ from sqlalchemy.pool import ConnectionPoolEntry
 from agent_skills_mcp.settings import ServerSettings
 
 
-def set_pragmas(connection: DBAPIConnection, record: ConnectionPoolEntry) -> None:
+def set_sqlite_pragmas(connection: DBAPIConnection, record: ConnectionPoolEntry) -> None:
     """SQLite takes these outside a transaction. After them the connection keeps one open, and DDL is part of it."""
     cursor = connection.cursor()
     cursor.execute("PRAGMA journal_mode=WAL")
@@ -37,7 +37,7 @@ class Settings(BaseModel):
         A file that cannot reach this version raises, and the server does not start.
         """
         engine = create_engine(URL.create("sqlite", database=str(self.database)))
-        event.listen(engine, "connect", set_pragmas)
+        event.listen(engine, "connect", set_sqlite_pragmas)
         config = Config()
         config.set_main_option("script_location", "agent_skills_mcp.atlas:migrations")
         with engine.begin() as connection:

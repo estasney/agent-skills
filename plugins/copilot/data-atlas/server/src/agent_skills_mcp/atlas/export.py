@@ -6,12 +6,12 @@ from rdflib.namespace import OWL, SDO, SKOS
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.deps import GetSettingsDep, OpenSessionDep, run_command
+from agent_skills_mcp.atlas.deps import GetSettingsDep, OpenCommandSessionDep, run_command
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables import Entity, File, Item, Mention, Range
 
 
-def build_graph(session: Session, settings: Settings) -> Graph:
+def build_rdf_graph(session: Session, settings: Settings) -> Graph:
     """The database as RDF: each entity with its names, each file with its content hash, each mention as an annotation."""
     atlas = Namespace(settings.rdf_base)
     oa = Namespace("http://www.w3.org/ns/oa#")
@@ -60,9 +60,9 @@ def build_graph(session: Session, settings: Settings) -> Graph:
     return graph
 
 
-def export_turtle(session: Session = OpenSessionDep, settings: Settings = GetSettingsDep) -> None:
+def export_turtle(session: Session = OpenCommandSessionDep, settings: Settings = GetSettingsDep) -> None:
     """Write the database of the settings to standard output as Turtle in UTF-8."""
-    sys.stdout.buffer.write(build_graph(session, settings).serialize(format="turtle", encoding="utf-8"))
+    sys.stdout.buffer.write(build_rdf_graph(session, settings).serialize(format="turtle", encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -32,14 +32,14 @@ GetWriteSessionmakerDep = Depends(borrow_write_sessionmaker)
 
 
 @contextmanager
-def open_session(settings: Settings = GetSettingsDep) -> Generator[Session]:
+def open_command_session(settings: Settings = GetSettingsDep) -> Generator[Session]:
     engine = settings.get_engine()
     with Session(engine) as session:
         yield session
     engine.dispose()
 
 
-OpenSessionDep = Depends(open_session)
+OpenCommandSessionDep = Depends(open_command_session)
 
 
 def run_command(command: Callable[..., None]) -> None:

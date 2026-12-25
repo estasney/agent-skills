@@ -10,7 +10,7 @@ from rdflib import RDFS, Graph, Literal, Namespace
 from rdflib.namespace import OWL, SKOS
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.export import build_graph
+from agent_skills_mcp.atlas.export import build_rdf_graph
 from agent_skills_mcp.atlas.settings import get_settings
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
@@ -88,7 +88,7 @@ def test_the_graph_has_the_entities_their_names_and_their_mentions(
     settings = get_settings()
 
     with Session(settings.get_engine()) as session:
-        graph = build_graph(session, settings)
+        graph = build_rdf_graph(session, settings)
 
     space = Namespace("urn:data-atlas:")
     kept, other = space[finished["customer_account"]], space[finished["customer account"]]

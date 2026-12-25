@@ -9,34 +9,32 @@ from agent_skills_mcp.atlas import models, tables
 from agent_skills_mcp.atlas.directives import Directive, find_directive_places
 from agent_skills_mcp.atlas.models import Stage
 from agent_skills_mcp.atlas.queries.names import select_similar_names
+from agent_skills_mcp.atlas.queries.ranges import select_free_ranges
 from agent_skills_mcp.atlas.settings import Settings
 
 
-def lease_next_range(session: Session, settings: Settings) -> models.Leased | models.NothingLeft:
-    """Lease the first range that no agent holds. A range that waits for resolve comes before one to mark."""
-    free = session.scalars(
-        select(tables.Range)
-        .where(tables.Range.is_current, tables.Range.stage != Stage.done, tables.Range.held_until <= int(time.time()))
-        .order_by(tables.Range.stage != Stage.resolve, tables.Range.file_id, tables.Range.start)
-    ).first()
+def lease_next_range(session: Session, settings: Settings) -> models.LeasedRange | models.NothingLeft:
+    """Lease the first range with work that no agent holds."""
+    now = int(time.time())
+    free = session.scalars(select_free_ranges(now)).first()
     match free:
         case None:
             return models.NothingLeft()
         case tables.Range() as leased:
-            leased.held_until = int(time.time()) + settings.lease_seconds
-            return models.Leased(
+            leased.held_until = now + settings.lease_seconds
+            return models.LeasedRange(
                 range=leased.id,
                 stage=leased.stage,
                 path=leased.file.path,
                 line=leased.line,
                 text=leased.text,
-                items=[describe_item(session, settings, item) for item in leased.undecided],
+                items=[describe_item_with_candidates(session, settings, item) for item in leased.undecided],
             )
         case _ as never:
             assert_never(never)
 
 
-def hold_range(session: Session, settings: Settings, leased: int) -> tables.Range | models.LeaseEnded:
+def renew_range_lease(session: Session, settings: Settings, leased: int) -> tables.Range | models.LeaseEnded:
     """The range of a lease that has not ended, with its lease renewed."""
     held = session.get_one(tables.Range, leased)
     if held.held_until <= int(time.time()):
@@ -45,10 +43,10 @@ def hold_range(session: Session, settings: Settings, leased: int) -> tables.Rang
     return held
 
 
-def describe_item(session: Session, settings: Settings, item: tables.Item) -> models.Item:
+def describe_item_with_candidates(session: Session, settings: Settings, item: tables.Item) -> models.ItemWithCandidates:
     similar = select_similar_names(item.key, settings.similarity, settings.candidate_limit)
     candidates = dict.fromkeys(name.entity for name in session.scalars(similar))
-    return models.Item(
+    return models.ItemWithCandidates(
         id=item.id,
         quotes=item.quotes,
         candidates=[
@@ -59,34 +57,25 @@ def describe_item(session: Session, settings: Settings, item: tables.Item) -> mo
 
 def mark_names(
     session: Session, settings: Settings, leased: int, directives: Sequence[Directive]
-) -> models.Marked | models.LeaseEnded:
+) -> models.NamesMarked | models.LeaseEnded:
     """Store a mention for each directive that matches one place. The reply names each directive that does not."""
-    match hold_range(session, settings, leased):
+    match renew_range_lease(session, settings, leased):
         case models.LeaseEnded() as ended:
             return ended
         case tables.Range(stage=Stage.mark) as held:
             marked: dict[str, tables.Item] = {}
-            unmatched: list[models.Unmatched] = []
+            unmatched: list[models.UnmatchedDirective] = []
             for directive in directives:
                 match find_directive_places(held.text, directive):
                     case [place]:
-                        quote = held.text[place.start : place.stop]
-                        key = tables.fold(quote)
-                        marked[key] = held.items.setdefault(key, tables.Item(key=key))
-                        marked[key].mentions.setdefault(
-                            held.start + place.start,
-                            tables.Mention(
-                                start=held.start + place.start,
-                                stop=held.start + place.stop,
-                                line=held.line + held.text.count("\n", 0, place.start),
-                                quote=quote,
-                            ),
-                        )
+                        item = held.add_mention(place.start, place.stop)
+                        marked[item.key] = item
                     case places:
-                        unmatched.append(models.Unmatched(directive=directive.root, places=len(places)))
+                        unmatched.append(models.UnmatchedDirective(directive=directive.root, places=len(places)))
             session.flush()
-            return models.Marked(
-                items=[describe_item(session, settings, item) for item in marked.values()], unmatched=unmatched
+            return models.NamesMarked(
+                items=[describe_item_with_candidates(session, settings, item) for item in marked.values()],
+                unmatched=unmatched,
             )
         case tables.Range() as held:
             raise ValueError(f"The range is at stage {held.stage}. It takes marks at stage {Stage.mark} only")
@@ -96,54 +85,59 @@ def mark_names(
 
 def resolve_items(
     session: Session, settings: Settings, leased: int, decisions: Sequence[models.Decision]
-) -> models.Resolved | models.LeaseEnded:
-    match hold_range(session, settings, leased):
+) -> models.ItemsResolved | models.LeaseEnded:
+    match renew_range_lease(session, settings, leased):
         case models.LeaseEnded() as ended:
             return ended
         case tables.Range(stage=Stage.resolve) as held:
             own = select(tables.Item).where(tables.Item.range_id == held.id)
             decided = [
-                decide(session, session.scalars(own.where(tables.Item.id == decision.item)).one(), decision)
+                decide_item(session, session.scalars(own.where(tables.Item.id == decision.item)).one(), decision)
                 for decision in decisions
             ]
-            return models.Resolved(decided=decided, undecided=[item.id for item in held.undecided])
+            return models.ItemsResolved(decided=decided, undecided=[item.id for item in held.undecided])
         case tables.Range() as held:
             raise ValueError(f"The range is at stage {held.stage}. It takes decisions at stage {Stage.resolve} only")
         case _ as never:
             assert_never(never)
 
 
-def revise_items(session: Session, decisions: Sequence[models.Decision]) -> list[models.Decided]:
+def revise_done_items(session: Session, decisions: Sequence[models.Decision]) -> list[models.ItemDecided]:
     finished = select(tables.Item).join(tables.Range).where(tables.Range.stage == Stage.done)
     return [
-        decide(session, session.scalars(finished.where(tables.Item.id == decision.item)).one(), decision)
+        decide_item(session, session.scalars(finished.where(tables.Item.id == decision.item)).one(), decision)
         for decision in decisions
     ]
 
 
-def decide(session: Session, item: tables.Item, decision: models.Decision) -> models.Decided:
+def decide_item(session: Session, item: tables.Item, decision: models.Decision) -> models.ItemDecided:
     """Make the item the entity of the decision. The entity gets each quote of the item as a name."""
-    match decision:
-        case models.Match(entity=chosen):
-            entity = session.get_one(tables.Entity, chosen).target
-        case models.Create(label=label, description=description):
-            same = session.scalars(
-                select(tables.Entity).where(tables.Entity.label == label, tables.Entity.description == description)
-            ).one_or_none()
-            entity = tables.Entity(label, description) if same is None else same.target
-        case _ as never:
-            assert_never(never)
+    entity = choose_entity(session, decision)
     item.entity = entity
     for quote in item.quotes:
         entity.add_name(quote)
     session.flush()
-    return models.Decided(item=item.id, entity=entity.id)
+    return models.ItemDecided(item=item.id, entity=entity.id)
 
 
-def commit_stage(
+def choose_entity(session: Session, decision: models.Decision) -> tables.Entity:
+    """The entity that a decision names. A create with the label and the description of an entity is that entity."""
+    match decision:
+        case models.MatchDecision(entity=chosen):
+            return session.get_one(tables.Entity, chosen).merge_target
+        case models.CreateDecision(label=label, description=description):
+            same = session.scalars(
+                select(tables.Entity).where(tables.Entity.label == label, tables.Entity.description == description)
+            ).one_or_none()
+            return tables.Entity(label, description) if same is None else same.merge_target
+        case _ as never:
+            assert_never(never)
+
+
+def commit_range_stage(
     session: Session, settings: Settings, leased: int
-) -> models.Committed | models.Undecided | models.LeaseEnded:
-    match hold_range(session, settings, leased):
+) -> models.StageCommitted | models.ItemsUndecided | models.LeaseEnded:
+    match renew_range_lease(session, settings, leased):
         case models.LeaseEnded() as ended:
             return ended
         case tables.Range(stage=Stage.mark) as held:
@@ -151,15 +145,15 @@ def commit_stage(
         case tables.Range(stage=Stage.resolve, undecided=[]) as held:
             held.stage = Stage.done
         case tables.Range(stage=Stage.resolve) as held:
-            return models.Undecided(undecided=[item.id for item in held.undecided])
+            return models.ItemsUndecided(undecided=[item.id for item in held.undecided])
         case tables.Range():
             raise ValueError("The range is done. Call lease_range for new work")
         case _ as never:
             assert_never(never)
-    return models.Committed(range=held.id, stage=held.stage)
+    return models.StageCommitted(range=held.id, stage=held.stage)
 
 
-def count_states(session: Session) -> models.Counts:
+def count_ranges_by_state(session: Session) -> models.RangeCounts:
     state = case(
         (tables.Range.stage == Stage.done, "done"),
         (tables.Range.held_until > int(time.time()), "held"),
@@ -167,4 +161,4 @@ def count_states(session: Session) -> models.Counts:
         else_="to_mark",
     )
     counted = session.execute(select(state, func.count()).where(tables.Range.is_current).group_by(state)).all()
-    return models.Counts.model_validate(dict(counted))
+    return models.RangeCounts.model_validate(dict(counted))

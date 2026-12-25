@@ -8,7 +8,7 @@ from pydantic import ConfigDict, Field, RootModel, model_validator
 
 
 @dataclass(frozen=True)
-class Terms:
+class DirectiveTerms:
     """The terms of a text directive, percent-decoded. A term that the agent left out is None."""
 
     prefix: str | None
@@ -18,7 +18,7 @@ class Terms:
 
 
 @dataclass(frozen=True)
-class Place:
+class TextPlace:
     start: int
     stop: int
 
@@ -31,7 +31,7 @@ class Directive(RootModel[str]):
     root: str = Field(pattern=r"^text=([^,-]+-,)?[^,-]+(,[^,-]+)?(,-[^,-]+)?$")
 
     @cached_property
-    def terms(self) -> Terms:
+    def terms(self) -> DirectiveTerms:
         term = "[^,-]+"
         parsed = re.fullmatch(
             f"text=(?:(?P<prefix>{term})-,)?(?P<start>{term})(?:,(?P<end>{term}))?(?:,-(?P<suffix>{term}))?", self.root
@@ -43,7 +43,9 @@ class Directive(RootModel[str]):
             for name, encoded in parsed.groupdict().items()
             if encoded is not None
         }
-        return Terms(prefix=sent.get("prefix"), start=sent["start"], end=sent.get("end"), suffix=sent.get("suffix"))
+        return DirectiveTerms(
+            prefix=sent.get("prefix"), start=sent["start"], end=sent.get("end"), suffix=sent.get("suffix")
+        )
 
     @model_validator(mode="after")
     def refuse_outer_white_space(self) -> Self:
@@ -54,7 +56,7 @@ class Directive(RootModel[str]):
         return self
 
 
-def find_directive_places(text: str, directive: Directive) -> list[Place]:
+def find_directive_places(text: str, directive: Directive) -> list[TextPlace]:
     """
     Each place where the directive matches the text. The prefix stands right before the start and the suffix right
     after the end. With an end term, the match runs from the start to the nearest end that the suffix follows.
@@ -64,4 +66,4 @@ def find_directive_places(text: str, directive: Directive) -> list[Place]:
     through_end = "" if terms.end is None else f".*?{re.escape(terms.end)}"
     before_suffix = "" if terms.suffix is None else f"(?={re.escape(terms.suffix)})"
     pattern = f"{after_prefix}{re.escape(terms.start)}{through_end}{before_suffix}"
-    return [Place(start=found.start(), stop=found.end()) for found in re.finditer(pattern, text, re.DOTALL)]
+    return [TextPlace(start=found.start(), stop=found.end()) for found in re.finditer(pattern, text, re.DOTALL)]

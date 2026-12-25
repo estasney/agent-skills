@@ -6,7 +6,7 @@ from sqlalchemy.orm import aliased, selectinload
 from agent_skills_mcp.atlas.tables import Entity, File, Item, Mention, Range
 
 
-def select_targets(ids: Sequence[int]) -> Select[int, Entity]:
+def select_merge_targets(ids: Sequence[int]) -> Select[int, Entity]:
     """Each id that an entity has, with the entity that the id leads to after merges."""
     target = aliased(Entity)
     return (
@@ -17,7 +17,7 @@ def select_targets(ids: Sequence[int]) -> Select[int, Entity]:
     )
 
 
-def select_mentions(entities: Sequence[int]) -> Select[int, int, str, int, str]:
+def select_entity_mentions(entities: Sequence[int]) -> Select[int, int, str, int, str]:
     """The entity, the item, the file path, the line and the quote of each mention of the entities."""
     return (
         select(Entity.id, Item.id, File.path, Mention.line, Mention.quote)

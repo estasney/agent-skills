@@ -8,16 +8,16 @@ from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
 
 
-class Closed(BaseModel):
+class ClosedModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class Results[Each](Closed):
+class Results[Each](ClosedModel):
     result: list[Each]
 
 
 @dataclass(frozen=True)
-class Lettered:
+class LetteredId:
     """An id that an agent reads and sends as a letter and a number, such as Q12. The code holds the number."""
 
     letter: str
@@ -33,12 +33,12 @@ class Lettered:
         return {"type": "string", "pattern": f"^{self.letter}[1-9][0-9]*$"}
 
 
-EntityId = Annotated[int, Lettered("Q")]
-ItemId = Annotated[int, Lettered("M")]
-RangeId = Annotated[int, Lettered("R"), Field(description="an R id that lease_range returned")]
+EntityId = Annotated[int, LetteredId("Q")]
+ItemId = Annotated[int, LetteredId("M")]
+RangeId = Annotated[int, LetteredId("R"), Field(description="an R id that lease_range returned")]
 
-Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-Location = Annotated[
+NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+FolderLocation = Annotated[
     Path,
     AfterValidator(lambda path: path.expanduser().resolve(strict=True)),
     Field(description="the path of an existing folder"),
@@ -56,17 +56,17 @@ class Reason(StrEnum):
     unknown = "unknown"
 
 
-class Tag(Closed):
+class FileTag(ClosedModel):
     entry: str = Field(description="an entry that list_inventory listed")
     reason: Reason = Field(description="what the entry is")
 
 
-class Survey(Closed):
+class InventorySurvey(ClosedModel):
     untagged: list[str]
     unopened: list[str]
 
 
-class Checked(Closed):
+class TagsChecked(ClosedModel):
     untagged: list[str]
     unknown: list[str]
 
@@ -77,100 +77,100 @@ class Stage(StrEnum):
     done = "done"
 
 
-class Candidate(Closed):
+class Candidate(ClosedModel):
     id: EntityId
     label: str
     description: str
 
 
-class Item(Closed):
+class ItemWithCandidates(ClosedModel):
     id: ItemId
     quotes: list[str]
     candidates: list[Candidate]
 
 
-class Leased(Closed):
+class LeasedRange(ClosedModel):
     range: RangeId
     stage: Stage
     path: str
     line: int
     text: str
-    items: list[Item]
+    items: list[ItemWithCandidates]
 
 
-class NothingLeft(Closed):
+class NothingLeft(ClosedModel):
     nothing_left: Literal[True] = True
 
 
-class LeaseEnded(Closed):
+class LeaseEnded(ClosedModel):
     lease_ended: Literal[True] = True
 
 
-class Unmatched(Closed):
+class UnmatchedDirective(ClosedModel):
     directive: str
     places: int
 
 
-class Marked(Closed):
-    items: list[Item]
-    unmatched: list[Unmatched]
+class NamesMarked(ClosedModel):
+    items: list[ItemWithCandidates]
+    unmatched: list[UnmatchedDirective]
 
 
-class Match(Closed):
+class MatchDecision(ClosedModel):
     item: ItemId = Field(description="an M id of an item")
     entity: EntityId = Field(description="the id of the entity that the item is")
 
 
-class Create(Closed):
+class CreateDecision(ClosedModel):
     item: ItemId = Field(description="an M id of an item")
-    label: Text = Field(description="the name of the new entity")
-    description: Text = Field(description="what tells the new entity apart from others with the same name")
+    label: NonEmptyText = Field(description="the name of the new entity")
+    description: NonEmptyText = Field(description="what tells the new entity apart from others with the same name")
 
 
-type Decision = Match | Create
+type Decision = MatchDecision | CreateDecision
 
 
-class Decided(Closed):
+class ItemDecided(ClosedModel):
     item: ItemId
     entity: EntityId
 
 
-class Resolved(Closed):
-    decided: list[Decided]
+class ItemsResolved(ClosedModel):
+    decided: list[ItemDecided]
     undecided: list[ItemId]
 
 
-class Committed(Closed):
+class StageCommitted(ClosedModel):
     range: RangeId
     stage: Stage
 
 
-class Undecided(Closed):
+class ItemsUndecided(ClosedModel):
     undecided: list[ItemId]
 
 
-class Counts(Closed):
+class RangeCounts(ClosedModel):
     to_mark: int = 0
     to_resolve: int = 0
     held: int = 0
     done: int = 0
 
 
-class Found(Closed):
+class FoundEntity(ClosedModel):
     id: EntityId
     label: str
     description: str
     aliases: list[str]
 
 
-class Hit(Closed):
+class SearchHit(ClosedModel):
     id: EntityId
     label: str
     description: str
     match: str
 
 
-class Mentioned(Closed):
+class EntityMention(ClosedModel):
     entity: EntityId
     item: ItemId
     file: str
@@ -178,16 +178,16 @@ class Mentioned(Closed):
     quote: str
 
 
-class Relabel(Closed):
-    label: Text = Field(description="the new label.\nThe old label becomes an alias.")
+class RelabelChange(ClosedModel):
+    label: NonEmptyText = Field(description="the new label.\nThe old label becomes an alias.")
 
 
-class Describe(Closed):
-    description: Text = Field(description="the new description")
+class DescribeChange(ClosedModel):
+    description: NonEmptyText = Field(description="the new description")
 
 
-class Alias(Closed):
-    aliases: list[Text] = Field(min_length=1, description="aliases to add.\nThe entity keeps the ones it has.")
+class AliasChange(ClosedModel):
+    aliases: list[NonEmptyText] = Field(min_length=1, description="aliases to add.\nThe entity keeps the ones it has.")
 
 
-type Change = Relabel | Describe | Alias
+type Change = RelabelChange | DescribeChange | AliasChange

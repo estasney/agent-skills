@@ -5,7 +5,7 @@ import pytest
 import time_machine
 from fastmcp.exceptions import ToolError
 
-from agent_skills_mcp.atlas.directives import Directive, Place, find_directive_places
+from agent_skills_mcp.atlas.directives import Directive, TextPlace, find_directive_places
 from tests.atlas.conftest import TEXT, Atlas
 
 
@@ -324,4 +324,4 @@ def test_a_place_counts_code_points() -> None:
     """
     places = find_directive_places("😀 orders", Directive("text=orders"))
 
-    assert places == [Place(start=2, stop=8)]
+    assert places == [TextPlace(start=2, stop=8)]

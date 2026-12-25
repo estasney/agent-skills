@@ -10,7 +10,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, attribute_keyed_dict, mapped
 from agent_skills_mcp.atlas.models import Reason, Stage
 
 
-def fold(text: str) -> str:
+def fold_name(text: str) -> str:
     """The form in which two names are equal. Case and extra white space do not count."""
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
@@ -54,7 +54,7 @@ class Entity(Base):
         self.add_name(label)
 
     @property
-    def target(self) -> Entity:
+    def merge_target(self) -> Entity:
         """The entity that this id leads to after merges."""
         return self.merged_into or self
 
@@ -84,7 +84,7 @@ class Name(Base):
 
     def __init__(self, text: str) -> None:
         self.text = text
-        self.key = fold(text)
+        self.key = fold_name(text)
         self.trigrams = [Trigram(gram=gram) for gram in split_trigrams(self.key)]
         self.size = len(self.trigrams)
 
@@ -130,6 +130,24 @@ class Range(Base):
     items: Mapped[dict[str, Item]] = relationship(
         collection_class=attribute_keyed_dict("key"), order_by="Item.id", back_populates="range"
     )
+
+    def add_mention(self, start: int, stop: int) -> Item:
+        """
+        Record the text between two offsets of the range as a mention of the item with that name.
+        A mention that the range has at that start stays as it is.
+        """
+        quote = self.text[start:stop]
+        item = self.items.setdefault(fold_name(quote), Item(key=fold_name(quote)))
+        item.mentions.setdefault(
+            self.start + start,
+            Mention(
+                start=self.start + start,
+                stop=self.start + stop,
+                line=self.line + self.text.count("\n", 0, start),
+                quote=quote,
+            ),
+        )
+        return item
 
     @property
     def undecided(self) -> list[Item]:
