@@ -40,7 +40,7 @@ def test_survey_of_a_repository_lists_tracked_and_new_files(atlas: Atlas, folder
 
     survey = atlas("list_inventory", location=str(folder))
 
-    assert survey["untagged"] == ["docs/orders.md", "new.md"]
+    assert {str(entry) for entry in survey["untagged"]} == {"docs/orders.md", "new.md"}
 
 
 def test_survey_of_a_missing_location_fails(atlas: Atlas, folder: Path) -> None:

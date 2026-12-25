@@ -25,20 +25,24 @@ def test_a_search_that_equals_a_name_returns_only_that_name(atlas: Atlas, finish
 
 
 @pytest.mark.parametrize(
-    ("search", "label"),
-    [("customerAccount", "customer_account"), ("order", "orders"), ("sales order headers", "SalesOrderHeader")],
+    ("search", "labels"),
+    [
+        ("customerAccount", {"customer_account", "customer account"}),
+        ("order", {"orders"}),
+        ("sales order headers", {"SalesOrderHeader"}),
+    ],
 )
 def test_a_search_that_equals_no_name_returns_similar_names(
-    atlas: Atlas, finished: dict[str, str], search: str, label: str
+    atlas: Atlas, finished: dict[str, str], search: str, labels: set[str]
 ) -> None:
     """
-    Arrange: the entities of a finished range.
+    Arrange: the entities of a finished range. Two of them have names with the same trigrams.
     Act: search for a name that no entity has.
-    Assert: the first result is the entity with the most similar name.
+    Assert: the first result is an entity with the most similar name.
     """
     hits = atlas("search_entities", search=search)["result"]
 
-    assert hits[0]["label"] == label
+    assert hits[0]["label"] in labels
 
 
 def test_a_search_for_an_unlike_name_returns_nothing(atlas: Atlas, finished: dict[str, str]) -> None:

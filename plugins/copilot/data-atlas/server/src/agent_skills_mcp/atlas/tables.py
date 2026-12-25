@@ -85,7 +85,7 @@ class Name(Base):
     def __init__(self, text: str) -> None:
         self.text = text
         self.key = fold(text)
-        self.trigrams = [Trigram(gram=gram) for gram in sorted(split_trigrams(self.key))]
+        self.trigrams = [Trigram(gram=gram) for gram in split_trigrams(self.key)]
         self.size = len(self.trigrams)
 
 

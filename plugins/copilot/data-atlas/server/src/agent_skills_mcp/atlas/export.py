@@ -18,7 +18,7 @@ def build_graph(session: Session) -> Graph:
     for prefix, space in (("atlas", atlas), ("oa", oa), ("owl", OWL), ("schema", SDO), ("skos", SKOS)):
         graph.bind(prefix, space)
 
-    for entity in session.scalars(select(Entity).order_by(Entity.id)):
+    for entity in session.scalars(select(Entity)):
         node = atlas[f"Q{entity.id}"]
         graph.add((node, RDFS.label, Literal(entity.label)))
         graph.add((node, SDO.description, Literal(entity.description)))
@@ -27,7 +27,7 @@ def build_graph(session: Session) -> Graph:
         if entity.merged_into is not None:
             graph.add((node, OWL.sameAs, atlas[f"Q{entity.merged_into.id}"]))
 
-    for file in session.scalars(select(File).order_by(File.entity_id)):
+    for file in session.scalars(select(File)):
         node = atlas[f"Q{file.entity_id}"]
         graph.add((node, RDF.type, SDO.DigitalDocument))
         graph.add((node, SDO.url, URIRef(Path(file.path).as_uri())))
@@ -35,7 +35,7 @@ def build_graph(session: Session) -> Graph:
         if file.reason is not None:
             graph.add((node, SDO.genre, Literal(file.reason.value)))
 
-    decided = select(Mention, Item).join(Item).where(Item.entity_id.is_not(None)).order_by(Mention.id)
+    decided = select(Mention, Item).join(Item).where(Item.entity_id.is_not(None))
     for mention, item in session.execute(decided):
         annotation = atlas[f"mention/{mention.id}"]
         target = atlas[f"mention/{mention.id}/target"]

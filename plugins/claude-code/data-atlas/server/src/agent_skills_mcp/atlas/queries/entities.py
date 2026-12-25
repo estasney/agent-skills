@@ -26,5 +26,5 @@ def select_mentions(entities: Sequence[int]) -> Select[int, int, str, int, str]:
         .join(Range, Range.id == Item.range_id)
         .join(File, File.entity_id == Range.file_id)
         .where(Entity.id.in_(entities))
-        .order_by(Entity.id, File.path, Mention.line, Mention.start)
+        .order_by(Entity.id, File.path, Mention.line)
     )
