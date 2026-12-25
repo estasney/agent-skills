@@ -9,12 +9,12 @@ from pydantic import ConfigDict, Field, RootModel, model_validator
 
 @dataclass(frozen=True)
 class Terms:
-    """The terms of a text directive, percent-decoded. A term that the agent left out is empty."""
+    """The terms of a text directive, percent-decoded. A term that the agent left out is None."""
 
-    prefix: str
+    prefix: str | None
     start: str
-    end: str
-    suffix: str
+    end: str | None
+    suffix: str | None
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,12 @@ class Directive(RootModel[str]):
         )
         if parsed is None:
             raise ValueError("It must have the form text=[prefix-,]start[,end][,-suffix]")
-        return Terms(**{name: unquote(encoded or "", errors="strict") for name, encoded in parsed.groupdict().items()})
+        sent = {
+            name: unquote(encoded, errors="strict")
+            for name, encoded in parsed.groupdict().items()
+            if encoded is not None
+        }
+        return Terms(prefix=sent.get("prefix"), start=sent["start"], end=sent.get("end"), suffix=sent.get("suffix"))
 
     @model_validator(mode="after")
     def refuse_outer_white_space(self) -> Self:
@@ -49,11 +54,14 @@ class Directive(RootModel[str]):
         return self
 
 
-def find_places(text: str, terms: Terms) -> list[Place]:
+def find_directive_places(text: str, directive: Directive) -> list[Place]:
     """
-    Each place where the terms match the text. The prefix stands right before the start and the suffix right
+    Each place where the directive matches the text. The prefix stands right before the start and the suffix right
     after the end. With an end term, the match runs from the start to the nearest end that the suffix follows.
     """
-    through_end = f".*?{re.escape(terms.end)}" if terms.end else ""
-    pattern = f"(?<={re.escape(terms.prefix)}){re.escape(terms.start)}{through_end}(?={re.escape(terms.suffix)})"
+    terms = directive.terms
+    after_prefix = "" if terms.prefix is None else f"(?<={re.escape(terms.prefix)})"
+    through_end = "" if terms.end is None else f".*?{re.escape(terms.end)}"
+    before_suffix = "" if terms.suffix is None else f"(?={re.escape(terms.suffix)})"
+    pattern = f"{after_prefix}{re.escape(terms.start)}{through_end}{before_suffix}"
     return [Place(start=found.start(), stop=found.end()) for found in re.finditer(pattern, text, re.DOTALL)]

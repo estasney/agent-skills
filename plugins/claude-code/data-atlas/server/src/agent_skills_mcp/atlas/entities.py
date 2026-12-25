@@ -5,15 +5,21 @@ from typing import assert_never
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
+from agent_skills_mcp.atlas.queries.entities import select_mentions, select_targets
 from agent_skills_mcp.atlas.queries.names import select_exact_names, select_similar_names
 from agent_skills_mcp.atlas.settings import Settings
 
 
+def get_targets(session: Session, entities: Sequence[int]) -> list[tables.Entity]:
+    """The entity that each id leads to after merges, in the order of the ids. An id of no entity stops the call."""
+    targets = dict(session.execute(select_targets(entities)).all())
+    if unknown := [f"Q{each}" for each in entities if each not in targets]:
+        raise ValueError(f"{', '.join(unknown)} is not an entity")
+    return [targets[each] for each in entities]
+
+
 def read_entities(session: Session, entities: Sequence[int]) -> list[models.Found]:
-    return [
-        models.Found.model_validate(session.get_one(tables.Entity, each).target, from_attributes=True)
-        for each in entities
-    ]
+    return [models.Found.model_validate(target, from_attributes=True) for target in get_targets(session, entities)]
 
 
 def search_names(session: Session, settings: Settings, search: str) -> list[models.Hit]:
@@ -30,23 +36,16 @@ def search_names(session: Session, settings: Settings, search: str) -> list[mode
 
 
 def read_mentions(session: Session, entities: Sequence[int]) -> list[models.Mentioned]:
-    targets = dict.fromkeys(session.get_one(tables.Entity, each).target for each in entities)
-    return sorted(
-        (
-            models.Mentioned(
-                entity=entity.id, item=item.id, file=item.range.file.path, line=mention.line, quote=mention.quote
-            )
-            for entity in targets
-            for item in entity.items
-            for mention in item.mentions.values()
-        ),
-        key=attrgetter("entity", "file", "line"),
-    )
+    targets = [target.id for target in get_targets(session, entities)]
+    return [
+        models.Mentioned(entity=entity, item=item, file=file, line=line, quote=quote)
+        for entity, item, file, line, quote in session.execute(select_mentions(targets))
+    ]
 
 
 def absorb_entities(session: Session, entities: Sequence[int]) -> models.Found:
     """The entity with the lowest id is kept. It gets the names and the items of the others, and their ids lead to it."""
-    kept, *others = sorted({session.get_one(tables.Entity, each).target for each in entities}, key=attrgetter("id"))
+    kept, *others = sorted(set(get_targets(session, entities)), key=attrgetter("id"))
     if files := [f"Q{entity.id}" for entity in (kept, *others) if entity.file is not None]:
         raise ValueError(f"{', '.join(files)} is a file in the inventory. A file cannot be merged")
     for other in others:

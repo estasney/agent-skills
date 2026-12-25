@@ -80,7 +80,7 @@ def test_an_unknown_entity_fails(atlas: Atlas, finished: dict[str, str]) -> None
     Act: get Q99.
     Assert: the call fails.
     """
-    with pytest.raises(ToolError, match="No row was found"):
+    with pytest.raises(ToolError, match="is not an entity"):
         atlas("get_entities", entities=["Q99"])["result"]
 
 

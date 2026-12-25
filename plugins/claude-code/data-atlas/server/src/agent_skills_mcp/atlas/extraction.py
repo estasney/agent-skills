@@ -6,7 +6,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
-from agent_skills_mcp.atlas.directives import Directive, find_places
+from agent_skills_mcp.atlas.directives import Directive, find_directive_places
 from agent_skills_mcp.atlas.models import Stage
 from agent_skills_mcp.atlas.queries.names import select_similar_names
 from agent_skills_mcp.atlas.settings import Settings
@@ -68,7 +68,7 @@ def mark_names(
             marked: dict[str, tables.Item] = {}
             unmatched: list[models.Unmatched] = []
             for directive in directives:
-                match find_places(held.text, directive.terms):
+                match find_directive_places(held.text, directive):
                     case [place]:
                         quote = held.text[place.start : place.stop]
                         key = tables.fold(quote)

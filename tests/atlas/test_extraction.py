@@ -5,7 +5,7 @@ import pytest
 import time_machine
 from fastmcp.exceptions import ToolError
 
-from agent_skills_mcp.atlas.directives import Directive, Place, Terms, find_places
+from agent_skills_mcp.atlas.directives import Directive, Place, find_directive_places
 from tests.atlas.conftest import TEXT, Atlas
 
 
@@ -272,18 +272,20 @@ def test_a_revise_of_an_unfinished_item_fails(atlas: Atlas, leased: str) -> None
 @pytest.mark.parametrize(
     ("sent", "parsed"),
     [
-        ("text=orders", ("", "orders", "", "")),
-        ("text=has%20-,orders", ("has ", "orders", "", "")),
-        ("text=The,table", ("", "The", "table", "")),
+        ("text=orders", (None, "orders", None, None)),
+        ("text=has%20-,orders", ("has ", "orders", None, None)),
+        ("text=The,table", (None, "The", "table", None)),
         ("text=Each%20-,customer,account,-%20has", ("Each ", "customer", "account", " has")),
-        ("text=well%2Dknown,-%2C", ("", "well-known", "", ",")),
+        ("text=well%2Dknown,-%2C", (None, "well-known", None, ",")),
     ],
 )
-def test_a_directive_has_up_to_four_decoded_terms(sent: str, parsed: tuple[str, str, str, str]) -> None:
+def test_a_directive_has_up_to_four_decoded_terms(
+    sent: str, parsed: tuple[str | None, str, str | None, str | None]
+) -> None:
     """
     Arrange: a text directive.
     Act: parse it.
-    Assert: each term is percent-decoded and a term that is left out is empty.
+    Assert: each term is percent-decoded and a term that is left out is None.
     """
     terms = Directive(sent).terms
 
@@ -308,7 +310,7 @@ def test_a_directive_matches_each_place_that_its_terms_allow(directive: str, quo
     Act: find the places of the directive.
     Assert: the prefix and the suffix choose the place, and an end term makes the match run to it.
     """
-    places = find_places(TEXT, Directive(directive).terms)
+    places = find_directive_places(TEXT, Directive(directive))
 
     assert [TEXT[place.start : place.stop] for place in places] == quotes
 
@@ -319,6 +321,6 @@ def test_a_place_counts_code_points() -> None:
     Act: find the name.
     Assert: the place counts that character as one.
     """
-    places = find_places("😀 orders", Terms(prefix="", start="orders", end="", suffix=""))
+    places = find_directive_places("😀 orders", Directive("text=orders"))
 
     assert places == [Place(start=2, stop=8)]
