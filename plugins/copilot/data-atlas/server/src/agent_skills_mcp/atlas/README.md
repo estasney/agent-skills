@@ -1,0 +1,103 @@
+# Data Atlas
+
+Data Atlas reads your files and stores what they name. Give an agent a folder. It records each name in the text and the entity that the name means. Then ask what a name means and where it is used. The export writes the database as RDF.
+
+## How it works
+
+1. A survey adds the files at a location to the inventory. It cuts each text file into ranges.
+2. An agent leases a range and marks each name in its text.
+3. The agent matches each name to an entity. It creates an entity when none fits.
+4. Search and lookup answer from what was recorded.
+
+The data-atlas plugin has an MCP server with one tool for each step. [tools.py](tools.py) has one function for each tool. The docstring of the function is the text that an agent reads.
+
+## The inventory
+
+A survey lists the files that git does not ignore. A folder outside a repository has only its own `.gitignore` files. A folder with its own repository inside the location is not read. Survey that folder as a location of its own.
+
+Each file in the inventory is an entity. Its label is its path, and its file name is an alias. An agent gives each file a reason, such as `doc` or `source`.
+
+The next survey of a location brings the inventory in line with the disk.
+
+- A changed file gets new ranges. The mentions from the old content stay.
+- A file back at an earlier content gets the ranges of that content again.
+- A file that is gone or ignored keeps its records. Its ranges leave the work.
+- A file that the server cannot open is named in `unopened`. It is not in the inventory until a survey can read it.
+
+## Ranges and leases
+
+A range is a part of the text of one file, stored in the database. It ends at its last line end within the size limit. A line longer than the limit is cut at the limit.
+
+A range has three stages: `mark`, `resolve` and `done`. An agent leases a range before it writes to it. Each successful call on the range renews the lease. When a lease ends, the next agent continues the stage with the marks and the decisions that are there.
+
+A mark is a text directive in the form `text=[prefix-,]start[,end][,-suffix]`. It must match exactly one place in the range. All marks of one name in a range are one item, and one decision covers the item.
+
+## Entities
+
+An entity has a label, a description and aliases. Each quote that an agent matches to an entity becomes an alias.
+
+No two entities have the same label and the same description. A create with the label and the description of an entity matches that entity.
+
+A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the names and the mentions of the others. Each other id leads to the kept entity.
+
+An edit replaces the label or the description, or adds aliases. The old label becomes an alias. A file in the inventory cannot be merged, and an edit can only give it more aliases.
+
+## Search
+
+A search first looks for a label or an alias that equals the name. Case and extra white space do not count.
+
+When there is none, it gives the names that have at least half of the trigrams of the sought name, the most alike first. `customerAccount` finds `customer_account`, `order` finds `salesorderheader`, and `statuses` finds `status`.
+
+## Export
+
+This command writes the database as Turtle in UTF-8. Run it in the plugin's `server` folder. It reads the same settings as the server.
+
+```bash
+uv run --frozen --no-dev python -m agent_skills_mcp.atlas.export > atlas.ttl
+```
+
+| Data Atlas | RDF |
+| --- | --- |
+| entity | `urn:data-atlas:Q` and its number |
+| label | `rdfs:label` |
+| description | `schema:description` |
+| alias | `skos:altLabel` |
+| merged id | `owl:sameAs` |
+| file | `schema:DigitalDocument` with `schema:url` and `schema:sha256` |
+| reason of a file | `schema:genre` |
+| mention | `oa:Annotation` with a position selector and a quote selector |
+
+## Settings
+
+The server reads the settings one time, when it starts. Restart the server after you change one. The `update_settings` tool changes them in `settings.yaml`.
+
+| Setting | Sets | Default |
+| --- | --- | --- |
+| `atlas_database` | the database file. A relative path starts at the data directory. | `data-atlas.sqlite3` |
+| `atlas_range_max` | the most code points in a range | 20000 |
+| `atlas_lease_seconds` | the lease time | 600 |
+
+The server makes the database file when there is none. The folder of the file must exist. A database of an older version is brought to this version at the start. The server does not start with a database that it cannot bring to this version.
+
+## The code
+
+Read [server.py](server.py) first. It makes the settings, the engine and the write lock, and it adds the tools.
+
+| Part | Holds |
+| --- | --- |
+| [tools.py](tools.py) | the tools. Each one opens a transaction and calls one function. |
+| [models.py](models.py) | what a tool takes and gives |
+| [inventory.py](inventory.py) | the survey and the reasons |
+| [extraction.py](extraction.py) | the leases, the marks and the decisions |
+| [directives.py](directives.py) | the text directive and the places it matches |
+| [entities.py](entities.py) | search, merge and edit |
+| [queries/](queries) | the statements that these parts share |
+| [tables.py](tables.py) | the tables |
+| [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. |
+| [deps.py](deps.py) | what a tool or a command receives |
+| [export.py](export.py) | the RDF graph and its command |
+| [migrations/](migrations) | the revisions for a database of an older version |
+
+## Tests
+
+Run `make test` at the root of the repository.

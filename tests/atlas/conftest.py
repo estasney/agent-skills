@@ -1,0 +1,86 @@
+import json
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Protocol
+
+import pytest
+from fastmcp import Client
+from mcp.types import TextContent
+
+from agent_skills_mcp.server import build_server
+from agent_skills_mcp.settings import ServerSettings, ToolGroup
+from tests.conftest import run
+
+
+class Reply(Protocol):
+    """A JSON reply of a tool. A test reads into it with keys and indexes."""
+
+    def __getitem__(self, key: str | int, /) -> "Reply": ...
+
+    def __iter__(self) -> Iterator["Reply"]: ...
+
+    def __len__(self) -> int: ...
+
+
+type Atlas = Callable[..., Reply]
+
+TEXT = "# Orders\nThe customer_account table joins SalesOrderHeader.\nEach customer account has orders.\n"
+
+
+@pytest.fixture
+def data_dir(tmp_path: Path) -> Path:
+    path = tmp_path / "data"
+    path.mkdir()
+    return path
+
+
+@pytest.fixture
+def atlas(data_dir: Path) -> Atlas:
+    """Call one Data Atlas tool on a server that starts for the call, and return its reply."""
+
+    def call(name: str, **arguments: object) -> Reply:
+        async def once() -> Reply:
+            settings = ServerSettings(data_dir=data_dir, tool_groups=frozenset({ToolGroup.atlas}))
+            async with Client(build_server(settings)) as client:
+                result = await client.call_tool(f"atlas_{name}", arguments)
+                match result.content[0]:
+                    case TextContent(text=text):
+                        return json.loads(text)
+                    case other:
+                        raise TypeError(f"expected text content, got {type(other).__name__}")
+
+        return run(once())
+
+    return call
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    """A folder outside a repository with one text file."""
+    path = tmp_path / "folder"
+    (path / "docs").mkdir(parents=True)
+    (path / "docs" / "orders.md").write_text(TEXT)
+    return path
+
+
+@pytest.fixture
+def leased(atlas: Atlas, folder: Path) -> str:
+    """The R id of the one range of the folder, at the mark stage."""
+    atlas("list_inventory", location=str(folder))
+    return str(atlas("lease_range")["range"])
+
+
+@pytest.fixture
+def finished(atlas: Atlas, leased: str) -> dict[str, str]:
+    """The Q id of each name of the one range, which is done. Every name is an entity of its own."""
+    names = ["customer_account", "SalesOrderHeader", "customer%20account", "has%20-,orders"]
+    marked = atlas("mark", range=leased, directives=[f"text={name}" for name in names])
+    atlas("commit", range=leased)
+    decisions = [
+        {"item": item["id"], "label": item["quotes"][0], "description": f"the {item['quotes'][0]} of the shop"}
+        for item in marked["items"]
+    ]
+    resolved = atlas("resolve", range=leased, decisions=decisions)
+    atlas("commit", range=leased)
+    entities = {str(decided["item"]): str(decided["entity"]) for decided in resolved["decided"]}
+    return {str(item["quotes"][0]): entities[str(item["id"])] for item in marked["items"]}
