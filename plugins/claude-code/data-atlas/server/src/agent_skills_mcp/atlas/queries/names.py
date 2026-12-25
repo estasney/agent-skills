@@ -9,11 +9,7 @@ def select_exact_names(key: str) -> Select[Name]:
 
 
 def select_similar_names(key: str, share: float, limit: int) -> Select[Name]:
-    """
-    The names that have at least a share of the trigrams of a folded name, the most alike first.
-    `order` finds `salesorderheader`, `customerAccount` finds `customer_account` and `statuses` finds `status`.
-    The order is the similarity of PostgreSQL's pg_trgm: the trigrams in both names over the trigrams in either.
-    """
+    """The names that have at least a share of the trigrams of a folded name, the most alike first."""
     grams = split_trigrams(key)
     shared = func.count()
     return (
