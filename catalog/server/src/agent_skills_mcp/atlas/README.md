@@ -58,7 +58,7 @@ uv run --frozen --no-dev python -m agent_skills_mcp.atlas.export > atlas.ttl
 
 | Data Atlas | RDF |
 | --- | --- |
-| entity | `urn:data-atlas:Q` and its number |
+| entity | the `rdf_base` setting, `urn:data-atlas:` by default, then `Q` and its number |
 | label | `rdfs:label` |
 | description | `schema:description` |
 | alias | `skos:altLabel` |

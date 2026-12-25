@@ -89,7 +89,7 @@ def mark_names(
                 items=[describe_item(session, settings, item) for item in marked.values()], unmatched=unmatched
             )
         case tables.Range() as held:
-            raise ValueError(f"R{held.id} is at stage {held.stage}. It takes marks at stage {Stage.mark} only")
+            raise ValueError(f"The range is at stage {held.stage}. It takes marks at stage {Stage.mark} only")
         case _ as never:
             assert_never(never)
 
@@ -108,7 +108,7 @@ def resolve_items(
             ]
             return models.Resolved(decided=decided, undecided=[item.id for item in held.undecided])
         case tables.Range() as held:
-            raise ValueError(f"R{held.id} is at stage {held.stage}. It takes decisions at stage {Stage.resolve} only")
+            raise ValueError(f"The range is at stage {held.stage}. It takes decisions at stage {Stage.resolve} only")
         case _ as never:
             assert_never(never)
 
@@ -140,7 +140,9 @@ def decide(session: Session, item: tables.Item, decision: models.Decision) -> mo
     return models.Decided(item=item.id, entity=entity.id)
 
 
-def commit_stage(session: Session, settings: Settings, leased: int) -> models.Committed | models.LeaseEnded:
+def commit_stage(
+    session: Session, settings: Settings, leased: int
+) -> models.Committed | models.Undecided | models.LeaseEnded:
     match hold_range(session, settings, leased):
         case models.LeaseEnded() as ended:
             return ended
@@ -149,10 +151,9 @@ def commit_stage(session: Session, settings: Settings, leased: int) -> models.Co
         case tables.Range(stage=Stage.resolve, undecided=[]) as held:
             held.stage = Stage.done
         case tables.Range(stage=Stage.resolve) as held:
-            waiting = ", ".join(f"M{item.id}" for item in held.undecided)
-            raise ValueError(f"R{held.id} has no decision for {waiting}. Resolve them, then commit again")
-        case tables.Range() as held:
-            raise ValueError(f"R{held.id} is done. Call lease_range for new work")
+            return models.Undecided(undecided=[item.id for item in held.undecided])
+        case tables.Range():
+            raise ValueError("The range is done. Call lease_range for new work")
         case _ as never:
             assert_never(never)
     return models.Committed(range=held.id, stage=held.stage)

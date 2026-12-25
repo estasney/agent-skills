@@ -14,19 +14,19 @@ GetSettingsDep = Depends(get_settings)
 # A tool that reads or writes the database takes what the lifespan of `build_atlas_server` made.
 
 
-def get_sessions() -> sessionmaker[Session]:
-    return get_context().lifespan_context["sessions"]
+def get_sessionmaker() -> sessionmaker[Session]:
+    return get_context().lifespan_context["sessionmaker"]
 
 
 @asynccontextmanager
-async def borrow_write_sessions() -> AsyncGenerator[sessionmaker[Session]]:
+async def borrow_write_sessionmaker() -> AsyncGenerator[sessionmaker[Session]]:
     """Hold the write lock of the server for the call, so the tools that write run one after the other."""
     async with get_context().lifespan_context["write_lock"]:
-        yield get_sessions()
+        yield get_sessionmaker()
 
 
-GetSessionsDep = Depends(get_sessions)
-GetWriteSessionsDep = Depends(borrow_write_sessions)
+GetSessionmakerDep = Depends(get_sessionmaker)
+GetWriteSessionmakerDep = Depends(borrow_write_sessionmaker)
 
 # A command has no server, so it opens its own session.
 

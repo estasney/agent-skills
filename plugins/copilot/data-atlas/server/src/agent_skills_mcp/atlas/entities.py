@@ -43,13 +43,13 @@ def read_mentions(session: Session, entities: Sequence[int]) -> list[models.Ment
     ]
 
 
-def absorb_entities(session: Session, entities: Sequence[int]) -> models.Found:
+def merge_into_lowest(session: Session, entities: Sequence[int]) -> models.Found:
     """The entity with the lowest id is kept. It gets the names and the items of the others, and their ids lead to it."""
     kept, *others = sorted(set(get_targets(session, entities)), key=attrgetter("id"))
-    if files := [f"Q{entity.id}" for entity in (kept, *others) if entity.file is not None]:
+    if files := [entity.label for entity in (kept, *others) if entity.file is not None]:
         raise ValueError(f"{', '.join(files)} is a file in the inventory. A file cannot be merged")
     for other in others:
-        for led in (other, *other.absorbed):
+        for led in (other, *other.merged_from):
             led.merged_into = kept
         for name in other.names:
             kept.add_name(name)
@@ -65,7 +65,7 @@ def change_entity(session: Session, entity: int, change: models.Change) -> model
             for alias in aliases:
                 edited.add_name(alias)
         case models.Relabel() | models.Describe() if edited.file is not None:
-            raise ValueError(f"Q{edited.id} is a file in the inventory. Its label is its path. It takes aliases only")
+            raise ValueError("The entity is a file in the inventory. Its label is its path. It takes aliases only")
         case models.Relabel(label=label):
             edited.label = label
             edited.add_name(label)

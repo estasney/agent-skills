@@ -28,6 +28,7 @@ class Settings(BaseModel):
     lease_seconds: PositiveInt
     candidate_limit: PositiveInt = 10
     similarity: float = Field(default=0.5, gt=0, le=1)
+    rdf_base: str = "urn:data-atlas:"
 
     def get_engine(self) -> Engine:
         """

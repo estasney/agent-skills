@@ -145,6 +145,10 @@ class Committed(Closed):
     stage: Stage
 
 
+class Undecided(Closed):
+    undecided: list[ItemId]
+
+
 class Counts(Closed):
     to_mark: int = 0
     to_resolve: int = 0

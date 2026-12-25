@@ -15,7 +15,7 @@ def build_atlas_server() -> FastMCP:
     @lifespan
     async def run(server: object) -> AsyncGenerator[dict[str, object]]:
         engine = get_settings().get_engine()
-        yield {"sessions": sessionmaker(engine), "write_lock": Lock()}
+        yield {"sessionmaker": sessionmaker(engine), "write_lock": Lock()}
         engine.dispose()
 
     mcp = FastMCP("data-atlas", lifespan=run)

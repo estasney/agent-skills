@@ -142,7 +142,7 @@ def test_a_file_cannot_be_merged(atlas: Atlas, finished: dict[str, str]) -> None
     """
     [file] = atlas("search_entities", search="orders.md")["result"]
 
-    with pytest.raises(ToolError, match=f"{file['id']} is a file"):
+    with pytest.raises(ToolError, match=r"orders\.md is a file"):
         atlas("merge_entities", entities=[file["id"], finished["orders"]])
 
 

@@ -40,8 +40,8 @@ class Entity(Base):
     description: Mapped[str] = mapped_column()
     merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("entity.id"))
 
-    merged_into: Mapped[Entity | None] = relationship(remote_side="Entity.id", back_populates="absorbed")
-    absorbed: Mapped[list[Entity]] = relationship(back_populates="merged_into")
+    merged_into: Mapped[Entity | None] = relationship(remote_side="Entity.id", back_populates="merged_from")
+    merged_from: Mapped[list[Entity]] = relationship(back_populates="merged_into")
     names: Mapped[dict[str, Name]] = relationship(
         collection_class=attribute_keyed_dict("text"), back_populates="entity"
     )

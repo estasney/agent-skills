@@ -85,10 +85,10 @@ def test_the_graph_has_the_entities_their_names_and_their_mentions(
     Assert: the kept entity has its label and its alias, the other id is the same as it, and each mention is an annotation.
     """
     atlas("merge_entities", entities=[finished["customer_account"], finished["customer account"]])
-    engine = get_settings().get_engine()
+    settings = get_settings()
 
-    with Session(engine) as session:
-        graph = build_graph(session)
+    with Session(settings.get_engine()) as session:
+        graph = build_graph(session, settings)
 
     space = Namespace("urn:data-atlas:")
     kept, other = space[finished["customer_account"]], space[finished["customer account"]]

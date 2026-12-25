@@ -140,16 +140,17 @@ def test_a_commit_waits_for_every_decision(atlas: Atlas, leased: str) -> None:
     """
     Arrange: a range at the resolve stage with two items, one of them decided.
     Act: commit.
-    Assert: the call fails and names the undecided item.
+    Assert: the reply names the undecided item and the range stays at the resolve stage.
     """
     atlas("mark", range=leased, directives=["text=SalesOrderHeader", "text=customer_account"])
     atlas("commit", range=leased)
     resolved = atlas("resolve", range=leased, decisions=[{"item": "M1", "label": "header", "description": "a table"}])
 
-    with pytest.raises(ToolError, match="no decision for M2"):
-        atlas("commit", range=leased)
+    committed = atlas("commit", range=leased)
 
     assert resolved["undecided"] == ["M2"]
+    assert committed == {"undecided": ["M2"]}
+    assert atlas("count_ranges") == {"to_mark": 0, "to_resolve": 0, "held": 1, "done": 0}
 
 
 def test_a_finished_range_is_done(atlas: Atlas, finished: dict[str, str]) -> None:

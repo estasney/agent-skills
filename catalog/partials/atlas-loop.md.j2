@@ -7,7 +7,7 @@ Repeat these steps until the reply of `atlas_lease_range` says `nothing_left`. T
    - Match when a candidate is the thing the text means. Read more about a candidate with `atlas_get_entities`.
    - Create when no candidate is that thing. Write a description that tells it apart from others with the same name.
    - Decide with the evidence you have and ask no one. A wrong match can be corrected later.
-5. Close the resolve stage with `atlas_commit`.
+5. Close the resolve stage with `atlas_commit`. When the reply lists `undecided`, go to step 4 for those items.
 6. Go to step 1.
 
 Go to step 1 when a reply says `lease_ended`.
