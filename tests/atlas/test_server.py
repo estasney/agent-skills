@@ -11,7 +11,7 @@ from rdflib.namespace import OWL, SKOS
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.export import build_graph
-from agent_skills_mcp.atlas.settings import build_settings
+from agent_skills_mcp.atlas.settings import get_settings
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from tests.atlas.conftest import Atlas
@@ -52,12 +52,12 @@ def test_the_atlas_group_serves_the_tools_with_their_prefix(data_dir: Path) -> N
 def test_the_database_path_starts_at_the_data_directory(data_dir: Path) -> None:
     """
     Arrange: a data directory whose settings file names a relative database and a lease time.
-    Act: build the Data Atlas settings.
+    Act: get the Data Atlas settings.
     Assert: the database is in the data directory and the lease time is the one of the file.
     """
     (data_dir / "settings.yaml").write_text("atlas_database: atlas/mine.sqlite3\natlas_lease_seconds: 30\n")
 
-    settings = build_settings(ServerSettings(data_dir=data_dir))
+    settings = get_settings()
 
     assert (settings.database, settings.lease_seconds) == (data_dir / "atlas" / "mine.sqlite3", 30)
 
@@ -85,7 +85,7 @@ def test_the_graph_has_the_entities_their_names_and_their_mentions(
     Assert: the kept entity has its label and its alias, the other id is the same as it, and each mention is an annotation.
     """
     atlas("merge_entities", entities=[finished["customer_account"], finished["customer account"]])
-    engine = build_settings(ServerSettings(data_dir=data_dir)).get_engine()
+    engine = get_settings().get_engine()
 
     with Session(engine) as session:
         graph = build_graph(session)

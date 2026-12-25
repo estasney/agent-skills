@@ -7,14 +7,11 @@ from fastmcp.server.dependencies import get_context
 from sqlalchemy.orm import Session, sessionmaker
 from uncalled_for import without_dependencies
 
-from agent_skills_mcp.atlas.settings import Settings, build_settings
-from agent_skills_mcp.settings import ServerSettings
+from agent_skills_mcp.atlas.settings import Settings, get_settings
 
-# A tool takes what the lifespan of `build_atlas_server` made.
+GetSettingsDep = Depends(get_settings)
 
-
-def get_settings() -> Settings:
-    return get_context().lifespan_context["settings"]
+# A tool that reads or writes the database takes what the lifespan of `build_atlas_server` made.
 
 
 def get_sessions() -> sessionmaker[Session]:
@@ -28,22 +25,14 @@ async def borrow_write_sessions() -> AsyncGenerator[sessionmaker[Session]]:
         yield get_sessions()
 
 
-GetSettingsDep = Depends(get_settings)
 GetSessionsDep = Depends(get_sessions)
 GetWriteSessionsDep = Depends(borrow_write_sessions)
 
-# A command has no server. It takes the same values, made from the settings that the server would read.
-
-
-def read_settings() -> Settings:
-    return build_settings(ServerSettings())
-
-
-ReadSettingsDep = Depends(read_settings)
+# A command has no server, so it opens its own session.
 
 
 @contextmanager
-def open_session(settings: Settings = ReadSettingsDep) -> Generator[Session]:
+def open_session(settings: Settings = GetSettingsDep) -> Generator[Session]:
     engine = settings.get_engine()
     with Session(engine) as session:
         yield session

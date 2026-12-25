@@ -7,6 +7,7 @@ import pytest
 from fastmcp import Client
 from mcp.types import TextContent
 
+from agent_skills_mcp.atlas.settings import get_settings
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from tests.conftest import run
@@ -28,9 +29,12 @@ TEXT = "# Orders\nThe customer_account table joins SalesOrderHeader.\nEach custo
 
 
 @pytest.fixture
-def data_dir(tmp_path: Path) -> Path:
+def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A data directory that the environment names. The settings of the test are read from it."""
     path = tmp_path / "data"
     path.mkdir()
+    monkeypatch.setenv("AGENT_SKILLS_DATA_DIR", str(path))
+    get_settings.cache_clear()
     return path
 
 

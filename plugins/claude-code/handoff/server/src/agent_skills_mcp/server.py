@@ -41,9 +41,8 @@ def build_server(settings: ServerSettings) -> FastMCP:
             case ToolGroup.atlas:
                 # The build copies the atlas folder only into a plugin that turns this group on.
                 from agent_skills_mcp.atlas.server import build_atlas_server
-                from agent_skills_mcp.atlas.settings import build_settings
 
-                mcp.mount(build_atlas_server(build_settings(settings)), namespace="atlas")
+                mcp.mount(build_atlas_server(), namespace="atlas")
             case ToolGroup.handoffs:
                 add_tools(HANDOFF_TOOLS)
             case ToolGroup.vexicon:

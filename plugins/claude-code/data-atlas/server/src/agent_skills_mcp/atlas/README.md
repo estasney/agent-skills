@@ -81,7 +81,7 @@ The server makes the database file when there is none. The folder of the file mu
 
 ## The code
 
-Read [server.py](server.py) first. It makes the settings, the engine and the write lock, and it adds the tools.
+Read [server.py](server.py) first. It makes the engine and the write lock, and it adds the tools. `get_settings` in [settings.py](settings.py) reads the settings one time for the process.
 
 | Part | Holds |
 | --- | --- |

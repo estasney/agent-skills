@@ -6,6 +6,7 @@ import pytest
 from fastmcp import Client
 from mcp.types import TextContent
 
+from agent_skills_mcp.atlas.settings import get_settings
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings
 
@@ -13,9 +14,14 @@ type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
 
 @pytest.fixture
-def data_dir(tmp_path: Path) -> Path:
-    """A data directory whose settings turn vexicon off, so no test starts a vexicon process."""
+def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """
+    A data directory whose settings turn vexicon off, so no test starts a vexicon process.
+    The environment names it, so Data Atlas reads its settings from it.
+    """
     (tmp_path / "settings.yaml").write_text("vexicon: false\n")
+    monkeypatch.setenv("AGENT_SKILLS_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
     return tmp_path
 
 

@@ -1,3 +1,4 @@
+from functools import cache
 from pathlib import Path
 
 from alembic import command
@@ -44,7 +45,10 @@ class Settings(BaseModel):
         return engine
 
 
-def build_settings(server: ServerSettings) -> Settings:
+@cache
+def get_settings() -> Settings:
+    """The settings of the process, read once from the environment and the files that the server reads."""
+    server = ServerSettings()
     user = server.current_user_settings()
     return Settings(
         database=server.data_dir / Path(user.atlas_database).expanduser(),
