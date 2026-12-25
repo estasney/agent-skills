@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from agent_skills_mcp.atlas import models, tables
 from agent_skills_mcp.atlas.directives import Directive, find_places
 from agent_skills_mcp.atlas.models import Stage
-from agent_skills_mcp.atlas.queries.names import select_similar
+from agent_skills_mcp.atlas.queries.names import select_similar_names
 from agent_skills_mcp.atlas.settings import Settings
 
 
@@ -46,7 +46,7 @@ def hold_range(session: Session, settings: Settings, leased: int) -> tables.Rang
 
 
 def describe_item(session: Session, settings: Settings, item: tables.Item) -> models.Item:
-    similar = select_similar(item.key, settings.similarity, settings.candidate_limit)
+    similar = select_similar_names(item.key, settings.similarity, settings.candidate_limit)
     candidates = dict.fromkeys(name.entity for name in session.scalars(similar))
     return models.Item(
         id=item.id,

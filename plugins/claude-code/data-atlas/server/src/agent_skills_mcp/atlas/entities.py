@@ -5,7 +5,7 @@ from typing import assert_never
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
-from agent_skills_mcp.atlas.queries.names import select_exact, select_similar
+from agent_skills_mcp.atlas.queries.names import select_exact_names, select_similar_names
 from agent_skills_mcp.atlas.settings import Settings
 
 
@@ -20,8 +20,8 @@ def search_names(session: Session, settings: Settings, search: str) -> list[mode
     """The entities with this name. When no entity has it, the entities with a similar name, the most alike first."""
     key = tables.fold(search)
     best: dict[tables.Entity, tables.Name] = {}
-    similar = select_similar(key, settings.similarity, settings.candidate_limit)
-    for name in session.scalars(select_exact(key)).all() or session.scalars(similar):
+    similar = select_similar_names(key, settings.similarity, settings.candidate_limit)
+    for name in session.scalars(select_exact_names(key)).all() or session.scalars(similar):
         best.setdefault(name.entity, name)
     return [
         models.Hit(id=entity.id, label=entity.label, description=entity.description, match=name.text)

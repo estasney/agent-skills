@@ -3,12 +3,12 @@ from sqlalchemy import Select, func, select
 from agent_skills_mcp.atlas.tables import Entity, Name, Trigram, split_trigrams
 
 
-def select_exact(key: str) -> Select[Name]:
+def select_exact_names(key: str) -> Select[Name]:
     """The names that equal a folded name."""
     return select(Name).join(Entity).where(Name.key == key, Entity.merged_into_id.is_(None)).order_by(Name.id)
 
 
-def select_similar(key: str, share: float, limit: int) -> Select[Name]:
+def select_similar_names(key: str, share: float, limit: int) -> Select[Name]:
     """
     The names that have at least a share of the trigrams of a folded name, the most alike first.
     `order` finds `salesorderheader`, `customerAccount` finds `customer_account` and `statuses` finds `status`.
