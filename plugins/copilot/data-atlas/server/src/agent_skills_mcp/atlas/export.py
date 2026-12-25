@@ -19,19 +19,17 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
     for prefix, space in (("atlas", atlas), ("oa", oa), ("owl", OWL), ("schema", SDO), ("skos", SKOS)):
         graph.bind(prefix, space)
 
-    entities = session.scalars(select(Entity)).all()
-    nodes = {entity.id: atlas[str(entity.id)] for entity in entities}
-    for entity in entities:
-        node = nodes[entity.id]
+    for entity in session.scalars(select(Entity)):
+        node = atlas[entity.id]
         graph.add((node, RDFS.label, Literal(entity.label)))
         graph.add((node, SDO.description, Literal(entity.description)))
         for alias in entity.aliases:
             graph.add((node, SKOS.altLabel, Literal(alias)))
         if entity.merged_into_id is not None:
-            graph.add((node, OWL.sameAs, nodes[entity.merged_into_id]))
+            graph.add((node, OWL.sameAs, atlas[entity.merged_into_id]))
 
     for file in session.scalars(select(File)):
-        node = nodes[file.entity_id]
+        node = atlas[file.entity_id]
         graph.add((node, RDF.type, SDO.DigitalDocument))
         graph.add((node, SDO.url, URIRef(Path(file.path).as_uri())))
         graph.add((node, SDO.sha256, Literal(file.hash)))
@@ -46,10 +44,10 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
         quote = atlas[f"mention/{mention.id}/quote"]
         graph.add((annotation, RDF.type, oa.Annotation))
         graph.add((annotation, oa.motivatedBy, oa.identifying))
-        graph.add((annotation, oa.hasBody, nodes[entity]))
+        graph.add((annotation, oa.hasBody, atlas[entity]))
         graph.add((annotation, oa.hasTarget, target))
         graph.add((target, RDF.type, oa.SpecificResource))
-        graph.add((target, oa.hasSource, nodes[file]))
+        graph.add((target, oa.hasSource, atlas[file]))
         graph.add((target, oa.hasSelector, position))
         graph.add((target, oa.hasSelector, quote))
         graph.add((position, RDF.type, oa.TextPositionSelector))

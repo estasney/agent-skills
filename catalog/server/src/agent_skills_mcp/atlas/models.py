@@ -1,9 +1,9 @@
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, GetCoreSchemaHandler, StringConstraints
-from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
 
 
@@ -15,39 +15,23 @@ class Results[Each](ClosedModel):
     result: list[Each]
 
 
-class LetteredId(int):
-    """An id that an agent reads and sends as a letter and a number, such as Q12. Its text form has the letter."""
+@dataclass(frozen=True)
+class StartsWithLetter:
+    """Text that is one letter and a positive whole number, such as Q12. An agent reads and sends an id in this form."""
 
-    letter: ClassVar[str]
+    letter: str
 
-    def __str__(self) -> str:
-        return f"{self.letter}{int(self)}"
-
-    @classmethod
-    def __get_pydantic_core_schema__(cls, source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
-        return core_schema.no_info_before_validator_function(
-            lambda sent: str(sent).removeprefix(cls.letter),
-            core_schema.no_info_after_validator_function(cls, core_schema.int_schema(gt=0)),
-            serialization=core_schema.plain_serializer_function_ser_schema(str),
-        )
-
-    @classmethod
-    def __get_pydantic_json_schema__(cls, schema: CoreSchema, handler: object) -> JsonSchemaValue:
-        return {"type": "string", "pattern": f"^{cls.letter}[1-9][0-9]*$"}
+    def __get_pydantic_core_schema__(self, source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
+        return core_schema.str_schema(pattern=f"^{self.letter}[1-9][0-9]*$")
 
 
-class EntityId(LetteredId):
-    letter = "Q"
+starts_with_q = StartsWithLetter("Q")
+starts_with_m = StartsWithLetter("M")
+starts_with_r = StartsWithLetter("R")
 
-
-class ItemId(LetteredId):
-    letter = "M"
-
-
-class RangeId(LetteredId):
-    letter = "R"
-
-
+EntityId = Annotated[str, starts_with_q]
+ItemId = Annotated[str, starts_with_m]
+RangeId = Annotated[str, starts_with_r]
 LeasedRangeId = Annotated[RangeId, Field(description="an R id that lease_range returned")]
 
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]

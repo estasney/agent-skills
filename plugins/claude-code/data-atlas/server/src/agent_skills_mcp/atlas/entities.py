@@ -1,7 +1,7 @@
 from collections.abc import Sequence
-from operator import attrgetter
 from typing import assert_never
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
@@ -13,7 +13,7 @@ from agent_skills_mcp.atlas.settings import Settings
 def get_merge_targets(session: Session, entities: Sequence[models.EntityId]) -> list[tables.Entity]:
     """The entity that each id leads to after merges, in the order of the ids. An id of no entity stops the call."""
     targets = dict(session.execute(select_merge_targets(entities)).all())
-    if unknown := [str(each) for each in entities if each not in targets]:
+    if unknown := [each for each in entities if each not in targets]:
         raise ValueError(f"{', '.join(unknown)} is not an entity")
     return [targets[each] for each in entities]
 
@@ -48,7 +48,10 @@ def read_entity_mentions(session: Session, entities: Sequence[models.EntityId]) 
 
 def merge_entities_into_lowest_id(session: Session, entities: Sequence[models.EntityId]) -> models.FoundEntity:
     """The entity with the lowest id is kept. It gets the names and the items of the others, and their ids lead to it."""
-    kept, *others = sorted(set(get_merge_targets(session, entities)), key=attrgetter("id"))
+    targets = [target.id for target in get_merge_targets(session, entities)]
+    kept, *others = session.scalars(
+        select(tables.Entity).where(tables.Entity.id.in_(targets)).order_by(tables.Entity.id)
+    ).all()
     if files := [entity.label for entity in (kept, *others) if entity.file is not None]:
         raise ValueError(f"{', '.join(files)} is a file in the inventory. A file cannot be merged")
     for other in others:

@@ -2,13 +2,24 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import ClassVar, override
+from typing import Annotated, override
 
+from pydantic import TypeAdapter
 from sqlalchemy import ColumnElement, Dialect, ForeignKey, Index, Integer, TypeDecorator, UniqueConstraint, and_
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, attribute_keyed_dict, mapped_column, relationship
 
-from agent_skills_mcp.atlas.models import EntityId, ItemId, LetteredId, RangeId, Reason, Stage
+from agent_skills_mcp.atlas.models import (
+    EntityId,
+    ItemId,
+    RangeId,
+    Reason,
+    Stage,
+    StartsWithLetter,
+    starts_with_m,
+    starts_with_q,
+    starts_with_r,
+)
 
 
 def fold_name(text: str) -> str:
@@ -26,31 +37,44 @@ def split_trigrams(key: str) -> set[str]:
     }
 
 
-class LetteredIdColumn[Id: LetteredId](TypeDecorator[Id]):
-    """An integer column whose values are ids of one type."""
+class LetteredIdColumn(TypeDecorator[str]):
+    """
+    An integer column. Its value outside the database has the letter before the number, such as Q12.
+    Each value is checked on its way in and on its way out.
+    """
 
     impl = Integer
     cache_ok = True
 
-    def __init__(self, id_type: type[Id]) -> None:
+    def __init__(self, starts_with: StartsWithLetter) -> None:
         super().__init__()
-        self.id_type = id_type
+        self.starts_with = starts_with
+        self.adapter = TypeAdapter[str](Annotated[str, starts_with])
 
     @override
-    def process_bind_param(self, value: Id | None, dialect: Dialect) -> int | None:
-        return None if value is None else int(value)
+    def process_bind_param(self, value: object, dialect: Dialect) -> int | None:
+        match value:
+            case None:
+                return None
+            case _:
+                return int(self.adapter.validate_python(value).removeprefix(self.starts_with.letter))
 
     @override
-    def process_result_value(self, value: int | None, dialect: Dialect) -> Id | None:
-        return None if value is None else self.id_type(value)
+    def process_result_value(self, value: object, dialect: Dialect) -> str | None:
+        match value:
+            case None:
+                return None
+            case _:
+                return self.adapter.validate_python(f"{self.starts_with.letter}{value}")
+
+
+entity_id_column = LetteredIdColumn(starts_with_q)
+item_id_column = LetteredIdColumn(starts_with_m)
+range_id_column = LetteredIdColumn(starts_with_r)
 
 
 class Base(DeclarativeBase):
-    type_annotation_map: ClassVar = {
-        EntityId: LetteredIdColumn(EntityId),
-        ItemId: LetteredIdColumn(ItemId),
-        RangeId: LetteredIdColumn(RangeId),
-    }
+    pass
 
 
 class Entity(Base):
@@ -59,10 +83,10 @@ class Entity(Base):
     __tablename__ = "entity"
     __table_args__ = (UniqueConstraint("label", "description"),)
 
-    id: Mapped[EntityId] = mapped_column(primary_key=True)
+    id: Mapped[EntityId] = mapped_column(entity_id_column, primary_key=True)
     label: Mapped[str] = mapped_column()
     description: Mapped[str] = mapped_column()
-    merged_into_id: Mapped[EntityId | None] = mapped_column(ForeignKey("entity.id"))
+    merged_into_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"))
 
     merged_into: Mapped[Entity | None] = relationship(remote_side="Entity.id", back_populates="merged_from")
     merged_from: Mapped[list[Entity]] = relationship(back_populates="merged_into")
@@ -98,7 +122,7 @@ class Name(Base):
     __table_args__ = (UniqueConstraint("entity_id", "text"), Index("name_key", "key"))
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    entity_id: Mapped[EntityId] = mapped_column(ForeignKey("entity.id"))
+    entity_id: Mapped[EntityId] = mapped_column(entity_id_column, ForeignKey("entity.id"))
     text: Mapped[str] = mapped_column()
     key: Mapped[str] = mapped_column()
     size: Mapped[int] = mapped_column()
@@ -125,7 +149,7 @@ class File(Base):
 
     __tablename__ = "file"
 
-    entity_id: Mapped[EntityId] = mapped_column(ForeignKey("entity.id"), primary_key=True)
+    entity_id: Mapped[EntityId] = mapped_column(entity_id_column, ForeignKey("entity.id"), primary_key=True)
     path: Mapped[str] = mapped_column(unique=True)
     hash: Mapped[str] = mapped_column()
     listed: Mapped[bool] = mapped_column()
@@ -141,8 +165,8 @@ class Range(Base):
     __tablename__ = "range"
     __table_args__ = (Index("range_file", "file_id", "hash"),)
 
-    id: Mapped[RangeId] = mapped_column(primary_key=True)
-    file_id: Mapped[EntityId] = mapped_column(ForeignKey("file.entity_id"))
+    id: Mapped[RangeId] = mapped_column(range_id_column, primary_key=True)
+    file_id: Mapped[EntityId] = mapped_column(entity_id_column, ForeignKey("file.entity_id"))
     hash: Mapped[str] = mapped_column()
     start: Mapped[int] = mapped_column()
     line: Mapped[int] = mapped_column()
@@ -194,10 +218,10 @@ class Item(Base):
     __tablename__ = "item"
     __table_args__ = (UniqueConstraint("range_id", "key"),)
 
-    id: Mapped[ItemId] = mapped_column(primary_key=True)
-    range_id: Mapped[RangeId] = mapped_column(ForeignKey("range.id"))
+    id: Mapped[ItemId] = mapped_column(item_id_column, primary_key=True)
+    range_id: Mapped[RangeId] = mapped_column(range_id_column, ForeignKey("range.id"))
     key: Mapped[str] = mapped_column()
-    entity_id: Mapped[EntityId | None] = mapped_column(ForeignKey("entity.id"), index=True)
+    entity_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"), index=True)
 
     range: Mapped[Range] = relationship(back_populates="items")
     entity: Mapped[Entity | None] = relationship(back_populates="items")
@@ -215,7 +239,7 @@ class Mention(Base):
     __table_args__ = (UniqueConstraint("item_id", "start"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    item_id: Mapped[ItemId] = mapped_column(ForeignKey("item.id"))
+    item_id: Mapped[ItemId] = mapped_column(item_id_column, ForeignKey("item.id"))
     start: Mapped[int] = mapped_column()
     stop: Mapped[int] = mapped_column()
     line: Mapped[int] = mapped_column()
