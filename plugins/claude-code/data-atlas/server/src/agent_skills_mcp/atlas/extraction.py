@@ -68,7 +68,7 @@ def mark_names(
             marked: dict[str, tables.Item] = {}
             unmatched: list[models.Unmatched] = []
             for directive in directives:
-                match find_places(held.text, directive):
+                match find_places(held.text, directive.terms):
                     case [place]:
                         quote = held.text[place.start : place.stop]
                         key = tables.fold(quote)
@@ -83,7 +83,7 @@ def mark_names(
                             ),
                         )
                     case places:
-                        unmatched.append(models.Unmatched(directive=directive.sent, places=len(places)))
+                        unmatched.append(models.Unmatched(directive=directive.root, places=len(places)))
             session.flush()
             return models.Marked(
                 items=[describe_item(session, settings, item) for item in marked.values()], unmatched=unmatched

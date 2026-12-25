@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from agent_skills_mcp.atlas import models
 from agent_skills_mcp.atlas.deps import GetSessionsDep, GetSettingsDep, GetWriteSessionsDep
-from agent_skills_mcp.atlas.directives import ParsedDirective
+from agent_skills_mcp.atlas.directives import Directive
 from agent_skills_mcp.atlas.entities import absorb_entities, change_entity, read_entities, read_mentions, search_names
 from agent_skills_mcp.atlas.extraction import (
     commit_stage,
@@ -76,7 +76,7 @@ def lease_range(
 def mark(
     range: models.RangeId,
     directives: Annotated[
-        list[ParsedDirective],
+        list[Directive],
         Field(
             min_length=1,
             description="text directives in the form `text=[prefix-,]start[,end][,-suffix]` "
