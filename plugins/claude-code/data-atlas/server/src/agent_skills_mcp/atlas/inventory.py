@@ -16,10 +16,10 @@ from agent_skills_mcp.atlas.settings import Settings
 
 @dataclass(frozen=True)
 class FileContent:
-    """What a file holds. `text` is empty when the bytes are not UTF-8 text."""
+    """What a file holds. `text` is None when the bytes are not UTF-8 text."""
 
     hash: str
-    text: str
+    text: str | None
 
 
 class UnreadFile(Enum):
@@ -118,25 +118,26 @@ def read_file_content(path: Path) -> FileContent | UnreadFile:
     try:
         text = data.decode()
     except UnicodeDecodeError:
-        text = ""
+        text = None
     return FileContent(hash=hashlib.sha256(data).hexdigest(), text=text)
 
 
 def cut_text_into_ranges(content: FileContent, size: int) -> list[tables.Range]:
-    """Ranges that cover the text. Each one ends at its last line end within the size. A longer line is cut at the size."""
+    """
+    Ranges that cover the text. Each one ends at its last line end within the size. A longer line is cut at the size.
+    A content that is not text has no ranges.
+    """
+    if content.text is None:
+        return []
+    text = content.text
     ranges: list[tables.Range] = []
     start = 0
-    while start < len(content.text):
-        stop = min(start + size, len(content.text))
-        if stop < len(content.text) and (line_end := content.text.rfind("\n", start, stop)) >= 0:
+    while start < len(text):
+        stop = min(start + size, len(text))
+        if stop < len(text) and (line_end := text.rfind("\n", start, stop)) >= 0:
             stop = line_end + 1
         ranges.append(
-            tables.Range(
-                hash=content.hash,
-                start=start,
-                line=content.text.count("\n", 0, start) + 1,
-                text=content.text[start:stop],
-            )
+            tables.Range(hash=content.hash, start=start, line=text.count("\n", 0, start) + 1, text=text[start:stop])
         )
         start = stop
     return ranges

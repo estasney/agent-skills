@@ -37,9 +37,10 @@ def lease_next_range(session: Session, settings: Settings) -> models.LeasedRange
 def renew_range_lease(session: Session, settings: Settings, leased: int) -> tables.Range | models.LeaseEnded:
     """The range of a lease that has not ended, with its lease renewed."""
     held = session.get_one(tables.Range, leased)
-    if held.held_until <= int(time.time()):
+    now = int(time.time())
+    if held.held_until is None or held.held_until <= now:
         return models.LeaseEnded()
-    held.held_until = int(time.time()) + settings.lease_seconds
+    held.held_until = now + settings.lease_seconds
     return held
 
 
