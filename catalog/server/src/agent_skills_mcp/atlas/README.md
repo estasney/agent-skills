@@ -15,7 +15,7 @@ The data-atlas plugin has an MCP server with one tool for each step. [tools.py](
 
 A survey lists the files that git does not ignore. A folder outside a repository has only its own `.gitignore` files. A folder with its own repository inside the location is not read. Survey that folder as a location of its own.
 
-A file in the inventory is not an entity. An agent gives each file a reason, such as `doc` or `source`. An agent links a file to an entity with `atlas_edit_entity`, and `atlas_get_entities` returns the linked files. A file has at most one entity.
+A file in the inventory is not an entity. An agent gives each file a reason, such as `doc` or `source`. An agent links a file to an entity with `atlas_edit_entity`, and unlinks it the same way. `atlas_get_entities` returns the linked files. A file has at most one entity, as a Wikipedia page has at most one Wikidata item. A link to a file that another entity has is refused.
 
 The next survey of a location brings the inventory in line with the disk.
 

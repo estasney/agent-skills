@@ -66,7 +66,20 @@ def change_entity(session: Session, entity: models.EntityId, change: models.Chan
             }
             if unknown := [path for path in paths if path not in listed]:
                 raise ValueError(f"{', '.join(unknown)} is not a file in the inventory")
-            edited.files += [file for file in listed.values() if file not in edited.files]
+            if taken := [
+                f"{file.path} is linked to {file.entity_id}"
+                for file in listed.values()
+                if file.entity not in (None, edited)
+            ]:
+                raise ValueError(f"{'. '.join(taken)}. Unlink it there first")
+            for file in listed.values():
+                file.entity = edited
+        case models.UnlinkFilesChange(unlink_files=paths):
+            linked = {file.path: file for file in edited.files}
+            if unknown := [path for path in paths if path not in linked]:
+                raise ValueError(f"{', '.join(unknown)} is not linked to this entity")
+            for path in paths:
+                linked[path].entity = None
         case _ as never:
             assert_never(never)
     session.flush()

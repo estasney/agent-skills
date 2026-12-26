@@ -188,8 +188,14 @@ class LinkFilesChange(ClosedModel):
     files: list[NonEmptyText] = Field(
         min_length=1,
         description="absolute paths of files in the inventory to link to the entity.\n"
-        "A file has one entity, so a file that another entity has moves to this one.",
+        "A file has one entity. A file that another entity has is refused.",
     )
 
 
-type Change = RelabelChange | DescribeChange | AliasChange | LinkFilesChange
+class UnlinkFilesChange(ClosedModel):
+    unlink_files: list[NonEmptyText] = Field(
+        min_length=1, description="absolute paths of files to unlink from the entity"
+    )
+
+
+type Change = RelabelChange | DescribeChange | AliasChange | LinkFilesChange | UnlinkFilesChange

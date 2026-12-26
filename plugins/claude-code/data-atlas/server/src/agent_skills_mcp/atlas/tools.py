@@ -235,12 +235,13 @@ def merge_entities(
 def edit_entity(
     entity: Annotated[models.EntityId, Field(description="the id of the entity to edit")],
     change: Annotated[
-        models.Change, Field(description="a new label, a new description, aliases to add, or files to link")
+        models.Change,
+        Field(description="a new label, a new description, aliases to add, files to link, or files to unlink"),
     ],
     session: Session = SessionDep,
 ) -> models.FoundEntity:
     """
-    Change the label or the description of an entity, add aliases, or link files of the inventory to it.
+    Change the label or the description of an entity, add aliases, or link and unlink files of the inventory.
     Link a file when the entity is that file or the file is the document about the entity.
     """
     edited = change_entity(session, entity, change)
