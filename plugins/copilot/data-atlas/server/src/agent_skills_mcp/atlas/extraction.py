@@ -8,7 +8,6 @@ from agent_skills_mcp.atlas import models, tables
 from agent_skills_mcp.atlas.directives import Directive, find_directive_places
 from agent_skills_mcp.atlas.models import Stage
 from agent_skills_mcp.atlas.queries.names import select_similar_names
-from agent_skills_mcp.atlas.queries.ranges import select_current_range_ids
 from agent_skills_mcp.atlas.settings import Settings
 
 
@@ -118,9 +117,10 @@ def commit_range_stage(text_range: tables.Range) -> models.StageCommitted | mode
 
 
 def list_ranges_by_stage(session: Session) -> models.RangesListed:
-    done = select(func.count()).select_from(select_current_range_ids(Stage.done).subquery())
+    current = select(tables.Range.id).where(tables.Range.is_current)
+    done = select(func.count()).select_from(current.where(tables.Range.stage == Stage.done).subquery())
     return models.RangesListed(
-        to_mark=list(session.scalars(select_current_range_ids(Stage.mark))),
-        to_resolve=list(session.scalars(select_current_range_ids(Stage.resolve))),
+        to_mark=list(session.scalars(current.where(tables.Range.stage == Stage.mark))),
+        to_resolve=list(session.scalars(current.where(tables.Range.stage == Stage.resolve))),
         done=session.scalars(done).one(),
     )
