@@ -3,13 +3,12 @@ from typing import Annotated
 from pydantic import Field
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas import models
-from agent_skills_mcp.atlas.deps import GetSettingsDep, ToolSessionDep
+from agent_skills_mcp.atlas import models, tables
+from agent_skills_mcp.atlas.deps import GetSettingsDep, KnownEntitiesDep, ToolSessionDep
 from agent_skills_mcp.atlas.directives import Directive
 from agent_skills_mcp.atlas.entities import (
     change_entity,
     merge_entities_into_lowest_id,
-    read_entities,
     read_entity_mentions,
     search_entities_by_name,
 )
@@ -201,17 +200,18 @@ def search_entities(
 
 def get_entities(
     entities: SentEntities,
-    session: Session = ToolSessionDep,
+    known: list[tables.Entity] = KnownEntitiesDep,
 ) -> models.Results[models.FoundEntity]:
     """
     Return the label, the description and the aliases of each entity.
     A merged id returns the entity it was merged into.
     """
-    return models.Results(result=read_entities(session, entities))
+    return models.Results(result=[models.FoundEntity.model_validate(entity, from_attributes=True) for entity in known])
 
 
 def get_mentions(
     entities: SentEntities,
+    known: list[tables.Entity] = KnownEntitiesDep,
     session: Session = ToolSessionDep,
 ) -> models.Results[models.EntityMention]:
     """
@@ -220,11 +220,12 @@ def get_mentions(
     Its item is the id that revise takes.
     A merged id returns the mentions of the entity it was merged into.
     """
-    return models.Results(result=read_entity_mentions(session, entities))
+    return models.Results(result=read_entity_mentions(session, known))
 
 
 def merge_entities(
     entities: Annotated[list[models.EntityId], Field(min_length=2, description="ids of different entities")],
+    known: list[tables.Entity] = KnownEntitiesDep,
     session: Session = ToolSessionDep,
 ) -> models.FoundEntity:
     """
@@ -233,7 +234,7 @@ def merge_entities(
     The kept entity gets the mentions and the aliases of the others.
     A file in the inventory cannot be merged.
     """
-    kept = merge_entities_into_lowest_id(session, entities)
+    kept = merge_entities_into_lowest_id(session, known)
     session.commit()
     return kept
 

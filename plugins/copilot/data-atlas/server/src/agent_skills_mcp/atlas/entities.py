@@ -5,24 +5,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
-from agent_skills_mcp.atlas.queries.entities import select_entity_mentions, select_merge_targets
+from agent_skills_mcp.atlas.queries.entities import select_entity_mentions
 from agent_skills_mcp.atlas.queries.names import select_exact_names, select_similar_names
 from agent_skills_mcp.atlas.settings import Settings
-
-
-def get_merge_targets(session: Session, entities: Sequence[models.EntityId]) -> list[tables.Entity]:
-    """The entity that each id leads to after merges, in the order of the ids. An id of no entity stops the call."""
-    targets = dict(session.execute(select_merge_targets(entities)).all())
-    if unknown := [each for each in entities if each not in targets]:
-        raise ValueError(f"{', '.join(unknown)} is not an entity")
-    return [targets[each] for each in entities]
-
-
-def read_entities(session: Session, entities: Sequence[models.EntityId]) -> list[models.FoundEntity]:
-    return [
-        models.FoundEntity.model_validate(target, from_attributes=True)
-        for target in get_merge_targets(session, entities)
-    ]
 
 
 def search_entities_by_name(session: Session, settings: Settings, search: str) -> list[models.SearchHit]:
@@ -38,17 +23,17 @@ def search_entities_by_name(session: Session, settings: Settings, search: str) -
     ]
 
 
-def read_entity_mentions(session: Session, entities: Sequence[models.EntityId]) -> list[models.EntityMention]:
-    targets = [target.id for target in get_merge_targets(session, entities)]
+def read_entity_mentions(session: Session, entities: Sequence[tables.Entity]) -> list[models.EntityMention]:
+    targets = [entity.id for entity in entities]
     return [
         models.EntityMention(entity=entity, item=item, file=file, line=line, quote=quote)
         for entity, item, file, line, quote in session.execute(select_entity_mentions(targets))
     ]
 
 
-def merge_entities_into_lowest_id(session: Session, entities: Sequence[models.EntityId]) -> models.FoundEntity:
+def merge_entities_into_lowest_id(session: Session, entities: Sequence[tables.Entity]) -> models.FoundEntity:
     """The entity with the lowest id is kept. It gets the names and the items of the others, and their ids lead to it."""
-    targets = [target.id for target in get_merge_targets(session, entities)]
+    targets = [entity.id for entity in entities]
     kept, *others = session.scalars(
         select(tables.Entity).where(tables.Entity.id.in_(targets)).order_by(tables.Entity.id)
     ).all()
