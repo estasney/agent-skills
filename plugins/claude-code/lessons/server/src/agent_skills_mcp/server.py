@@ -34,13 +34,18 @@ def build_server(settings: ServerSettings) -> FastMCP:
             mcp.add_tool(tool.model_copy(update={"tags": {"agent-skills"}}))
 
     add_tools(SETTINGS_TOOLS)
+    if settings.user_settings is None and settings.tool_groups & {ToolGroup.atlas, ToolGroup.vexicon}:
+        add_tools(SETTINGS_FILE_TOOLS)
     for group in sorted(settings.tool_groups):
         match group:
+            case ToolGroup.atlas:
+                # The build copies the atlas folder only into a plugin that turns this group on.
+                from agent_skills_mcp.atlas.server import build_atlas_server
+
+                mcp.mount(build_atlas_server(), namespace="atlas")
             case ToolGroup.handoffs:
                 add_tools(HANDOFF_TOOLS)
             case ToolGroup.vexicon:
-                if settings.user_settings is None:
-                    add_tools(SETTINGS_FILE_TOOLS)
                 if user_settings.vexicon and settings.vexicon_requirement:
                     command = build_vexicon_command(
                         settings.vexicon_requirement, vexicon_paths(settings), user_settings

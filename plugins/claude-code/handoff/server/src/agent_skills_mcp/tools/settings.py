@@ -37,6 +37,9 @@ async def update_settings(
     embedding_repo_id: Annotated[str | None, Field(description="A space keeps the model it was created with.")] = None,
     device: Literal["auto", "cpu", "cuda"] | None = None,
     vexicon: bool | None = None,
+    atlas_database: str | None = None,
+    atlas_range_max: int | None = None,
+    atlas_lease_seconds: int | None = None,
     settings: ServerSettings = GetServerSettingsDep,
 ) -> ToolResult:
     """Change the user's agent-skills settings. Only the settings you pass change. Use only when the user asks."""
@@ -47,6 +50,9 @@ async def update_settings(
             "embedding_repo_id": embedding_repo_id,
             "device": device,
             "vexicon": vexicon,
+            "atlas_database": atlas_database,
+            "atlas_range_max": atlas_range_max,
+            "atlas_lease_seconds": atlas_lease_seconds,
         }.items()
         if value is not None
     }
