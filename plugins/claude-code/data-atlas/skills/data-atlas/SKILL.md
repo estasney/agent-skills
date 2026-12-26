@@ -1,14 +1,13 @@
 ---
 name: data-atlas
 description: Extract RDF data from documents into Data Atlas. Use when the user asks to survey a folder or repository for Data Atlas or to find which things its files mention.
-allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_inventory, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_tag_inventory, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_ranges, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_read_range, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_mark, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_resolve, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_commit, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_revise, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_merge_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_edit_entity
+allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_inventory, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_ranges, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_read_range, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_mark, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_resolve, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_commit, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_revise, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_merge_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_edit_entity
 ---
 
 ## Survey
 
 1. Survey the location with `atlas_list_inventory`.
-2. Give each listed entry its reason with `atlas_tag_inventory`. Repeat until `untagged` is empty.
-3. Name each path in `unopened` to the person. Data Atlas has nothing new from these paths until the person opens them and you survey the location again.
+2. Name each path in `unopened` to the person. Data Atlas has nothing new from these paths until the person opens them and you survey the location again.
 
 ## Workers
 

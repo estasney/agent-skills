@@ -20,7 +20,7 @@ from agent_skills_mcp.atlas.extraction import (
     resolve_items,
     revise_done_items,
 )
-from agent_skills_mcp.atlas.inventory import survey_location, tag_files
+from agent_skills_mcp.atlas.inventory import survey_location
 from agent_skills_mcp.atlas.settings import Settings
 
 SentEntities = Annotated[
@@ -35,7 +35,6 @@ def list_inventory(
 ) -> models.InventorySurvey:
     """
     Add the files at a location to the inventory.
-    The reply lists in `untagged` the entries that have no reason yet.
     Call it again to pick up new and changed files.
     A changed file gets new ranges to mark and its old mentions stay.
     A file that is gone or ignored keeps its records and is no longer listed.
@@ -45,21 +44,6 @@ def list_inventory(
     survey = survey_location(session, settings, location)
     session.commit()
     return survey
-
-
-def tag_inventory(
-    location: Annotated[models.FolderLocation, Field(description="a location that list_inventory has surveyed")],
-    tags: Annotated[list[models.FileTag], Field(min_length=1, description="one tag per entry")],
-    session: Session = SessionDep,
-) -> models.TagsChecked:
-    """
-    Give inventory entries their reasons.
-    The reply lists in `untagged` the entries that still need a reason.
-    It names in `unknown` each entry that the last survey of this location did not list.
-    """
-    checked = tag_files(session, location, tags)
-    session.commit()
-    return checked
 
 
 def list_ranges(

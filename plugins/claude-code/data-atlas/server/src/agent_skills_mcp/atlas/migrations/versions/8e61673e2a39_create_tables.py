@@ -1,8 +1,8 @@
 """create tables
 
-Revision ID: a6694211158b
+Revision ID: 8e61673e2a39
 Revises:
-Create Date: 2026-12-26 23:24:48.391742
+Create Date: 2026-12-26 23:48:34.703171
 
 """
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "a6694211158b"
+revision: str = "8e61673e2a39"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -40,11 +40,6 @@ def upgrade() -> None:
         sa.Column("path", sa.String(), nullable=False),
         sa.Column("hash", sa.String(), nullable=False),
         sa.Column("listed", sa.Boolean(), nullable=False),
-        sa.Column(
-            "reason",
-            sa.Enum("source", "doc", "config", "data", "generated", "vendored", "test_data", "unknown", name="reason"),
-            nullable=True,
-        ),
         sa.Column("entity_id", sa.Integer(), nullable=True),
         sa.ForeignKeyConstraint(
             ["entity_id"],

@@ -34,8 +34,6 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
         graph.add((node, SDO.sha256, Literal(file.hash)))
         if file.entity_id is not None:
             graph.add((node, SDO.about, atlas[file.entity_id]))
-        if file.reason is not None:
-            graph.add((node, SDO.genre, Literal(file.reason.value)))
 
     decided = select(Mention, Entity.id, File.path).join_from(Mention, Item).join(Range).join(File).join(Item.entity)
     for mention, entity, path in session.execute(decided):

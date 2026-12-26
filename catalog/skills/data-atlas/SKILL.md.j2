@@ -2,15 +2,14 @@
 name: data-atlas
 description: Extract RDF data from documents into Data Atlas. Use when the user asks to survey a folder or repository for Data Atlas or to find which things its files mention.
 {% if harness == "claude-code" %}
-allowed-tools: {{ tool_prefix }}atlas_list_inventory, {{ tool_prefix }}atlas_tag_inventory, {{ tool_prefix }}atlas_list_ranges, {{ tool_prefix }}atlas_read_range, {{ tool_prefix }}atlas_mark, {{ tool_prefix }}atlas_resolve, {{ tool_prefix }}atlas_commit, {{ tool_prefix }}atlas_revise, {{ tool_prefix }}atlas_get_entities, {{ tool_prefix }}atlas_merge_entities, {{ tool_prefix }}atlas_edit_entity
+allowed-tools: {{ tool_prefix }}atlas_list_inventory, {{ tool_prefix }}atlas_list_ranges, {{ tool_prefix }}atlas_read_range, {{ tool_prefix }}atlas_mark, {{ tool_prefix }}atlas_resolve, {{ tool_prefix }}atlas_commit, {{ tool_prefix }}atlas_revise, {{ tool_prefix }}atlas_get_entities, {{ tool_prefix }}atlas_merge_entities, {{ tool_prefix }}atlas_edit_entity
 {% endif %}
 ---
 
 ## Survey
 
 1. Survey the location with `atlas_list_inventory`.
-2. Give each listed entry its reason with `atlas_tag_inventory`. Repeat until `untagged` is empty.
-3. Name each path in `unopened` to the person. Data Atlas has nothing new from these paths until the person opens them and you survey the location again.
+2. Name each path in `unopened` to the person. Data Atlas has nothing new from these paths until the person opens them and you survey the location again.
 
 ## Workers
 

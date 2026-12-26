@@ -13,7 +13,6 @@ from agent_skills_mcp.atlas.models import (
     EntityId,
     ItemId,
     RangeId,
-    Reason,
     Stage,
     StartsWithLetter,
     starts_with_m,
@@ -153,7 +152,6 @@ class File(Base):
     path: Mapped[str] = mapped_column(unique=True)
     hash: Mapped[str] = mapped_column()
     listed: Mapped[bool] = mapped_column()
-    reason: Mapped[Reason | None] = mapped_column()
     entity_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"), index=True)
 
     entity: Mapped[Entity | None] = relationship(back_populates="files")

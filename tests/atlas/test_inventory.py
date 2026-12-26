@@ -9,11 +9,19 @@ from agent_skills_mcp.atlas.inventory import FileContent, cut_text_into_ranges
 from tests.atlas.conftest import TEXT, Atlas
 
 
-def test_survey_lists_each_file_that_has_no_reason(atlas: Atlas, folder: Path) -> None:
+def list_paths_with_ranges(atlas: Atlas, folder: Path) -> set[str]:
+    """The path of each range that waits for marks, relative to the folder."""
+    return {
+        Path(str(atlas("read_range", range=each)["path"])).relative_to(folder).as_posix()
+        for each in atlas("list_ranges")["to_mark"]
+    }
+
+
+def test_survey_cuts_each_text_file_that_is_not_ignored_into_ranges(atlas: Atlas, folder: Path) -> None:
     """
     Arrange: a folder with a text file, a file that is not text and a file that `.gitignore` names.
     Act: survey the folder.
-    Assert: the reply lists the files that are not ignored, relative to the folder.
+    Assert: the text files that are not ignored have ranges. The other two files have none.
     """
     (folder / "logo.png").write_bytes(b"\xff\xd8\x00")
     (folder / ".gitignore").write_text("secret.txt\n")
@@ -21,14 +29,15 @@ def test_survey_lists_each_file_that_has_no_reason(atlas: Atlas, folder: Path) -
 
     survey = atlas("list_inventory", location=str(folder))
 
-    assert survey == {"untagged": [".gitignore", "docs/orders.md", "logo.png"], "unopened": []}
+    assert survey == {"unopened": []}
+    assert list_paths_with_ranges(atlas, folder) == {".gitignore", "docs/orders.md"}
 
 
-def test_survey_of_a_repository_lists_tracked_and_new_files(atlas: Atlas, folder: Path) -> None:
+def test_survey_of_a_repository_takes_tracked_and_new_files(atlas: Atlas, folder: Path) -> None:
     """
     Arrange: a git repository with a tracked file, a new file, an ignored file and a tracked file that is deleted.
     Act: survey the repository.
-    Assert: the reply lists the tracked file and the new file only.
+    Assert: the tracked file and the new file have ranges, and no other file has.
     """
     (folder / "gone.md").write_text("gone")
     subprocess.run(["git", "init", "--quiet", folder], check=True)
@@ -38,9 +47,9 @@ def test_survey_of_a_repository_lists_tracked_and_new_files(atlas: Atlas, folder
     (folder / ".git" / "info" / "exclude").write_text("ignored.md\n")
     (folder / "ignored.md").write_text("ignored")
 
-    survey = atlas("list_inventory", location=str(folder))
+    atlas("list_inventory", location=str(folder))
 
-    assert {str(entry) for entry in survey["untagged"]} == {"docs/orders.md", "new.md"}
+    assert list_paths_with_ranges(atlas, folder) == {"docs/orders.md", "new.md"}
 
 
 def test_survey_of_a_missing_location_fails(atlas: Atlas, folder: Path) -> None:
@@ -65,51 +74,20 @@ def test_survey_names_a_file_that_it_cannot_open(atlas: Atlas, folder: Path) -> 
 
     survey = atlas("list_inventory", location=str(folder))
 
-    assert survey == {"untagged": ["docs/orders.md"], "unopened": ["closed.md"]}
-
-
-def test_tags_give_reasons_and_name_unknown_entries(atlas: Atlas, folder: Path) -> None:
-    """
-    Arrange: a surveyed folder with two files.
-    Act: tag one file and one entry that the survey did not list.
-    Assert: the other file is still untagged and the reply names the unknown entry.
-    """
-    (folder / "notes.md").write_text("notes")
-    atlas("list_inventory", location=str(folder))
-
-    checked = atlas(
-        "tag_inventory",
-        location=str(folder),
-        tags=[{"entry": "docs/orders.md", "reason": "doc"}, {"entry": "nope.md", "reason": "doc"}],
-    )
-
-    assert checked == {"untagged": ["notes.md"], "unknown": ["nope.md"]}
-
-
-def test_an_empty_list_of_tags_is_refused(atlas: Atlas, folder: Path) -> None:
-    """
-    Arrange: a surveyed folder.
-    Act: send no tags.
-    Assert: the call fails at the list.
-    """
-    atlas("list_inventory", location=str(folder))
-
-    with pytest.raises(ToolError, match="at least 1 item"):
-        atlas("tag_inventory", location=str(folder), tags=[])
+    assert survey == {"unopened": ["closed.md"]}
+    assert list_paths_with_ranges(atlas, folder) == {"docs/orders.md"}
 
 
 def test_a_second_survey_of_an_unchanged_folder_changes_nothing(atlas: Atlas, folder: Path) -> None:
     """
-    Arrange: a surveyed folder whose file has a reason.
+    Arrange: a surveyed folder.
     Act: survey it again.
-    Assert: the file keeps its reason and there is still one range.
+    Assert: there is still one range.
     """
     atlas("list_inventory", location=str(folder))
-    atlas("tag_inventory", location=str(folder), tags=[{"entry": "docs/orders.md", "reason": "doc"}])
 
-    survey = atlas("list_inventory", location=str(folder))
+    atlas("list_inventory", location=str(folder))
 
-    assert survey["untagged"] == []
     assert atlas("list_ranges") == {"to_mark": ["R1"], "to_resolve": [], "done": 0}
 
 
@@ -153,15 +131,14 @@ def test_a_file_that_is_gone_leaves_the_work_and_keeps_its_records(
     """
     Arrange: a surveyed folder with one file, finished and linked to an entity.
     Act: delete the file and survey again.
-    Assert: the file is not listed, no range waits, its range cannot be read, and its link to an entity stays.
+    Assert: no range waits, its range cannot be read, and its link to an entity stays.
     """
     path = folder / "docs" / "orders.md"
     atlas("edit_entity", entity=finished["orders"], change={"files": [str(path)]})
     path.unlink()
 
-    survey = atlas("list_inventory", location=str(folder))
+    atlas("list_inventory", location=str(folder))
 
-    assert survey["untagged"] == []
     assert atlas("list_ranges") == {"to_mark": [], "to_resolve": [], "done": 0}
     with pytest.raises(ToolError, match="R1 is not a range"):
         atlas("read_range", range="R1")

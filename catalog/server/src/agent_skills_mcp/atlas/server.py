@@ -18,7 +18,6 @@ def build_atlas_server() -> FastMCP:
     mcp = FastMCP("data-atlas", lifespan=run)
     for tool in (
         tools.list_inventory,
-        tools.tag_inventory,
         tools.list_ranges,
         tools.read_range,
         tools.mark,

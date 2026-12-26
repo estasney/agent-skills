@@ -42,30 +42,8 @@ FolderLocation = Annotated[
 ]
 
 
-class Reason(StrEnum):
-    source = "source"
-    doc = "doc"
-    config = "config"
-    data = "data"
-    generated = "generated"
-    vendored = "vendored"
-    test_data = "test-data"
-    unknown = "unknown"
-
-
-class FileTag(ClosedModel):
-    entry: str = Field(description="an entry that list_inventory listed")
-    reason: Reason = Field(description="what the entry is")
-
-
 class InventorySurvey(ClosedModel):
-    untagged: list[str]
     unopened: list[str]
-
-
-class TagsChecked(ClosedModel):
-    untagged: list[str]
-    unknown: list[str]
 
 
 class Stage(StrEnum):
@@ -146,7 +124,6 @@ class RangesListed(ClosedModel):
 
 class LinkedFile(ClosedModel):
     path: str
-    reason: Reason | None
 
 
 class FoundEntity(ClosedModel):

@@ -136,17 +136,16 @@ def test_a_linked_file_is_part_of_the_details_of_its_entity(
     atlas: Atlas, folder: Path, finished: dict[str, str]
 ) -> None:
     """
-    Arrange: a file in the inventory with a reason, and an entity.
+    Arrange: a file in the inventory, and an entity.
     Act: link the file to the entity, then get the entity.
-    Assert: both replies have the file with its path and its reason.
+    Assert: both replies have the file with its path.
     """
     path = str(folder / "docs" / "orders.md")
-    atlas("tag_inventory", location=str(folder), tags=[{"entry": "docs/orders.md", "reason": "doc"}])
 
     edited = atlas("edit_entity", entity=finished["orders"], change={"files": [path]})
 
     [found] = atlas("get_entities", entities=[finished["orders"]])["result"]
-    assert edited["files"] == found["files"] == [{"path": path, "reason": "doc"}]
+    assert edited["files"] == found["files"] == [{"path": path}]
 
 
 def test_a_link_to_a_file_of_another_entity_is_refused(atlas: Atlas, folder: Path, finished: dict[str, str]) -> None:

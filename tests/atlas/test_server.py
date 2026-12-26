@@ -22,7 +22,7 @@ def test_the_atlas_group_serves_the_tools_with_their_prefix(data_dir: Path) -> N
     """
     Arrange: server settings that turn on the atlas group only.
     Act: list the tools.
-    Assert: the server has the 13 Data Atlas tools and the two settings tools.
+    Assert: the server has the 12 Data Atlas tools and the two settings tools.
     """
 
     async def list_names() -> list[str]:
@@ -43,7 +43,6 @@ def test_the_atlas_group_serves_the_tools_with_their_prefix(data_dir: Path) -> N
         "atlas_resolve",
         "atlas_revise",
         "atlas_search_entities",
-        "atlas_tag_inventory",
         "get_settings",
         "update_settings",
     ]

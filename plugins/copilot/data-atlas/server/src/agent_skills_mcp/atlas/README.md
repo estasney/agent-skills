@@ -15,7 +15,7 @@ The data-atlas plugin has an MCP server with one tool for each step. [tools.py](
 
 A survey lists the files that git does not ignore. A folder outside a repository has only its own `.gitignore` files. A folder with its own repository inside the location is not read. Survey that folder as a location of its own.
 
-A file in the inventory is not an entity. An agent gives each file a reason, such as `doc` or `source`. An agent links a file to an entity with `atlas_edit_entity`, and unlinks it the same way. `atlas_get_entities` returns the linked files. A file has at most one entity, as a Wikipedia page has at most one Wikidata item. A link to a file that another entity has is refused.
+A file in the inventory is not an entity. An agent links a file to an entity with `atlas_edit_entity`, and unlinks it the same way. `atlas_get_entities` returns the linked files. A file has at most one entity, as a Wikipedia page has at most one Wikidata item. A link to a file that another entity has is refused.
 
 The next survey of a location brings the inventory in line with the disk.
 
@@ -65,7 +65,6 @@ uv run --frozen --no-dev python -m agent_skills_mcp.atlas.export > atlas.ttl
 | merged id | `owl:sameAs` |
 | file | `schema:DigitalDocument` at the file URI of its path, with `schema:sha256` |
 | link of a file to an entity | `schema:about` |
-| reason of a file | `schema:genre` |
 | mention | `oa:Annotation` with a position selector and a quote selector |
 
 ## Settings
@@ -87,7 +86,7 @@ Read [server.py](server.py) first. It adds the tools. `get_settings` in [setting
 | --- | --- |
 | [tools.py](tools.py) | the tools. Each one opens a transaction and calls one function. |
 | [models.py](models.py) | what a tool takes and gives |
-| [inventory.py](inventory.py) | the survey and the reasons |
+| [inventory.py](inventory.py) | the survey |
 | [extraction.py](extraction.py) | the marks and the decisions |
 | [directives.py](directives.py) | the text directive and the places it matches |
 | [entities.py](entities.py) | search, merge and edit |

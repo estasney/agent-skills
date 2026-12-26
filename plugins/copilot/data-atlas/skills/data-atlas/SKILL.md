@@ -6,8 +6,7 @@ description: Extract RDF data from documents into Data Atlas. Use when the user 
 ## Survey
 
 1. Survey the location with `atlas_list_inventory`.
-2. Give each listed entry its reason with `atlas_tag_inventory`. Repeat until `untagged` is empty.
-3. Name each path in `unopened` to the person. Data Atlas has nothing new from these paths until the person opens them and you survey the location again.
+2. Name each path in `unopened` to the person. Data Atlas has nothing new from these paths until the person opens them and you survey the location again.
 
 ## Workers
 
