@@ -6,7 +6,7 @@ from rdflib.namespace import OWL, SDO, SKOS
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.deps import GetSettingsDep, OpenCommandSessionDep, run_command
+from agent_skills_mcp.atlas.deps import GetSettingsDep, SessionDep, run_command
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables import Entity, File, Item, Mention, Range
 
@@ -58,7 +58,7 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
     return graph
 
 
-def export_turtle(session: Session = OpenCommandSessionDep, settings: Settings = GetSettingsDep) -> None:
+def export_turtle(session: Session = SessionDep, settings: Settings = GetSettingsDep) -> None:
     """Write the database of the settings to standard output as Turtle in UTF-8."""
     sys.stdout.buffer.write(build_rdf_graph(session, settings).serialize(format="turtle", encoding="utf-8"))
 

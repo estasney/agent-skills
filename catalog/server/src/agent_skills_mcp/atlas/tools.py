@@ -4,7 +4,7 @@ from pydantic import Field
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
-from agent_skills_mcp.atlas.deps import GetSettingsDep, KnownEntitiesDep, KnownRangeDep, ToolSessionDep
+from agent_skills_mcp.atlas.deps import GetSettingsDep, KnownEntitiesDep, KnownRangeDep, SessionDep
 from agent_skills_mcp.atlas.directives import Directive
 from agent_skills_mcp.atlas.entities import (
     change_entity,
@@ -31,7 +31,7 @@ SentEntities = Annotated[
 def list_inventory(
     location: models.FolderLocation,
     settings: Settings = GetSettingsDep,
-    session: Session = ToolSessionDep,
+    session: Session = SessionDep,
 ) -> models.InventorySurvey:
     """
     Add the files at a location to the inventory.
@@ -50,7 +50,7 @@ def list_inventory(
 def tag_inventory(
     location: Annotated[models.FolderLocation, Field(description="a location that list_inventory has surveyed")],
     tags: Annotated[list[models.FileTag], Field(min_length=1, description="one tag per entry")],
-    session: Session = ToolSessionDep,
+    session: Session = SessionDep,
 ) -> models.TagsChecked:
     """
     Give inventory entries their reasons.
@@ -63,7 +63,7 @@ def tag_inventory(
 
 
 def list_ranges(
-    session: Session = ToolSessionDep,
+    session: Session = SessionDep,
 ) -> models.RangesListed:
     """
     List the ranges of the listed files that have work.
@@ -77,7 +77,7 @@ def read_range(
     range: models.ListedRangeId,
     known: tables.Range = KnownRangeDep,
     settings: Settings = GetSettingsDep,
-    session: Session = ToolSessionDep,
+    session: Session = SessionDep,
 ) -> models.RangeWork:
     """
     Read one range of text and its work.
@@ -106,7 +106,7 @@ def mark(
     ],
     known: tables.Range = KnownRangeDep,
     settings: Settings = GetSettingsDep,
-    session: Session = ToolSessionDep,
+    session: Session = SessionDep,
 ) -> models.NamesMarked:
     """
     Mark names in the text of a range at the mark stage.
@@ -123,7 +123,7 @@ def mark(
 def commit(
     range: models.ListedRangeId,
     known: tables.Range = KnownRangeDep,
-    session: Session = ToolSessionDep,
+    session: Session = SessionDep,
 ) -> models.StageCommitted | models.ItemsUndecided:
     """
     Close the current stage of a range.
@@ -148,7 +148,7 @@ def resolve(
         ),
     ],
     known: tables.Range = KnownRangeDep,
-    session: Session = ToolSessionDep,
+    session: Session = SessionDep,
 ) -> models.ItemsResolved:
     """
     Decide which entity each item of a range at the resolve stage is.
@@ -166,7 +166,7 @@ def revise(
     decisions: Annotated[
         list[models.Decision], Field(min_length=1, description="decisions on items of finished ranges")
     ],
-    session: Session = ToolSessionDep,
+    session: Session = SessionDep,
 ) -> models.Results[models.ItemDecided]:
     """
     Change the decision on an item of a finished range.
@@ -179,7 +179,7 @@ def revise(
 def search_entities(
     search: Annotated[models.NonEmptyText, Field(description="the name to look for")],
     settings: Settings = GetSettingsDep,
-    session: Session = ToolSessionDep,
+    session: Session = SessionDep,
 ) -> models.Results[models.SearchHit]:
     """
     Find entities by name.
@@ -206,7 +206,7 @@ def get_entities(
 def get_mentions(
     entities: SentEntities,
     known: list[tables.Entity] = KnownEntitiesDep,
-    session: Session = ToolSessionDep,
+    session: Session = SessionDep,
 ) -> models.Results[models.EntityMention]:
     """
     List each place where the entities are mentioned.
@@ -220,7 +220,7 @@ def get_mentions(
 def merge_entities(
     entities: Annotated[list[models.EntityId], Field(min_length=2, description="ids of different entities")],
     known: list[tables.Entity] = KnownEntitiesDep,
-    session: Session = ToolSessionDep,
+    session: Session = SessionDep,
 ) -> models.FoundEntity:
     """
     Merge entities that are the same thing.
@@ -236,7 +236,7 @@ def merge_entities(
 def edit_entity(
     entity: Annotated[models.EntityId, Field(description="the id of the entity to edit")],
     change: Annotated[models.Change, Field(description="a new label, a new description, or aliases to add")],
-    session: Session = ToolSessionDep,
+    session: Session = SessionDep,
 ) -> models.FoundEntity:
     """
     Change the label or the description of an entity, or add aliases.

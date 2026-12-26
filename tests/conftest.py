@@ -6,6 +6,7 @@ import pytest
 from fastmcp import Client
 from mcp.types import TextContent
 
+from agent_skills_mcp.atlas.sessions import get_sessionmaker
 from agent_skills_mcp.atlas.settings import get_settings
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings
@@ -22,6 +23,7 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "settings.yaml").write_text("vexicon: false\n")
     monkeypatch.setenv("AGENT_SKILLS_DATA_DIR", str(tmp_path))
     get_settings.cache_clear()
+    get_sessionmaker.cache_clear()
     return tmp_path
 
 

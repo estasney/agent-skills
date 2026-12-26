@@ -80,7 +80,7 @@ The server makes the database file when there is none. The folder of the file mu
 
 ## The code
 
-Read [server.py](server.py) first. It makes the engine, and it adds the tools. `get_settings` in [settings.py](settings.py) reads the settings one time for the process.
+Read [server.py](server.py) first. It adds the tools. `get_settings` in [settings.py](settings.py) reads the settings one time for the process. `get_sessionmaker` in [sessions.py](sessions.py) makes the engine one time for the process. Neither one belongs to the MCP server, so a second server in the process uses the same ones.
 
 | Part | Holds |
 | --- | --- |
@@ -93,6 +93,7 @@ Read [server.py](server.py) first. It makes the engine, and it adds the tools. `
 | [queries/](queries) | the statements that these parts share |
 | [tables.py](tables.py) | the tables |
 | [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. |
+| [sessions.py](sessions.py) | the sessions of the process |
 | [deps.py](deps.py) | what a tool or a command receives |
 | [export.py](export.py) | the RDF graph and its command |
 | [migrations/](migrations) | the revisions that make the tables. Alembic writes each one. `alembic.ini` in the `server` folder says how. |
