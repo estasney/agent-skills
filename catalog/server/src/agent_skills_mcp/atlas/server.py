@@ -1,4 +1,3 @@
-from asyncio import Lock
 from collections.abc import AsyncGenerator
 
 from fastmcp import FastMCP
@@ -10,12 +9,12 @@ from agent_skills_mcp.atlas.settings import get_settings
 
 
 def build_atlas_server() -> FastMCP:
-    """Make what lives as long as the server: the engine with its sessions, and the lock."""
+    """Make what lives as long as the server: the engine with its sessions."""
 
     @lifespan
     async def run(server: object) -> AsyncGenerator[dict[str, object]]:
         engine = get_settings().get_engine()
-        yield {"sessionmaker": sessionmaker(engine), "lock": Lock()}
+        yield {"sessionmaker": sessionmaker(engine)}
         engine.dispose()
 
     mcp = FastMCP("data-atlas", lifespan=run)

@@ -1,7 +1,6 @@
 import asyncio
-from asyncio import Lock
-from collections.abc import AsyncGenerator, Callable, Generator, Sequence
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 
 from fastmcp.dependencies import Depends
 from fastmcp.exceptions import ToolError
@@ -19,18 +18,11 @@ GetSettingsDep = Depends(get_settings)
 # A tool takes its session from what the lifespan of `build_atlas_server` made.
 
 
-@asynccontextmanager
-async def open_tool_session() -> AsyncGenerator[Session]:
-    """
-    One session for the call. It closes without a commit, so a tool that writes commits.
-    The lock of the server is held for the call, so the tools run one after the other.
-    """
-    made = get_context().lifespan_context
-    lock: Lock = made["lock"]
-    make_session: sessionmaker[Session] = made["sessionmaker"]
-    async with lock:
-        with make_session() as session:
-            yield session
+@contextmanager
+def open_tool_session() -> Generator[Session]:
+    make_session: sessionmaker[Session] = get_context().lifespan_context["sessionmaker"]
+    with make_session() as session:
+        yield session
 
 
 ToolSessionDep = Depends(open_tool_session)
@@ -38,10 +30,7 @@ sent_entities = CallArgument("entities")
 
 
 def get_known_entities(entities: Sequence[EntityId] = sent_entities, session: Session = ToolSessionDep) -> list[Entity]:
-    """
-    The entity that each id in the `entities` argument of the call leads to after merges, in the order of the ids.
-    An id of no entity stops the call, so the code of the tool has only entities that exist.
-    """
+    """The entity that each sent id leads to after merges, in the order of the ids."""
     targets = dict(session.execute(select_merge_targets(entities)).all())
     if unknown := [each for each in entities if each not in targets]:
         raise ToolError(f"{', '.join(unknown)} is not an entity")
