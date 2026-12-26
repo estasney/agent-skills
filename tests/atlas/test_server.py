@@ -32,14 +32,14 @@ def test_the_atlas_group_serves_the_tools_with_their_prefix(data_dir: Path) -> N
 
     assert run(list_names()) == [
         "atlas_commit",
-        "atlas_count_ranges",
         "atlas_edit_entity",
         "atlas_get_entities",
         "atlas_get_mentions",
-        "atlas_lease_range",
         "atlas_list_inventory",
+        "atlas_list_ranges",
         "atlas_mark",
         "atlas_merge_entities",
+        "atlas_read_range",
         "atlas_resolve",
         "atlas_revise",
         "atlas_search_entities",
@@ -51,15 +51,15 @@ def test_the_atlas_group_serves_the_tools_with_their_prefix(data_dir: Path) -> N
 
 def test_the_database_path_starts_at_the_data_directory(data_dir: Path) -> None:
     """
-    Arrange: a data directory whose settings file names a relative database and a lease time.
+    Arrange: a data directory whose settings file names a relative database.
     Act: get the Data Atlas settings.
-    Assert: the database is in the data directory and the lease time is the one of the file.
+    Assert: the database is in the data directory.
     """
-    (data_dir / "settings.yaml").write_text("atlas_database: atlas/mine.sqlite3\natlas_lease_seconds: 30\n")
+    (data_dir / "settings.yaml").write_text("atlas_database: atlas/mine.sqlite3\n")
 
     settings = get_settings()
 
-    assert (settings.database, settings.lease_seconds) == (data_dir / "atlas" / "mine.sqlite3", 30)
+    assert settings.database == data_dir / "atlas" / "mine.sqlite3"
 
 
 def test_a_database_of_an_unknown_version_stops_the_server(data_dir: Path, atlas: Atlas) -> None:
@@ -73,7 +73,7 @@ def test_a_database_of_an_unknown_version_stops_the_server(data_dir: Path, atlas
         database.execute("INSERT INTO alembic_version VALUES ('e816790ad858')")
 
     with pytest.raises(Exception, match="e816790ad858"):
-        atlas("count_ranges")
+        atlas("list_ranges")
 
 
 def test_the_graph_has_the_entities_their_names_and_their_mentions(

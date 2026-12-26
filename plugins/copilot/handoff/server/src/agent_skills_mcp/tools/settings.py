@@ -39,7 +39,6 @@ async def update_settings(
     vexicon: bool | None = None,
     atlas_database: str | None = None,
     atlas_range_max: int | None = None,
-    atlas_lease_seconds: int | None = None,
     settings: ServerSettings = GetServerSettingsDep,
 ) -> ToolResult:
     """Change the user's agent-skills settings. Only the settings you pass change. Use only when the user asks."""
@@ -52,7 +51,6 @@ async def update_settings(
             "vexicon": vexicon,
             "atlas_database": atlas_database,
             "atlas_range_max": atlas_range_max,
-            "atlas_lease_seconds": atlas_lease_seconds,
         }.items()
         if value is not None
     }

@@ -5,7 +5,7 @@ Data Atlas reads your files and stores what they name. Give an agent a folder. I
 ## How it works
 
 1. A survey adds the files at a location to the inventory. It cuts each text file into ranges.
-2. An agent leases a range and marks each name in its text.
+2. An agent marks each name in the text of a range.
 3. The agent matches each name to an entity. It creates an entity when none fits.
 4. Search and lookup answer from what was recorded.
 
@@ -24,11 +24,11 @@ The next survey of a location brings the inventory in line with the disk.
 - A file that is gone or ignored keeps its records. Its ranges leave the work.
 - A file that the server cannot open is named in `unopened`. It is not in the inventory until a survey can read it.
 
-## Ranges and leases
+## Ranges
 
 A range is a part of the text of one file, stored in the database. It ends at its last line end within the size limit. A line longer than the limit is cut at the limit.
 
-A range has three stages: `mark`, `resolve` and `done`. An agent leases a range before it writes to it. Each successful call on the range renews the lease. When a lease ends, the next agent continues the stage with the marks and the decisions that are there.
+A range has three stages: `mark`, `resolve` and `done`. The server does not hand ranges to agents. `atlas_list_ranges` gives the ranges with work, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its decisions.
 
 A mark is a text directive in the form `text=[prefix-,]start[,end][,-suffix]`. It must match exactly one place in the range. All marks of one name in a range are one item, and one decision covers the item.
 
@@ -75,7 +75,6 @@ The server reads the settings one time, when it starts. Restart the server after
 | --- | --- | --- |
 | `atlas_database` | the database file. A relative path starts at the data directory. | `data-atlas.sqlite3` |
 | `atlas_range_max` | the most code points in a range | 20000 |
-| `atlas_lease_seconds` | the lease time | 600 |
 
 The server makes the database file when there is none. The folder of the file must exist. A database of an older version is brought to this version at the start. The server does not start with a database that it cannot bring to this version.
 
@@ -88,7 +87,7 @@ Read [server.py](server.py) first. It makes the engine, and it adds the tools. `
 | [tools.py](tools.py) | the tools. Each one opens a transaction and calls one function. |
 | [models.py](models.py) | what a tool takes and gives |
 | [inventory.py](inventory.py) | the survey and the reasons |
-| [extraction.py](extraction.py) | the leases, the marks and the decisions |
+| [extraction.py](extraction.py) | the marks and the decisions |
 | [directives.py](directives.py) | the text directive and the places it matches |
 | [entities.py](entities.py) | search, merge and edit |
 | [queries/](queries) | the statements that these parts share |

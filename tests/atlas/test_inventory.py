@@ -110,7 +110,7 @@ def test_a_second_survey_of_an_unchanged_folder_changes_nothing(atlas: Atlas, fo
     survey = atlas("list_inventory", location=str(folder))
 
     assert survey["untagged"] == []
-    assert atlas("count_ranges") == {"to_mark": 1, "to_resolve": 0, "held": 0, "done": 0}
+    assert atlas("list_ranges") == {"to_mark": ["R1"], "to_resolve": [], "done": 0}
 
 
 def test_a_changed_file_gets_new_ranges_and_keeps_its_mentions(
@@ -125,8 +125,8 @@ def test_a_changed_file_gets_new_ranges_and_keeps_its_mentions(
 
     atlas("list_inventory", location=str(folder))
 
-    assert atlas("count_ranges") == {"to_mark": 1, "to_resolve": 0, "held": 0, "done": 0}
-    assert atlas("lease_range")["text"] == "A new text about invoices.\n"
+    assert atlas("list_ranges") == {"to_mark": ["R2"], "to_resolve": [], "done": 0}
+    assert atlas("read_range", range="R2")["text"] == "A new text about invoices.\n"
     assert len(atlas("get_mentions", entities=[finished["orders"]])["result"]) == 1
 
 
@@ -144,14 +144,14 @@ def test_a_file_back_at_an_earlier_content_gets_no_new_ranges(
 
     atlas("list_inventory", location=str(folder))
 
-    assert atlas("count_ranges") == {"to_mark": 0, "to_resolve": 0, "held": 0, "done": 1}
+    assert atlas("list_ranges") == {"to_mark": [], "to_resolve": [], "done": 1}
 
 
 def test_a_file_that_is_gone_leaves_the_work_and_keeps_its_records(atlas: Atlas, folder: Path) -> None:
     """
     Arrange: a surveyed folder with one file.
     Act: delete the file and survey again.
-    Assert: the file is not listed, no range waits, and search still finds the file.
+    Assert: the file is not listed, no range waits, its range cannot be read, and search still finds the file.
     """
     atlas("list_inventory", location=str(folder))
     (folder / "docs" / "orders.md").unlink()
@@ -159,7 +159,9 @@ def test_a_file_that_is_gone_leaves_the_work_and_keeps_its_records(atlas: Atlas,
     survey = atlas("list_inventory", location=str(folder))
 
     assert survey["untagged"] == []
-    assert atlas("lease_range") == {"nothing_left": True}
+    assert atlas("list_ranges") == {"to_mark": [], "to_resolve": [], "done": 0}
+    with pytest.raises(ToolError, match="R1 is not a range"):
+        atlas("read_range", range="R1")
     assert [hit["label"] for hit in atlas("search_entities", search="orders.md")["result"]] == [
         str(folder / "docs/orders.md")
     ]

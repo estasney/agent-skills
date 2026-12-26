@@ -160,7 +160,7 @@ class File(Base):
 
 
 class Range(Base):
-    """A part of the text of one content of a file. An agent leases it, marks its names and resolves them."""
+    """A part of the text of one content of a file. An agent marks its names and resolves them."""
 
     __tablename__ = "range"
     __table_args__ = (Index("range_file", "file_id", "hash"),)
@@ -172,7 +172,6 @@ class Range(Base):
     line: Mapped[int] = mapped_column()
     text: Mapped[str] = mapped_column()
     stage: Mapped[Stage] = mapped_column(default=Stage.mark)
-    held_until: Mapped[int | None] = mapped_column()
 
     file: Mapped[File] = relationship(back_populates="ranges")
     items: Mapped[dict[str, Item]] = relationship(

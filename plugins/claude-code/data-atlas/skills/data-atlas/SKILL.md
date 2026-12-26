@@ -1,7 +1,7 @@
 ---
 name: data-atlas
 description: Extract RDF data from documents into Data Atlas. Use when the user asks to survey a folder or repository for Data Atlas or to find which things its files mention.
-allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_inventory, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_tag_inventory, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_lease_range, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_mark, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_resolve, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_commit, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_revise, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_count_ranges, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_merge_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_edit_entity
+allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_inventory, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_tag_inventory, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_ranges, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_read_range, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_mark, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_resolve, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_commit, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_revise, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_merge_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_edit_entity
 ---
 
 ## Survey
@@ -12,19 +12,23 @@ allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_invent
 
 ## Workers
 
-You may start `data-atlas:atlas-worker` subagents with the Agent tool. Each one marks and resolves names until no range is left. Its final line counts what it did.
+You may start `data-atlas:atlas-worker` subagents with the Agent tool. Each one marks and resolves the names in the ranges that you give it. Its final line counts what it did.
 
-Call `atlas_count_ranges` before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
+Call `atlas_list_ranges` before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
+
+Give each worker its ranges as R ids in the message that starts it. You decide how many ranges a worker gets. Give each range to one worker only.
 
 Tell the person what failed when a worker cannot start or ends with an error. Do the same when it ends without its line of counts. Use one line for each worker. Then continue.
 
-Call `atlas_count_ranges` again after the workers end. Tell the person how much work is left. A later run picks up the work that a worker leaves behind.
+Call `atlas_list_ranges` again after the workers end. Tell the person how much work is left. Give the ranges that a worker left behind to a new worker.
 
 ## Mark and resolve names
 
-Repeat these steps until the reply of `atlas_lease_range` says `nothing_left`. Then stop.
+Without workers, your ranges are the ones that `atlas_list_ranges` lists.
 
-1. Lease a range with `atlas_lease_range`. When its stage is `resolve`, go to step 4.
+Do these steps for each range that you have. Then stop.
+
+1. Read the range with `atlas_read_range`. When its stage is `resolve`, go to step 4. When its stage is `done`, take your next range.
 2. Mark each occurrence of each name in the text with `atlas_mark`. A name is a word or phrase that names one thing. A table name is one example and a business term is another. Send each directive in `unmatched` again in a form that matches one place.
 3. Close the mark stage with `atlas_commit`.
 4. Decide each item with `atlas_resolve`.
@@ -32,9 +36,7 @@ Repeat these steps until the reply of `atlas_lease_range` says `nothing_left`. T
    - Create when no candidate is that thing. Write a description that tells it apart from others with the same name.
    - Decide with the evidence you have and ask no one. A wrong match can be corrected later.
 5. Close the resolve stage with `atlas_commit`. When the reply lists `undecided`, go to step 4 for those items.
-6. Go to step 1.
-
-Go to step 1 when a reply says `lease_ended`.
+6. Go to step 1 with your next range.
 
 Correct what you find wrong.
 

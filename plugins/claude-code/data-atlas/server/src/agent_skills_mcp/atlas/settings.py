@@ -25,7 +25,6 @@ class Settings(BaseModel):
 
     database: Path
     range_max: PositiveInt
-    lease_seconds: PositiveInt
     candidate_limit: PositiveInt = 10
     similarity: float = Field(default=0.5, gt=0, le=1)
     rdf_base: str = "urn:data-atlas:"
@@ -54,5 +53,4 @@ def get_settings() -> Settings:
     return Settings(
         database=server.data_dir / Path(user.atlas_database).expanduser(),
         range_max=user.atlas_range_max,
-        lease_seconds=user.atlas_lease_seconds,
     )

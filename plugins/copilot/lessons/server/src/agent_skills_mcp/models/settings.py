@@ -39,12 +39,6 @@ class UserSettings(Model):
         description="Most code points of file text in one Data Atlas range. A content already cut into ranges "
         "keeps them. Takes effect on restart.",
     )
-    atlas_lease_seconds: PositiveInt = Field(
-        default=600,
-        title="Atlas lease time",
-        description="Seconds that a Data Atlas range stays held after each successful call on it. "
-        "Takes effect on restart.",
-    )
 
 
 class VexiconPaths(Model):

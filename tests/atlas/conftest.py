@@ -68,23 +68,24 @@ def folder(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def leased(atlas: Atlas, folder: Path) -> str:
+def range_id(atlas: Atlas, folder: Path) -> str:
     """The R id of the one range of the folder, at the mark stage."""
     atlas("list_inventory", location=str(folder))
-    return str(atlas("lease_range")["range"])
+    (only,) = atlas("list_ranges")["to_mark"]
+    return str(only)
 
 
 @pytest.fixture
-def finished(atlas: Atlas, leased: str) -> dict[str, str]:
+def finished(atlas: Atlas, range_id: str) -> dict[str, str]:
     """The Q id of each name of the one range, which is done. Every name is an entity of its own."""
     names = ["customer_account", "SalesOrderHeader", "customer%20account", "has%20-,orders"]
-    marked = atlas("mark", range=leased, directives=[f"text={name}" for name in names])
-    atlas("commit", range=leased)
+    marked = atlas("mark", range=range_id, directives=[f"text={name}" for name in names])
+    atlas("commit", range=range_id)
     decisions = [
         {"item": item["id"], "label": item["quotes"][0], "description": f"the {item['quotes'][0]} of the shop"}
         for item in marked["items"]
     ]
-    resolved = atlas("resolve", range=leased, decisions=decisions)
-    atlas("commit", range=leased)
+    resolved = atlas("resolve", range=range_id, decisions=decisions)
+    atlas("commit", range=range_id)
     entities = {str(decided["item"]): str(decided["entity"]) for decided in resolved["decided"]}
     return {str(item["quotes"][0]): entities[str(item["id"])] for item in marked["items"]}

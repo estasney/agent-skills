@@ -4,7 +4,7 @@ from pydantic import Field
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
-from agent_skills_mcp.atlas.deps import GetSettingsDep, KnownEntitiesDep, ToolSessionDep
+from agent_skills_mcp.atlas.deps import GetSettingsDep, KnownEntitiesDep, KnownRangeDep, ToolSessionDep
 from agent_skills_mcp.atlas.directives import Directive
 from agent_skills_mcp.atlas.entities import (
     change_entity,
@@ -14,9 +14,9 @@ from agent_skills_mcp.atlas.entities import (
 )
 from agent_skills_mcp.atlas.extraction import (
     commit_range_stage,
-    count_ranges_by_state,
-    lease_next_range,
+    list_ranges_by_stage,
     mark_names,
+    read_range_work,
     resolve_items,
     revise_done_items,
 )
@@ -62,27 +62,35 @@ def tag_inventory(
     return checked
 
 
-def lease_range(
+def list_ranges(
+    session: Session = ToolSessionDep,
+) -> models.RangesListed:
+    """
+    List the ranges of the listed files that have work.
+    The reply has the R ids that wait for marks in `to_mark` and the R ids that wait for decisions in `to_resolve`.
+    It has the number of ranges that are done.
+    """
+    return list_ranges_by_stage(session)
+
+
+def read_range(
+    range: models.ListedRangeId,
+    known: tables.Range = KnownRangeDep,
     settings: Settings = GetSettingsDep,
     session: Session = ToolSessionDep,
-) -> models.LeasedRange | models.NothingLeft:
+) -> models.RangeWork:
     """
-    Lease the next range of text that needs work.
-    The reply has the R id of the range and its stage.
+    Read one range of text and its work.
+    The reply has the stage of the range.
     It also has the absolute path of the file, the line where the range starts, and the text.
     The text is the one that the last survey read.
     The items are the ones that have no decision yet.
-    The lease is the permission to write to the range.
-    Each successful call on the range renews the lease.
-    The reply says `nothing_left` when no range is left.
     """
-    leased = lease_next_range(session, settings)
-    session.commit()
-    return leased
+    return read_range_work(session, settings, known)
 
 
 def mark(
-    range: models.LeasedRangeId,
+    range: models.ListedRangeId,
     directives: Annotated[
         list[Directive],
         Field(
@@ -96,42 +104,40 @@ def mark(
             "That white space goes in the prefix or the suffix.",
         ),
     ],
+    known: tables.Range = KnownRangeDep,
     settings: Settings = GetSettingsDep,
     session: Session = ToolSessionDep,
-) -> models.NamesMarked | models.LeaseEnded:
+) -> models.NamesMarked:
     """
-    Mark names in the text of a leased range.
+    Mark names in the text of a range at the mark stage.
     The reply has one M item per name with its quotes and its candidate entities.
     It names in `unmatched` each directive that matches no place or more than one place, and marks the others.
     Call it again to mark more names.
-    The reply says `lease_ended` when the lease ended, and then nothing is marked.
+    A mark that the range already has stays as it is.
     """
-    marked = mark_names(session, settings, range, directives)
+    marked = mark_names(session, settings, known, directives)
     session.commit()
     return marked
 
 
 def commit(
-    range: models.LeasedRangeId,
-    settings: Settings = GetSettingsDep,
+    range: models.ListedRangeId,
+    known: tables.Range = KnownRangeDep,
     session: Session = ToolSessionDep,
-) -> models.StageCommitted | models.ItemsUndecided | models.LeaseEnded:
+) -> models.StageCommitted | models.ItemsUndecided:
     """
     Close the current stage of a range.
     At the mark stage its marks become the items to resolve.
     At the resolve stage the range is done.
     At the resolve stage the reply lists in `undecided` each item with no decision, and then nothing changes.
-    When a lease ends before the commit, the next lease continues that stage.
-    The entities and mentions already stored stay.
-    The reply says `lease_ended` when the lease ended, and then nothing changes.
     """
-    committed = commit_range_stage(session, settings, range)
+    committed = commit_range_stage(known)
     session.commit()
     return committed
 
 
 def resolve(
-    range: models.LeasedRangeId,
+    range: models.ListedRangeId,
     decisions: Annotated[
         list[models.Decision],
         Field(
@@ -141,18 +147,17 @@ def resolve(
             "A decision with `label` and `description` creates an entity.",
         ),
     ],
-    settings: Settings = GetSettingsDep,
+    known: tables.Range = KnownRangeDep,
     session: Session = ToolSessionDep,
-) -> models.ItemsResolved | models.LeaseEnded:
+) -> models.ItemsResolved:
     """
-    Decide which entity each item of a range is.
+    Decide which entity each item of a range at the resolve stage is.
     A create whose label and description equal those of an entity matches that entity.
     A match on a merged id matches the entity it was merged into.
     The reply lists the items that are still undecided.
     Call it again to decide more items or to change a decision.
-    The reply says `lease_ended` when the lease ended, and then nothing is decided.
     """
-    resolved = resolve_items(session, settings, range, decisions)
+    resolved = resolve_items(session, known, decisions)
     session.commit()
     return resolved
 
@@ -165,21 +170,10 @@ def revise(
 ) -> models.Results[models.ItemDecided]:
     """
     Change the decision on an item of a finished range.
-    It needs no lease.
     """
     decided = revise_done_items(session, decisions)
     session.commit()
     return models.Results(result=decided)
-
-
-def count_ranges(
-    session: Session = ToolSessionDep,
-) -> models.RangeCounts:
-    """
-    Count the ranges of the listed files in each state.
-    A range is held while an agent has its lease.
-    """
-    return count_ranges_by_state(session)
 
 
 def search_entities(

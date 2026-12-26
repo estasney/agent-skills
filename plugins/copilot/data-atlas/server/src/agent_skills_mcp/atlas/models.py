@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, GetCoreSchemaHandler, StringConstraints
 from pydantic_core import CoreSchema, core_schema
@@ -32,7 +32,7 @@ starts_with_r = StartsWithLetter("R")
 EntityId = Annotated[str, starts_with_q]
 ItemId = Annotated[str, starts_with_m]
 RangeId = Annotated[str, starts_with_r]
-LeasedRangeId = Annotated[RangeId, Field(description="an R id that lease_range returned")]
+ListedRangeId = Annotated[RangeId, Field(description="an R id that list_ranges listed")]
 
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 FolderLocation = Annotated[
@@ -86,21 +86,13 @@ class ItemWithCandidates(ClosedModel):
     candidates: list[Candidate]
 
 
-class LeasedRange(ClosedModel):
+class RangeWork(ClosedModel):
     range: RangeId
     stage: Stage
     path: str
     line: int
     text: str
     items: list[ItemWithCandidates]
-
-
-class NothingLeft(ClosedModel):
-    nothing_left: Literal[True] = True
-
-
-class LeaseEnded(ClosedModel):
-    lease_ended: Literal[True] = True
 
 
 class UnmatchedDirective(ClosedModel):
@@ -146,11 +138,10 @@ class ItemsUndecided(ClosedModel):
     undecided: list[ItemId]
 
 
-class RangeCounts(ClosedModel):
-    to_mark: int = 0
-    to_resolve: int = 0
-    held: int = 0
-    done: int = 0
+class RangesListed(ClosedModel):
+    to_mark: list[RangeId]
+    to_resolve: list[RangeId]
+    done: int
 
 
 class FoundEntity(ClosedModel):

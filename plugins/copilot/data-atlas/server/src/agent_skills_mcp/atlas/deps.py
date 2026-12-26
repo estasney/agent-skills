@@ -8,10 +8,10 @@ from fastmcp.server.dependencies import get_context
 from sqlalchemy.orm import Session, sessionmaker
 from uncalled_for import CallArgument, without_dependencies
 
-from agent_skills_mcp.atlas.models import EntityId
+from agent_skills_mcp.atlas.models import EntityId, RangeId
 from agent_skills_mcp.atlas.queries.entities import select_merge_targets
 from agent_skills_mcp.atlas.settings import Settings, get_settings
-from agent_skills_mcp.atlas.tables import Entity
+from agent_skills_mcp.atlas.tables import Entity, Range
 
 GetSettingsDep = Depends(get_settings)
 
@@ -38,6 +38,19 @@ def get_known_entities(entities: Sequence[EntityId] = sent_entities, session: Se
 
 
 KnownEntitiesDep = Depends(get_known_entities)
+sent_range = CallArgument("range")
+
+
+def get_known_range(sent: RangeId = sent_range, session: Session = ToolSessionDep) -> Range:
+    """The range of the sent id. It is part of the work of the last survey."""
+    match session.get(Range, sent):
+        case Range(is_current=True) as known:
+            return known
+        case _:
+            raise ToolError(f"{sent} is not a range of the inventory")
+
+
+KnownRangeDep = Depends(get_known_range)
 
 # A command has no server, so it opens its own session.
 
