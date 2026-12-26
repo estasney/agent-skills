@@ -1,4 +1,5 @@
 import asyncio
+from asyncio import Lock
 from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
 
@@ -11,22 +12,24 @@ from agent_skills_mcp.atlas.settings import Settings, get_settings
 
 GetSettingsDep = Depends(get_settings)
 
-# A tool that reads or writes the database takes what the lifespan of `build_atlas_server` made.
-
-
-def get_sessionmaker() -> sessionmaker[Session]:
-    return get_context().lifespan_context["sessionmaker"]
+# A tool takes its session from what the lifespan of `build_atlas_server` made.
 
 
 @asynccontextmanager
-async def borrow_write_sessionmaker() -> AsyncGenerator[sessionmaker[Session]]:
-    """Hold the write lock of the server for the call, so the tools that write run one after the other."""
-    async with get_context().lifespan_context["write_lock"]:
-        yield get_sessionmaker()
+async def open_tool_session() -> AsyncGenerator[Session]:
+    """
+    One session for the call. It closes without a commit, so a tool that writes commits.
+    The lock of the server is held for the call, so the tools run one after the other.
+    """
+    made = get_context().lifespan_context
+    lock: Lock = made["lock"]
+    make_session: sessionmaker[Session] = made["sessionmaker"]
+    async with lock:
+        with make_session() as session:
+            yield session
 
 
-GetSessionmakerDep = Depends(get_sessionmaker)
-GetWriteSessionmakerDep = Depends(borrow_write_sessionmaker)
+ToolSessionDep = Depends(open_tool_session)
 
 # A command has no server, so it opens its own session.
 

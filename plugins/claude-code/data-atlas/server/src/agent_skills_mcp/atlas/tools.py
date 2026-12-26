@@ -1,10 +1,10 @@
 from typing import Annotated
 
 from pydantic import Field
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models
-from agent_skills_mcp.atlas.deps import GetSessionmakerDep, GetSettingsDep, GetWriteSessionmakerDep
+from agent_skills_mcp.atlas.deps import GetSettingsDep, ToolSessionDep
 from agent_skills_mcp.atlas.directives import Directive
 from agent_skills_mcp.atlas.entities import (
     change_entity,
@@ -32,7 +32,7 @@ SentEntities = Annotated[
 def list_inventory(
     location: models.FolderLocation,
     settings: Settings = GetSettingsDep,
-    sessions: sessionmaker[Session] = GetWriteSessionmakerDep,
+    session: Session = ToolSessionDep,
 ) -> models.InventorySurvey:
     """
     Add the files at a location to the inventory.
@@ -43,27 +43,29 @@ def list_inventory(
     The reply names in `unopened` each file that this server cannot open.
     Open the file or put it in `.gitignore`, then call it again.
     """
-    with sessions.begin() as session:
-        return survey_location(session, settings, location)
+    survey = survey_location(session, settings, location)
+    session.commit()
+    return survey
 
 
 def tag_inventory(
     location: Annotated[models.FolderLocation, Field(description="a location that list_inventory has surveyed")],
     tags: Annotated[list[models.FileTag], Field(min_length=1, description="one tag per entry")],
-    sessions: sessionmaker[Session] = GetWriteSessionmakerDep,
+    session: Session = ToolSessionDep,
 ) -> models.TagsChecked:
     """
     Give inventory entries their reasons.
     The reply lists in `untagged` the entries that still need a reason.
     It names in `unknown` each entry that the last survey of this location did not list.
     """
-    with sessions.begin() as session:
-        return tag_files(session, location, tags)
+    checked = tag_files(session, location, tags)
+    session.commit()
+    return checked
 
 
 def lease_range(
     settings: Settings = GetSettingsDep,
-    sessions: sessionmaker[Session] = GetWriteSessionmakerDep,
+    session: Session = ToolSessionDep,
 ) -> models.LeasedRange | models.NothingLeft:
     """
     Lease the next range of text that needs work.
@@ -75,8 +77,9 @@ def lease_range(
     Each successful call on the range renews the lease.
     The reply says `nothing_left` when no range is left.
     """
-    with sessions.begin() as session:
-        return lease_next_range(session, settings)
+    leased = lease_next_range(session, settings)
+    session.commit()
+    return leased
 
 
 def mark(
@@ -95,7 +98,7 @@ def mark(
         ),
     ],
     settings: Settings = GetSettingsDep,
-    sessions: sessionmaker[Session] = GetWriteSessionmakerDep,
+    session: Session = ToolSessionDep,
 ) -> models.NamesMarked | models.LeaseEnded:
     """
     Mark names in the text of a leased range.
@@ -104,14 +107,15 @@ def mark(
     Call it again to mark more names.
     The reply says `lease_ended` when the lease ended, and then nothing is marked.
     """
-    with sessions.begin() as session:
-        return mark_names(session, settings, range, directives)
+    marked = mark_names(session, settings, range, directives)
+    session.commit()
+    return marked
 
 
 def commit(
     range: models.LeasedRangeId,
     settings: Settings = GetSettingsDep,
-    sessions: sessionmaker[Session] = GetWriteSessionmakerDep,
+    session: Session = ToolSessionDep,
 ) -> models.StageCommitted | models.ItemsUndecided | models.LeaseEnded:
     """
     Close the current stage of a range.
@@ -122,8 +126,9 @@ def commit(
     The entities and mentions already stored stay.
     The reply says `lease_ended` when the lease ended, and then nothing changes.
     """
-    with sessions.begin() as session:
-        return commit_range_stage(session, settings, range)
+    committed = commit_range_stage(session, settings, range)
+    session.commit()
+    return committed
 
 
 def resolve(
@@ -138,7 +143,7 @@ def resolve(
         ),
     ],
     settings: Settings = GetSettingsDep,
-    sessions: sessionmaker[Session] = GetWriteSessionmakerDep,
+    session: Session = ToolSessionDep,
 ) -> models.ItemsResolved | models.LeaseEnded:
     """
     Decide which entity each item of a range is.
@@ -148,39 +153,40 @@ def resolve(
     Call it again to decide more items or to change a decision.
     The reply says `lease_ended` when the lease ended, and then nothing is decided.
     """
-    with sessions.begin() as session:
-        return resolve_items(session, settings, range, decisions)
+    resolved = resolve_items(session, settings, range, decisions)
+    session.commit()
+    return resolved
 
 
 def revise(
     decisions: Annotated[
         list[models.Decision], Field(min_length=1, description="decisions on items of finished ranges")
     ],
-    sessions: sessionmaker[Session] = GetWriteSessionmakerDep,
+    session: Session = ToolSessionDep,
 ) -> models.Results[models.ItemDecided]:
     """
     Change the decision on an item of a finished range.
     It needs no lease.
     """
-    with sessions.begin() as session:
-        return models.Results(result=revise_done_items(session, decisions))
+    decided = revise_done_items(session, decisions)
+    session.commit()
+    return models.Results(result=decided)
 
 
 def count_ranges(
-    sessions: sessionmaker[Session] = GetSessionmakerDep,
+    session: Session = ToolSessionDep,
 ) -> models.RangeCounts:
     """
     Count the ranges of the listed files in each state.
     A range is held while an agent has its lease.
     """
-    with sessions.begin() as session:
-        return count_ranges_by_state(session)
+    return count_ranges_by_state(session)
 
 
 def search_entities(
     search: Annotated[models.NonEmptyText, Field(description="the name to look for")],
     settings: Settings = GetSettingsDep,
-    sessions: sessionmaker[Session] = GetSessionmakerDep,
+    session: Session = ToolSessionDep,
 ) -> models.Results[models.SearchHit]:
     """
     Find entities by name.
@@ -190,25 +196,23 @@ def search_entities(
     Case and extra white space do not count.
     Any other search returns similar names.
     """
-    with sessions.begin() as session:
-        return models.Results(result=search_entities_by_name(session, settings, search))
+    return models.Results(result=search_entities_by_name(session, settings, search))
 
 
 def get_entities(
     entities: SentEntities,
-    sessions: sessionmaker[Session] = GetSessionmakerDep,
+    session: Session = ToolSessionDep,
 ) -> models.Results[models.FoundEntity]:
     """
     Return the label, the description and the aliases of each entity.
     A merged id returns the entity it was merged into.
     """
-    with sessions.begin() as session:
-        return models.Results(result=read_entities(session, entities))
+    return models.Results(result=read_entities(session, entities))
 
 
 def get_mentions(
     entities: SentEntities,
-    sessions: sessionmaker[Session] = GetSessionmakerDep,
+    session: Session = ToolSessionDep,
 ) -> models.Results[models.EntityMention]:
     """
     List each place where the entities are mentioned.
@@ -216,13 +220,12 @@ def get_mentions(
     Its item is the id that revise takes.
     A merged id returns the mentions of the entity it was merged into.
     """
-    with sessions.begin() as session:
-        return models.Results(result=read_entity_mentions(session, entities))
+    return models.Results(result=read_entity_mentions(session, entities))
 
 
 def merge_entities(
     entities: Annotated[list[models.EntityId], Field(min_length=2, description="ids of different entities")],
-    sessions: sessionmaker[Session] = GetWriteSessionmakerDep,
+    session: Session = ToolSessionDep,
 ) -> models.FoundEntity:
     """
     Merge entities that are the same thing.
@@ -230,18 +233,20 @@ def merge_entities(
     The kept entity gets the mentions and the aliases of the others.
     A file in the inventory cannot be merged.
     """
-    with sessions.begin() as session:
-        return merge_entities_into_lowest_id(session, entities)
+    kept = merge_entities_into_lowest_id(session, entities)
+    session.commit()
+    return kept
 
 
 def edit_entity(
     entity: Annotated[models.EntityId, Field(description="the id of the entity to edit")],
     change: Annotated[models.Change, Field(description="a new label, a new description, or aliases to add")],
-    sessions: sessionmaker[Session] = GetWriteSessionmakerDep,
+    session: Session = ToolSessionDep,
 ) -> models.FoundEntity:
     """
     Change the label or the description of an entity, or add aliases.
     A file in the inventory takes new aliases only.
     """
-    with sessions.begin() as session:
-        return change_entity(session, entity, change)
+    edited = change_entity(session, entity, change)
+    session.commit()
+    return edited
