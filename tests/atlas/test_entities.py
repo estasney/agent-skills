@@ -54,17 +54,15 @@ def test_a_search_for_an_unlike_name_returns_nothing(atlas: Atlas, finished: dic
     assert atlas("search_entities", search="zebra")["result"] == []
 
 
-def test_search_finds_a_file_by_its_name(atlas: Atlas, folder: Path) -> None:
+def test_a_file_is_not_an_entity(atlas: Atlas, folder: Path) -> None:
     """
     Arrange: a surveyed folder.
     Act: search for the name of its file.
-    Assert: the result is the file with its path as the label.
+    Assert: the search finds no entity.
     """
     atlas("list_inventory", location=str(folder))
 
-    [hit] = atlas("search_entities", search="orders.md")["result"]
-
-    assert (hit["label"], hit["description"]) == (str(folder / "docs" / "orders.md"), "file in the inventory")
+    assert atlas("search_entities", search="orders.md")["result"] == []
 
 
 def test_mentions_have_the_file_the_line_and_the_quote(atlas: Atlas, folder: Path, finished: dict[str, str]) -> None:
@@ -134,16 +132,63 @@ def test_a_second_merge_and_a_merge_of_a_merged_entity_lead_to_the_kept_one(
     assert atlas("get_entities", entities=list(finished.values()))["result"] == [merged] * 4
 
 
-def test_a_file_cannot_be_merged(atlas: Atlas, finished: dict[str, str]) -> None:
+def test_a_linked_file_is_part_of_the_details_of_its_entity(
+    atlas: Atlas, folder: Path, finished: dict[str, str]
+) -> None:
     """
-    Arrange: a file in the inventory and an entity.
-    Act: merge them.
-    Assert: the call fails and names the file.
+    Arrange: a file in the inventory with a reason, and an entity.
+    Act: link the file to the entity, then get the entity.
+    Assert: both replies have the file with its path and its reason.
     """
-    [file] = atlas("search_entities", search="orders.md")["result"]
+    path = str(folder / "docs" / "orders.md")
+    atlas("tag_inventory", location=str(folder), tags=[{"entry": "docs/orders.md", "reason": "doc"}])
 
-    with pytest.raises(ToolError, match=r"orders\.md is a file"):
-        atlas("merge_entities", entities=[file["id"], finished["orders"]])
+    edited = atlas("edit_entity", entity=finished["orders"], change={"files": [path]})
+
+    [found] = atlas("get_entities", entities=[finished["orders"]])["result"]
+    assert edited["files"] == found["files"] == [{"path": path, "reason": "doc"}]
+
+
+def test_a_link_to_another_entity_moves_the_file(atlas: Atlas, folder: Path, finished: dict[str, str]) -> None:
+    """
+    Arrange: a file linked to one entity.
+    Act: link it to another entity.
+    Assert: the other entity has the file and the first one has none.
+    """
+    path = str(folder / "docs" / "orders.md")
+    atlas("edit_entity", entity=finished["orders"], change={"files": [path]})
+
+    moved = atlas("edit_entity", entity=finished["SalesOrderHeader"], change={"files": [path]})
+
+    [first] = atlas("get_entities", entities=[finished["orders"]])["result"]
+    assert ([file["path"] for file in moved["files"]], first["files"]) == ([path], [])
+
+
+def test_a_merge_moves_the_linked_files_to_the_kept_entity(
+    atlas: Atlas, folder: Path, finished: dict[str, str]
+) -> None:
+    """
+    Arrange: a file linked to the entity with the higher id of two.
+    Act: merge the two entities.
+    Assert: the kept entity has the file.
+    """
+    path = str(folder / "docs" / "orders.md")
+    lower, higher = sorted((finished["customer_account"], finished["customer account"]), key=lambda each: int(each[1:]))
+    atlas("edit_entity", entity=higher, change={"files": [path]})
+
+    kept = atlas("merge_entities", entities=[lower, higher])
+
+    assert (kept["id"], [file["path"] for file in kept["files"]]) == (lower, [path])
+
+
+def test_a_link_to_a_path_outside_the_inventory_fails(atlas: Atlas, folder: Path, finished: dict[str, str]) -> None:
+    """
+    Arrange: an entity, and a path that the inventory does not have.
+    Act: link the path to the entity.
+    Assert: the call fails and names the path.
+    """
+    with pytest.raises(ToolError, match=r"missing\.md is not a file in the inventory"):
+        atlas("edit_entity", entity=finished["orders"], change={"files": [str(folder / "missing.md")]})
 
 
 def test_a_new_label_keeps_the_old_one_as_an_alias(atlas: Atlas, finished: dict[str, str]) -> None:
@@ -182,22 +227,6 @@ def test_an_edit_with_two_changes_or_none_is_refused(atlas: Atlas, finished: dic
     for change in changes:
         with pytest.raises(ToolError, match="change"):
             atlas("edit_entity", entity=finished["orders"], change=change)
-
-
-def test_a_file_takes_aliases_only(atlas: Atlas, folder: Path) -> None:
-    """
-    Arrange: a file in the inventory.
-    Act: give it a label, then an alias.
-    Assert: the label is refused and the alias is added.
-    """
-    atlas("list_inventory", location=str(folder))
-    [file] = atlas("search_entities", search="orders.md")["result"]
-
-    with pytest.raises(ToolError, match="takes aliases only"):
-        atlas("edit_entity", entity=file["id"], change={"label": "the orders document"})
-    edited = atlas("edit_entity", entity=file["id"], change={"aliases": ["the orders document"]})
-
-    assert edited["aliases"] == ["orders.md", "the orders document"]
 
 
 def test_two_entities_cannot_have_the_same_label_and_description(atlas: Atlas, finished: dict[str, str]) -> None:

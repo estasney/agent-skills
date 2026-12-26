@@ -1,8 +1,8 @@
 """create tables
 
-Revision ID: 4eec8744a4ea
+Revision ID: a6694211158b
 Revises:
-Create Date: 2026-12-26 19:16:34.618595
+Create Date: 2026-12-26 23:24:48.391742
 
 """
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "4eec8744a4ea"
+revision: str = "a6694211158b"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -36,7 +36,7 @@ def upgrade() -> None:
     )
     op.create_table(
         "file",
-        sa.Column("entity_id", sa.Integer(), nullable=False),
+        sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("path", sa.String(), nullable=False),
         sa.Column("hash", sa.String(), nullable=False),
         sa.Column("listed", sa.Boolean(), nullable=False),
@@ -45,13 +45,17 @@ def upgrade() -> None:
             sa.Enum("source", "doc", "config", "data", "generated", "vendored", "test_data", "unknown", name="reason"),
             nullable=True,
         ),
+        sa.Column("entity_id", sa.Integer(), nullable=True),
         sa.ForeignKeyConstraint(
             ["entity_id"],
             ["entity.id"],
         ),
-        sa.PrimaryKeyConstraint("entity_id"),
+        sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("path"),
     )
+    with op.batch_alter_table("file", schema=None) as batch_op:
+        batch_op.create_index(batch_op.f("ix_file_entity_id"), ["entity_id"], unique=False)
+
     op.create_table(
         "name",
         sa.Column("id", sa.Integer(), nullable=False),
@@ -80,7 +84,7 @@ def upgrade() -> None:
         sa.Column("stage", sa.Enum("mark", "resolve", "done", name="stage"), nullable=False),
         sa.ForeignKeyConstraint(
             ["file_id"],
-            ["file.entity_id"],
+            ["file.id"],
         ),
         sa.PrimaryKeyConstraint("id"),
     )
@@ -152,6 +156,9 @@ def downgrade() -> None:
         batch_op.drop_index("name_key")
 
     op.drop_table("name")
+    with op.batch_alter_table("file", schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f("ix_file_entity_id"))
+
     op.drop_table("file")
     op.drop_table("entity")
     # ### end Alembic commands ###

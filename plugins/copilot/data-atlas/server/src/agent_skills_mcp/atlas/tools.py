@@ -197,7 +197,7 @@ def get_entities(
     known: list[tables.Entity] = KnownEntitiesDep,
 ) -> models.Results[models.FoundEntity]:
     """
-    Return the label, the description and the aliases of each entity.
+    Return the label, the description, the aliases and the linked files of each entity.
     A merged id returns the entity it was merged into.
     """
     return models.Results(result=[models.FoundEntity.model_validate(entity, from_attributes=True) for entity in known])
@@ -225,8 +225,7 @@ def merge_entities(
     """
     Merge entities that are the same thing.
     The entity with the lowest id is kept and every other id leads to it.
-    The kept entity gets the mentions and the aliases of the others.
-    A file in the inventory cannot be merged.
+    The kept entity gets the mentions, the aliases and the linked files of the others.
     """
     kept = merge_entities_into_lowest_id(session, known)
     session.commit()
@@ -235,12 +234,14 @@ def merge_entities(
 
 def edit_entity(
     entity: Annotated[models.EntityId, Field(description="the id of the entity to edit")],
-    change: Annotated[models.Change, Field(description="a new label, a new description, or aliases to add")],
+    change: Annotated[
+        models.Change, Field(description="a new label, a new description, aliases to add, or files to link")
+    ],
     session: Session = SessionDep,
 ) -> models.FoundEntity:
     """
-    Change the label or the description of an entity, or add aliases.
-    A file in the inventory takes new aliases only.
+    Change the label or the description of an entity, add aliases, or link files of the inventory to it.
+    Link a file when the entity is that file or the file is the document about the entity.
     """
     edited = change_entity(session, entity, change)
     session.commit()

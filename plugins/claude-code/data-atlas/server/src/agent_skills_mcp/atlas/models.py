@@ -144,11 +144,17 @@ class RangesListed(ClosedModel):
     done: int
 
 
+class LinkedFile(ClosedModel):
+    path: str
+    reason: Reason | None
+
+
 class FoundEntity(ClosedModel):
     id: EntityId
     label: str
     description: str
     aliases: list[str]
+    files: list[LinkedFile]
 
 
 class SearchHit(ClosedModel):
@@ -178,4 +184,12 @@ class AliasChange(ClosedModel):
     aliases: list[NonEmptyText] = Field(min_length=1, description="aliases to add.\nThe entity keeps the ones it has.")
 
 
-type Change = RelabelChange | DescribeChange | AliasChange
+class LinkFilesChange(ClosedModel):
+    files: list[NonEmptyText] = Field(
+        min_length=1,
+        description="absolute paths of files in the inventory to link to the entity.\n"
+        "A file has one entity, so a file that another entity has moves to this one.",
+    )
+
+
+type Change = RelabelChange | DescribeChange | AliasChange | LinkFilesChange

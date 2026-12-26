@@ -55,11 +55,8 @@ def store_file_contents(
     for path, content in contents.items():
         match known.get(path):
             case None:
-                entity = tables.Entity(label=str(path), description="file in the inventory")
-                entity.add_name(path.name)
                 session.add(
                     tables.File(
-                        entity=entity,
                         path=str(path),
                         hash=content.hash,
                         listed=True,

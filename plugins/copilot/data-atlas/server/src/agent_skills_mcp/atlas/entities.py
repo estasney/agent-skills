@@ -32,13 +32,11 @@ def read_entity_mentions(session: Session, entities: Sequence[tables.Entity]) ->
 
 
 def merge_entities_into_lowest_id(session: Session, entities: Sequence[tables.Entity]) -> models.FoundEntity:
-    """The entity with the lowest id is kept. It gets the names and the items of the others, and their ids lead to it."""
+    """The entity with the lowest id is kept. It gets the names, the items and the files of the others, and their ids lead to it."""
     targets = [entity.id for entity in entities]
     kept, *others = session.scalars(
         select(tables.Entity).where(tables.Entity.id.in_(targets)).order_by(tables.Entity.id)
     ).all()
-    if files := [entity.label for entity in (kept, *others) if entity.file is not None]:
-        raise ValueError(f"{', '.join(files)} is a file in the inventory. A file cannot be merged")
     for other in others:
         for led in (other, *other.merged_from):
             led.merged_into = kept
@@ -46,6 +44,8 @@ def merge_entities_into_lowest_id(session: Session, entities: Sequence[tables.En
             kept.add_name(name)
         for item in list(other.items):
             item.entity = kept
+        for file in list(other.files):
+            file.entity = kept
     return models.FoundEntity.model_validate(kept, from_attributes=True)
 
 
@@ -55,13 +55,18 @@ def change_entity(session: Session, entity: models.EntityId, change: models.Chan
         case models.AliasChange(aliases=aliases):
             for alias in aliases:
                 edited.add_name(alias)
-        case models.RelabelChange() | models.DescribeChange() if edited.file is not None:
-            raise ValueError("The entity is a file in the inventory. Its label is its path. It takes aliases only")
         case models.RelabelChange(label=label):
             edited.label = label
             edited.add_name(label)
         case models.DescribeChange(description=description):
             edited.description = description
+        case models.LinkFilesChange(files=paths):
+            listed = {
+                file.path: file for file in session.scalars(select(tables.File).where(tables.File.path.in_(paths)))
+            }
+            if unknown := [path for path in paths if path not in listed]:
+                raise ValueError(f"{', '.join(unknown)} is not a file in the inventory")
+            edited.files += [file for file in listed.values() if file not in edited.files]
         case _ as never:
             assert_never(never)
     session.flush()

@@ -15,7 +15,7 @@ The data-atlas plugin has an MCP server with one tool for each step. [tools.py](
 
 A survey lists the files that git does not ignore. A folder outside a repository has only its own `.gitignore` files. A folder with its own repository inside the location is not read. Survey that folder as a location of its own.
 
-Each file in the inventory is an entity. Its label is its path, and its file name is an alias. An agent gives each file a reason, such as `doc` or `source`.
+A file in the inventory is not an entity. An agent gives each file a reason, such as `doc` or `source`. An agent links a file to an entity with `atlas_edit_entity`, and `atlas_get_entities` returns the linked files. A file has at most one entity.
 
 The next survey of a location brings the inventory in line with the disk.
 
@@ -40,7 +40,7 @@ No two entities have the same label and the same description. A create with the 
 
 A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the names and the mentions of the others. Each other id leads to the kept entity.
 
-An edit replaces the label or the description, or adds aliases. The old label becomes an alias. A file in the inventory cannot be merged, and an edit can only give it more aliases.
+An edit replaces the label or the description, or adds aliases. The old label becomes an alias. An edit can also link files of the inventory to the entity. A merge moves the linked files to the kept entity.
 
 ## Search
 
@@ -63,7 +63,8 @@ uv run --frozen --no-dev python -m agent_skills_mcp.atlas.export > atlas.ttl
 | description | `schema:description` |
 | alias | `skos:altLabel` |
 | merged id | `owl:sameAs` |
-| file | `schema:DigitalDocument` with `schema:url` and `schema:sha256` |
+| file | `schema:DigitalDocument` at the file URI of its path, with `schema:sha256` |
+| link of a file to an entity | `schema:about` |
 | reason of a file | `schema:genre` |
 | mention | `oa:Annotation` with a position selector and a quote selector |
 

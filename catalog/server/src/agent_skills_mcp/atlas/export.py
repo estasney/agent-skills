@@ -29,15 +29,16 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
             graph.add((node, OWL.sameAs, atlas[entity.merged_into_id]))
 
     for file in session.scalars(select(File)):
-        node = atlas[file.entity_id]
+        node = URIRef(Path(file.path).as_uri())
         graph.add((node, RDF.type, SDO.DigitalDocument))
-        graph.add((node, SDO.url, URIRef(Path(file.path).as_uri())))
         graph.add((node, SDO.sha256, Literal(file.hash)))
+        if file.entity_id is not None:
+            graph.add((node, SDO.about, atlas[file.entity_id]))
         if file.reason is not None:
             graph.add((node, SDO.genre, Literal(file.reason.value)))
 
-    decided = select(Mention, Entity.id, Range.file_id).join_from(Mention, Item).join(Range).join(Item.entity)
-    for mention, entity, file in session.execute(decided):
+    decided = select(Mention, Entity.id, File.path).join_from(Mention, Item).join(Range).join(File).join(Item.entity)
+    for mention, entity, path in session.execute(decided):
         annotation = atlas[f"mention/{mention.id}"]
         target = atlas[f"mention/{mention.id}/target"]
         position = atlas[f"mention/{mention.id}/position"]
@@ -47,7 +48,7 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
         graph.add((annotation, oa.hasBody, atlas[entity]))
         graph.add((annotation, oa.hasTarget, target))
         graph.add((target, RDF.type, oa.SpecificResource))
-        graph.add((target, oa.hasSource, atlas[file]))
+        graph.add((target, oa.hasSource, URIRef(Path(path).as_uri())))
         graph.add((target, oa.hasSelector, position))
         graph.add((target, oa.hasSelector, quote))
         graph.add((position, RDF.type, oa.TextPositionSelector))

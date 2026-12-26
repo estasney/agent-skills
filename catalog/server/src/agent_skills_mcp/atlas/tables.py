@@ -78,7 +78,7 @@ class Base(DeclarativeBase):
 
 
 class Entity(Base):
-    """A thing that the files name. A file in the inventory is an entity too."""
+    """A thing that the files name."""
 
     __tablename__ = "entity"
     __table_args__ = (UniqueConstraint("label", "description"),)
@@ -94,7 +94,7 @@ class Entity(Base):
         collection_class=attribute_keyed_dict("text"), back_populates="entity"
     )
     items: Mapped[list[Item]] = relationship(back_populates="entity")
-    file: Mapped[File | None] = relationship(back_populates="entity")
+    files: Mapped[list[File]] = relationship(back_populates="entity")
 
     def __init__(self, label: str, description: str) -> None:
         self.label = label
@@ -149,13 +149,14 @@ class File(Base):
 
     __tablename__ = "file"
 
-    entity_id: Mapped[EntityId] = mapped_column(entity_id_column, ForeignKey("entity.id"), primary_key=True)
+    id: Mapped[int] = mapped_column(primary_key=True)
     path: Mapped[str] = mapped_column(unique=True)
     hash: Mapped[str] = mapped_column()
     listed: Mapped[bool] = mapped_column()
     reason: Mapped[Reason | None] = mapped_column()
+    entity_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"), index=True)
 
-    entity: Mapped[Entity] = relationship(back_populates="file")
+    entity: Mapped[Entity | None] = relationship(back_populates="files")
     ranges: Mapped[list[Range]] = relationship(back_populates="file")
 
 
@@ -166,7 +167,7 @@ class Range(Base):
     __table_args__ = (Index("range_file", "file_id", "hash"),)
 
     id: Mapped[RangeId] = mapped_column(range_id_column, primary_key=True)
-    file_id: Mapped[EntityId] = mapped_column(entity_id_column, ForeignKey("file.entity_id"))
+    file_id: Mapped[int] = mapped_column(ForeignKey("file.id"))
     hash: Mapped[str] = mapped_column()
     start: Mapped[int] = mapped_column()
     line: Mapped[int] = mapped_column()

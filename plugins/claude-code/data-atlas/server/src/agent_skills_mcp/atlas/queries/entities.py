@@ -14,7 +14,7 @@ def select_merge_targets(ids: Sequence[EntityId]) -> Select[EntityId, Entity]:
         select(Entity.id, target)
         .join(target, target.id == func.coalesce(Entity.merged_into_id, Entity.id))
         .where(Entity.id.in_(ids))
-        .options(selectinload(target.names))
+        .options(selectinload(target.names), selectinload(target.files))
     )
 
 
@@ -25,7 +25,7 @@ def select_entity_mentions(entities: Sequence[EntityId]) -> Select[EntityId, Ite
         .join_from(Mention, Item)
         .join(Entity, Entity.id == Item.entity_id)
         .join(Range, Range.id == Item.range_id)
-        .join(File, File.entity_id == Range.file_id)
+        .join(File, File.id == Range.file_id)
         .where(Entity.id.in_(entities))
         .order_by(Entity.id, File.path, Mention.line)
     )
