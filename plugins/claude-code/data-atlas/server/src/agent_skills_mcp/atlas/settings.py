@@ -4,7 +4,7 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
-from sqlalchemy import URL, Connection, Engine, create_engine, event
+from sqlalchemy import URL, Engine, create_engine, event
 from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.pool import ConnectionPoolEntry
 
@@ -12,15 +12,12 @@ from agent_skills_mcp.settings import ServerSettings
 
 
 def set_sqlite_pragmas(connection: DBAPIConnection, record: ConnectionPoolEntry) -> None:
+    """SQLite takes these outside a transaction. After them the connection keeps one open, and DDL is part of it."""
     cursor = connection.cursor()
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.close()
-
-
-def begin_immediate(connection: Connection) -> None:
-    """Take the write lock of SQLite at the start, so a second call waits and does not fail after its read."""
-    connection.exec_driver_sql("BEGIN IMMEDIATE")
+    connection.autocommit = False
 
 
 class Settings(BaseModel):
@@ -39,11 +36,8 @@ class Settings(BaseModel):
         A new file runs every revision, and an older file runs the revisions it lacks.
         A file that cannot reach this version raises, and the server does not start.
         """
-        engine = create_engine(
-            URL.create("sqlite", database=str(self.database)), connect_args={"isolation_level": None}
-        )
+        engine = create_engine(URL.create("sqlite", database=str(self.database)))
         event.listen(engine, "connect", set_sqlite_pragmas)
-        event.listen(engine, "begin", begin_immediate)
         config = Config()
         config.set_main_option("script_location", "agent_skills_mcp.atlas:migrations")
         with engine.begin() as connection:

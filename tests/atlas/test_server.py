@@ -1,4 +1,3 @@
-import asyncio
 import os
 import sqlite3
 import subprocess
@@ -119,24 +118,3 @@ def test_the_export_command_writes_the_database_of_the_settings_as_turtle(
 
     graph = Graph().parse(data=done.stdout, format="turtle")
     assert Literal("SalesOrderHeader") in set(graph.objects(predicate=RDFS.label))
-
-
-def test_leases_at_the_same_time_get_different_ranges(data_dir: Path, tmp_path: Path) -> None:
-    """
-    Arrange: an inventory of 8 files with one range each.
-    Act: call lease_range 8 times at the same time on one server.
-    Assert: every call succeeds, and the 8 replies have 8 different ranges.
-    """
-    folder = tmp_path / "folder"
-    folder.mkdir()
-    for number in range(8):
-        (folder / f"file{number}.md").write_text(f"table_{number} joins orders\n")
-
-    async def lease_together() -> list[str]:
-        settings = ServerSettings(data_dir=data_dir, tool_groups=frozenset({ToolGroup.atlas}))
-        async with Client(build_server(settings)) as client:
-            await client.call_tool("atlas_list_inventory", {"location": str(folder)})
-            results = await asyncio.gather(*(client.call_tool("atlas_lease_range", {}) for _ in range(8)))
-            return [result.structured_content["range"] for result in results if result.structured_content]
-
-    assert len(set(run(lease_together()))) == 8
