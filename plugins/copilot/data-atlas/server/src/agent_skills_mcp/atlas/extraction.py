@@ -1,4 +1,7 @@
 from collections.abc import Sequence
+from dataclasses import dataclass
+from itertools import groupby
+from operator import attrgetter
 from typing import assert_never
 
 from sqlalchemy import func, select
@@ -6,9 +9,17 @@ from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
 from agent_skills_mcp.atlas.directives import Directive, find_directive_places
+from agent_skills_mcp.atlas.entities import find_similar_entities
 from agent_skills_mcp.atlas.models import Stage
-from agent_skills_mcp.atlas.queries.names import select_candidate_entities
 from agent_skills_mcp.atlas.settings import Settings
+
+
+@dataclass(frozen=True)
+class ItemDecision:
+    """A decision whose item and entity are in the session. A new entity has no id before the flush."""
+
+    item: tables.Item
+    entity: tables.Entity
 
 
 def read_range_work(session: Session, settings: Settings, text_range: tables.Range) -> models.RangeWork:
@@ -18,20 +29,26 @@ def read_range_work(session: Session, settings: Settings, text_range: tables.Ran
         path=text_range.file.path,
         line=text_range.line,
         text=text_range.text,
-        items=[describe_item_with_candidates(session, settings, item) for item in text_range.undecided],
+        items=describe_items_with_candidates(session, settings, text_range.undecided),
     )
 
 
-def describe_item_with_candidates(session: Session, settings: Settings, item: tables.Item) -> models.ItemWithCandidates:
-    candidates = select_candidate_entities(item.key, settings.similarity, settings.candidate_limit)
-    return models.ItemWithCandidates(
-        id=item.id,
-        quotes=item.quotes,
-        candidates=[
-            models.Candidate(id=entity, label=label, description=description)
-            for entity, label, description in session.execute(candidates)
-        ],
-    )
+def describe_items_with_candidates(
+    session: Session, settings: Settings, items: Sequence[tables.Item]
+) -> list[models.ItemWithCandidates]:
+    similar = find_similar_entities(session, settings, [item.key for item in items])
+    candidates = {key: list(group) for key, group in groupby(similar, key=attrgetter("key"))}
+    return [
+        models.ItemWithCandidates(
+            id=item.id,
+            quotes=item.quotes,
+            candidates=[
+                models.Candidate(id=entity.id, label=entity.label, description=entity.description)
+                for entity in candidates.get(item.key, [])
+            ],
+        )
+        for item in items
+    ]
 
 
 def mark_names(
@@ -49,52 +66,26 @@ def mark_names(
                 unmatched.append(models.UnmatchedDirective(directive=directive.root, places=len(places)))
     session.flush()
     return models.NamesMarked(
-        items=[describe_item_with_candidates(session, settings, item) for item in marked.values()],
+        items=describe_items_with_candidates(session, settings, list(marked.values())),
         unmatched=unmatched,
     )
 
 
-def resolve_items(
-    session: Session, text_range: tables.Range, decisions: Sequence[models.Decision]
-) -> models.ItemsResolved:
-    own = select(tables.Item).where(tables.Item.range_id == text_range.id)
-    decided = [
-        decide_item(session, session.scalars(own.where(tables.Item.id == decision.item)).one(), decision)
-        for decision in decisions
-    ]
-    return models.ItemsResolved(decided=decided, undecided=[item.id for item in text_range.undecided])
-
-
-def revise_done_items(session: Session, decisions: Sequence[models.Decision]) -> list[models.ItemDecided]:
-    finished = select(tables.Item).join(tables.Range).where(tables.Range.stage == Stage.done)
-    return [
-        decide_item(session, session.scalars(finished.where(tables.Item.id == decision.item)).one(), decision)
-        for decision in decisions
-    ]
-
-
-def decide_item(session: Session, item: tables.Item, decision: models.Decision) -> models.ItemDecided:
-    """Make the item the entity of the decision. The entity gets each quote of the item as a name."""
-    entity = choose_entity(session, decision)
-    item.entity = entity
-    for quote in item.quotes:
-        entity.add_name(quote)
+def decide_items(session: Session, decisions: Sequence[ItemDecision]) -> list[models.ItemDecided]:
+    """Make each item the entity of its decision. The entity gets each quote of the item as a name."""
+    for decision in decisions:
+        decision.item.entity = decision.entity
+        for quote in decision.item.quotes:
+            decision.entity.add_name(quote)
     session.flush()
-    return models.ItemDecided(item=item.id, entity=entity.id)
+    return [models.ItemDecided(item=decision.item.id, entity=decision.entity.id) for decision in decisions]
 
 
-def choose_entity(session: Session, decision: models.Decision) -> tables.Entity:
-    """The entity that a decision names. A create with the label and the description of an entity is that entity."""
-    match decision:
-        case models.MatchDecision(entity=chosen):
-            return session.get_one(tables.Entity, chosen).merge_target
-        case models.CreateDecision(label=label, description=description):
-            same = session.scalars(
-                select(tables.Entity).where(tables.Entity.label == label, tables.Entity.description == description)
-            ).one_or_none()
-            return tables.Entity(label, description) if same is None else same.merge_target
-        case _ as never:
-            assert_never(never)
+def resolve_items(
+    session: Session, text_range: tables.Range, decisions: Sequence[ItemDecision]
+) -> models.ItemsResolved:
+    decided = decide_items(session, decisions)
+    return models.ItemsResolved(decided=decided, undecided=[item.id for item in text_range.undecided])
 
 
 def commit_range_stage(text_range: tables.Range) -> models.StageCommitted | models.ItemsUndecided:

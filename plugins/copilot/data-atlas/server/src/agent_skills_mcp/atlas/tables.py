@@ -197,7 +197,7 @@ class Range(Base):
 
     @property
     def undecided(self) -> list[Item]:
-        return [item for item in self.items.values() if item.entity is None]
+        return [item for item in self.items.values() if item.entity_id is None]
 
     @hybrid_property
     def is_current(self) -> bool:

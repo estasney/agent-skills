@@ -1,47 +1,55 @@
-from sqlalchemy import Select, func, select
+from collections.abc import Collection
+
+from sqlalchemy import Integer, Select, String, column, func, select, values
 
 from agent_skills_mcp.atlas.models import EntityId
 from agent_skills_mcp.atlas.tables import Entity, Name, Trigram, split_trigrams
 
 
-def select_exact_names(key: str) -> Select[Name]:
-    """The names that equal a folded name."""
-    return select(Name).join(Entity).where(Name.key == key, Entity.merged_into_id.is_(None))
-
-
-def select_similar_names(key: str, share: float, limit: int) -> Select[Name]:
-    """The names that have at least a share of the trigrams of a folded name, the most alike first."""
-    grams = split_trigrams(key)
-    shared = func.count()
+def select_entities_with_name(key: str) -> Select[EntityId, str, str, str]:
+    """The id, the label and the description of each entity with a name that equals a folded name, and that name."""
     return (
-        select(Name)
-        .join(Trigram)
-        .join(Entity)
-        .where(Trigram.gram.in_(grams), Entity.merged_into_id.is_(None))
-        .group_by(Name.id)
-        .having(shared >= share * len(grams))
-        .order_by((shared * 1.0 / (len(grams) + Name.size - shared)).desc())
-        .limit(limit)
+        select(Entity.id, Entity.label, Entity.description, func.min(Name.text))
+        .join(Name)
+        .where(Name.key == key, Entity.merged_into_id.is_(None))
+        .group_by(Entity.id)
     )
 
 
-def select_candidate_entities(key: str, share: float, limit: int) -> Select[EntityId, str, str]:
-    """The id, the label and the description of each entity with a similar name, the most alike first."""
-    grams = split_trigrams(key)
+def select_entities_with_similar_names(
+    keys: Collection[str], share: float, limit: int
+) -> Select[str, EntityId, str, str, str]:
+    """
+    For each folded name: the name, then the id, the label and the description of each entity with a similar name,
+    and that name. A name is similar when it has at least a share of the trigrams of the folded name.
+    Each folded name has at most `limit` entities, the most alike first. At least one folded name has a trigram.
+    """
+    sought = (
+        values(column("key", String), column("gram", String), column("size", Integer), name="sought")
+        .data(
+            [(key, gram, len(grams)) for key, grams in ((key, split_trigrams(key)) for key in keys) for gram in grams]
+        )
+        .cte()
+    )
     shared = func.count()
-    alike = (
-        select(Name.entity_id, (shared * 1.0 / (len(grams) + Name.size - shared)).label("likeness"))
-        .join(Trigram)
-        .where(Trigram.gram.in_(grams))
-        .group_by(Name.id)
-        .having(shared >= share * len(grams))
+    likeness = (shared * 1.0 / (sought.c.size + Name.size - shared)).label("likeness")
+    names = (
+        select(sought.c.key, Name.entity_id, Name.text, likeness)
+        .join_from(sought, Trigram, Trigram.gram == sought.c.gram)
+        .join(Name, Name.id == Trigram.name_id)
+        .join(Entity, Entity.id == Name.entity_id)
+        .where(Entity.merged_into_id.is_(None))
+        .group_by(sought.c.key, Name.id)
+        .having(shared >= share * sought.c.size)
         .subquery()
     )
+    best_name = func.row_number().over(partition_by=(names.c.key, names.c.entity_id), order_by=names.c.likeness.desc())
+    entities = select(names, best_name.label("name_rank")).subquery()
+    rank = func.row_number().over(partition_by=entities.c.key, order_by=entities.c.likeness.desc())
+    ranked = select(entities, rank.label("rank")).where(entities.c.name_rank == 1).subquery()
     return (
-        select(Entity.id, Entity.label, Entity.description)
-        .join(alike, alike.c.entity_id == Entity.id)
-        .where(Entity.merged_into_id.is_(None))
-        .group_by(Entity.id)
-        .order_by(func.max(alike.c.likeness).desc())
-        .limit(limit)
+        select(ranked.c.key, Entity.id, Entity.label, Entity.description, ranked.c.text)
+        .join(Entity, Entity.id == ranked.c.entity_id)
+        .where(ranked.c.rank <= limit)
+        .order_by(ranked.c.key, ranked.c.rank)
     )

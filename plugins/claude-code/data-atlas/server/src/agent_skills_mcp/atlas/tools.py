@@ -5,9 +5,12 @@ from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
 from agent_skills_mcp.atlas.deps import (
+    DoneItemDecisionsDep,
     GetSettingsDep,
     KnownEntitiesDep,
+    KnownEntityDep,
     KnownRangeDep,
+    RangeDecisionsDep,
     RangeToMarkDep,
     RangeToResolveDep,
     SessionDep,
@@ -20,12 +23,13 @@ from agent_skills_mcp.atlas.entities import (
     search_entities_by_name,
 )
 from agent_skills_mcp.atlas.extraction import (
+    ItemDecision,
     commit_range_stage,
+    decide_items,
     list_ranges_by_stage,
     mark_names,
     read_range_work,
     resolve_items,
-    revise_done_items,
 )
 from agent_skills_mcp.atlas.inventory import survey_location
 from agent_skills_mcp.atlas.settings import Settings
@@ -139,6 +143,7 @@ def resolve(
         ),
     ],
     known: tables.Range = RangeToResolveDep,
+    parsed: list[ItemDecision] = RangeDecisionsDep,
     session: Session = SessionDep,
 ) -> models.ItemsResolved:
     """
@@ -148,7 +153,7 @@ def resolve(
     The reply lists the items that are still undecided.
     Call it again to decide more items or to change a decision.
     """
-    resolved = resolve_items(session, known, decisions)
+    resolved = resolve_items(session, known, parsed)
     session.commit()
     return resolved
 
@@ -157,12 +162,13 @@ def revise(
     decisions: Annotated[
         list[models.Decision], Field(min_length=1, description="decisions on items of finished ranges")
     ],
+    parsed: list[ItemDecision] = DoneItemDecisionsDep,
     session: Session = SessionDep,
 ) -> models.Results[models.ItemDecided]:
     """
     Change the decision on an item of a finished range.
     """
-    decided = revise_done_items(session, decisions)
+    decided = decide_items(session, parsed)
     session.commit()
     return models.Results(result=decided)
 
@@ -229,12 +235,13 @@ def edit_entity(
         models.Change,
         Field(description="a new label, a new description, aliases to add, files to link, or files to unlink"),
     ],
+    known: tables.Entity = KnownEntityDep,
     session: Session = SessionDep,
 ) -> models.FoundEntity:
     """
     Change the label or the description of an entity, add aliases, or link and unlink files of the inventory.
     Link a file when the entity is that file or the file is the document about the entity.
     """
-    edited = change_entity(session, entity, change)
+    edited = change_entity(session, known, change)
     session.commit()
     return edited

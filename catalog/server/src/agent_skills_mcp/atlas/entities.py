@@ -1,25 +1,45 @@
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from typing import assert_never
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
-from agent_skills_mcp.atlas.queries.entities import select_entity_mentions
-from agent_skills_mcp.atlas.queries.names import select_exact_names, select_similar_names
+from agent_skills_mcp.atlas.queries.entities import list_merge_statements, select_entity_mentions, select_merge_targets
+from agent_skills_mcp.atlas.queries.names import select_entities_with_name, select_entities_with_similar_names
 from agent_skills_mcp.atlas.settings import Settings
+
+
+@dataclass(frozen=True)
+class SimilarEntity:
+    """An entity with a name like a sought folded name. `key` is the sought name and `name` is the name of the entity."""
+
+    key: str
+    id: models.EntityId
+    label: str
+    description: str
+    name: str
+
+
+def find_similar_entities(session: Session, settings: Settings, keys: Collection[str]) -> list[SimilarEntity]:
+    """The entities with a name like each folded name, in the order of the names, the most alike first."""
+    if not any(tables.split_trigrams(key) for key in keys):
+        return []
+    similar = select_entities_with_similar_names(keys, settings.similarity, settings.candidate_limit)
+    return [SimilarEntity(*row) for row in session.execute(similar)]
 
 
 def search_entities_by_name(session: Session, settings: Settings, search: str) -> list[models.SearchHit]:
     """The entities with this name. When no entity has it, the entities with a similar name, the most alike first."""
     key = tables.fold_name(search)
-    best: dict[tables.Entity, tables.Name] = {}
-    similar = select_similar_names(key, settings.similarity, settings.candidate_limit)
-    for name in session.scalars(select_exact_names(key)).all() or session.scalars(similar):
-        best.setdefault(name.entity, name)
-    return [
-        models.SearchHit(id=entity.id, label=entity.label, description=entity.description, match=name.text)
-        for entity, name in best.items()
+    exact = [
+        models.SearchHit(id=entity, label=label, description=description, match=name)
+        for entity, label, description, name in session.execute(select_entities_with_name(key))
+    ]
+    return exact or [
+        models.SearchHit(id=similar.id, label=similar.label, description=similar.description, match=similar.name)
+        for similar in find_similar_entities(session, settings, [key])
     ]
 
 
@@ -33,24 +53,18 @@ def read_entity_mentions(session: Session, entities: Sequence[tables.Entity]) ->
 
 def merge_entities_into_lowest_id(session: Session, entities: Sequence[tables.Entity]) -> models.FoundEntity:
     """The entity with the lowest id is kept. It gets the names, the items and the files of the others, and their ids lead to it."""
-    targets = [entity.id for entity in entities]
+    sent = [entity.id for entity in entities]
     kept, *others = session.scalars(
-        select(tables.Entity).where(tables.Entity.id.in_(targets)).order_by(tables.Entity.id)
-    ).all()
-    for other in others:
-        for led in (other, *other.merged_from):
-            led.merged_into = kept
-        for name in other.names:
-            kept.add_name(name)
-        for item in list(other.items):
-            item.entity = kept
-        for file in list(other.files):
-            file.entity = kept
-    return models.FoundEntity.model_validate(kept, from_attributes=True)
+        select(tables.Entity.id).where(tables.Entity.id.in_(sent)).order_by(tables.Entity.id)
+    )
+    for statement in list_merge_statements(kept, others):
+        session.execute(statement, execution_options={"synchronize_session": False})
+    session.expire_all()
+    _, merged = session.execute(select_merge_targets([kept])).one()
+    return models.FoundEntity.model_validate(merged, from_attributes=True)
 
 
-def change_entity(session: Session, entity: models.EntityId, change: models.Change) -> models.FoundEntity:
-    edited = session.get_one(tables.Entity, entity).merge_target
+def change_entity(session: Session, edited: tables.Entity, change: models.Change) -> models.FoundEntity:
     match change:
         case models.AliasChange(aliases=aliases):
             for alias in aliases:
@@ -63,11 +77,7 @@ def change_entity(session: Session, entity: models.EntityId, change: models.Chan
         case models.LinkFilesChange(files=paths):
             link_files(session, edited, paths)
         case models.UnlinkFilesChange(unlink_files=paths):
-            unlinked = update(tables.File).where(tables.File.entity_id == edited.id, tables.File.path.in_(paths))
-            done = set(session.scalars(unlinked.values(entity_id=None).returning(tables.File.path)))
-            if missing := [path for path in paths if path not in done]:
-                raise ValueError(f"{', '.join(missing)} is not linked to this entity")
-            session.expire(edited, ["files"])
+            unlink_files(session, edited, paths)
         case _ as never:
             assert_never(never)
     session.flush()
@@ -91,4 +101,13 @@ def link_files(session: Session, entity: tables.Entity, paths: Sequence[str]) ->
                 for path in refused
             )
         )
+    session.expire(entity, ["files"])
+
+
+def unlink_files(session: Session, entity: tables.Entity, paths: Sequence[str]) -> None:
+    """Unlink each file from the entity, in one statement. A path that the entity does not have stops the call."""
+    unlinked = update(tables.File).where(tables.File.entity_id == entity.id, tables.File.path.in_(paths))
+    done = set(session.scalars(unlinked.values(entity_id=None).returning(tables.File.path)))
+    if missing := [path for path in paths if path not in done]:
+        raise ValueError(f"{', '.join(missing)} is not linked to this entity")
     session.expire(entity, ["files"])

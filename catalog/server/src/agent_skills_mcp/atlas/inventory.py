@@ -1,6 +1,7 @@
 import hashlib
 import subprocess
 import tempfile
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -10,7 +11,7 @@ from typing import assert_never
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
-from agent_skills_mcp.atlas.queries.files import select_files_below
+from agent_skills_mcp.atlas.queries.files import select_files_below, select_range_hashes_below
 from agent_skills_mcp.atlas.settings import Settings
 
 
@@ -49,6 +50,9 @@ def store_file_contents(
 ) -> None:
     """A file at the location with no content leaves the list. Each content that is new is cut into ranges."""
     known = {Path(file.path): file for file in session.scalars(select_files_below(location))}
+    cut: defaultdict[int, set[str]] = defaultdict(set)
+    for file_id, content_hash in session.execute(select_range_hashes_below(location)):
+        cut[file_id].add(content_hash)
     for path in known.keys() - contents.keys():
         known[path].listed = False
     for path, content in contents.items():
@@ -65,8 +69,11 @@ def store_file_contents(
             case tables.File(hash=content.hash) as file:
                 file.listed = True
             case tables.File() as file:
-                if content.hash not in {earlier.hash for earlier in file.ranges}:
-                    file.ranges += cut_text_into_ranges(content, settings.range_max)
+                if content.hash not in cut[file.id]:
+                    ranges = cut_text_into_ranges(content, settings.range_max)
+                    for new in ranges:
+                        new.file_id = file.id
+                    session.add_all(ranges)
                 file.hash = content.hash
                 file.listed = True
             case _ as never:
