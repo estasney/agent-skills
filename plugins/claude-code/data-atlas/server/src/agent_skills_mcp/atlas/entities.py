@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from typing import assert_never
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
@@ -61,26 +61,34 @@ def change_entity(session: Session, entity: models.EntityId, change: models.Chan
         case models.DescribeChange(description=description):
             edited.description = description
         case models.LinkFilesChange(files=paths):
-            listed = {
-                file.path: file for file in session.scalars(select(tables.File).where(tables.File.path.in_(paths)))
-            }
-            if unknown := [path for path in paths if path not in listed]:
-                raise ValueError(f"{', '.join(unknown)} is not a file in the inventory")
-            if taken := [
-                f"{file.path} is linked to {file.entity_id}"
-                for file in listed.values()
-                if file.entity not in (None, edited)
-            ]:
-                raise ValueError(f"{'. '.join(taken)}. Unlink it there first")
-            for file in listed.values():
-                file.entity = edited
+            link_files(session, edited, paths)
         case models.UnlinkFilesChange(unlink_files=paths):
-            linked = {file.path: file for file in edited.files}
-            if unknown := [path for path in paths if path not in linked]:
-                raise ValueError(f"{', '.join(unknown)} is not linked to this entity")
-            for path in paths:
-                linked[path].entity = None
+            unlinked = update(tables.File).where(tables.File.entity_id == edited.id, tables.File.path.in_(paths))
+            done = set(session.scalars(unlinked.values(entity_id=None).returning(tables.File.path)))
+            if missing := [path for path in paths if path not in done]:
+                raise ValueError(f"{', '.join(missing)} is not linked to this entity")
+            session.expire(edited, ["files"])
         case _ as never:
             assert_never(never)
     session.flush()
     return models.FoundEntity.model_validate(edited, from_attributes=True)
+
+
+def link_files(session: Session, entity: tables.Entity, paths: Sequence[str]) -> None:
+    """Link each file that no other entity has, in one statement. A path that it cannot link stops the call."""
+    free = or_(tables.File.entity_id.is_(None), tables.File.entity_id == entity.id)
+    linked = update(tables.File).where(tables.File.path.in_(paths), free).values(entity_id=entity.id)
+    done = set(session.scalars(linked.returning(tables.File.path)))
+    if refused := [path for path in paths if path not in done]:
+        owners = dict(
+            session.execute(select(tables.File.path, tables.File.entity_id).where(tables.File.path.in_(refused))).all()
+        )
+        raise ValueError(
+            ". ".join(
+                f"{path} is linked to {owners[path]}. Unlink it there first"
+                if path in owners
+                else f"{path} is not a file in the inventory"
+                for path in refused
+            )
+        )
+    session.expire(entity, ["files"])
