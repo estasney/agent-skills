@@ -9,11 +9,12 @@ from sqlalchemy.orm import Mapped, attribute_keyed_dict, mapped_column, relation
 
 from agent_skills_mcp.atlas.models.ids import EntityId
 from agent_skills_mcp.atlas.names import fold_name
-from agent_skills_mcp.atlas.tables.base import Base, entity_id_column
+from agent_skills_mcp.atlas.tables.base import entity_id_column
+from agent_skills_mcp.atlas.tables.history import HasHistory
 from agent_skills_mcp.atlas.tables.names import Alias, spelling_key
 
 
-class Entity(Base):
+class Entity(HasHistory):
     """
     A thing that the files name. It has one label, a description and a set of aliases.
     `key` is the folded label and `description_key` is the folded description. No two entities have the same pair.
@@ -91,7 +92,7 @@ class Entity(Base):
         self.merged_into = kept
 
 
-class File(Base):
+class File(HasHistory):
     """A file in the inventory, as the last survey of its location found it. An entity can have it as a linked file."""
 
     __tablename__ = "file"

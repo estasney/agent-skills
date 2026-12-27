@@ -48,6 +48,16 @@ A search first looks for a label or an alias that equals the name. Case and extr
 
 When there is none, it gives the names that have at least half of the trigrams of the sought name, the most alike first. `customerAccount` finds `customer_account`, `order` finds `salesorderheader`, and `statuses` finds `status`.
 
+## History
+
+Data Atlas keeps each earlier state of what a tool changes, as Wikidata does. No tool reads the history yet.
+
+A revision is one tool call that changed the database, as one commit in Git. It has a number and a time. A call that changes nothing makes no revision. A call that fails makes no revision.
+
+The tables of the entities, the aliases, the files, the ranges, the items and the mentions hold the current state. Each row has the revision that wrote it. Each of these tables has a history table. When a call changes or deletes a row, the earlier row goes to the history table, with the revision that wrote it and the revision that ended it. A row that one call changes two times goes there one time. The spellings and the trigrams have no history, because they are an index of the names.
+
+Triggers in the database do this work. The code does one thing: each commit closes its revision. The database refuses a commit that leaves a revision open, when the connection checks foreign keys.
+
 ## Refused arguments
 
 Pydantic checks the arguments of a tool call against the schema of the tool. When it refuses them, the agent gets one line for each problem, in the order of Pydantic. The server has no text of its own for a tool, a model or a field.
@@ -106,13 +116,20 @@ Read [server.py](server.py) first. It adds the tools and the middleware. `get_se
 | [entities/](entities) | the mentions, the merge, the edit, and the redirect of a merged id |
 | [search/](search) | the search by name |
 | [tables/](tables) | the tables |
+| [tables/history.py](tables/history.py) | the revision, and the history table of each table that keeps its earlier rows |
 | [names.py](names.py) | the folded form of a name, its trigrams, and the folded pair of a label and a description |
-| [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. |
+| [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. Each commit on the engine closes its revision. |
 | [sessions.py](sessions.py) | the sessions of the process |
 | [deps/](deps) | what a tool or a command receives |
 | [arguments/](arguments) | the plain lines for arguments that Pydantic refuses, and the middleware that sends them |
 | [export.py](export.py) | the RDF graph and its command |
-| [migrations/](migrations) | the revisions that make the tables. Alembic writes each one. `alembic.ini` in the `server` folder says how. |
+| [migrations/](migrations) | the migrations that make the tables and their triggers |
+
+## Migrations
+
+A migration is one file in [migrations/versions/](migrations/versions). Alembic calls it a revision. It is not a revision of the history. Alembic writes each migration from the tables. `alembic.ini` in the `server` folder says how. Alembic does not see triggers, so the triggers in a migration are SQL text that a person writes.
+
+Each trigger names the columns of its table. So a migration that changes a table with history drops the three triggers of that table before the change, and creates them again with the new columns after it. `alembic check` does not find a trigger that lacks a column. The test in `tests/atlas/history/test_triggers.py` does. It compares the triggers of a new database with the tables, and `pytest -vv` shows the SQL that the tables need.
 
 ## Tests
 

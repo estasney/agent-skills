@@ -4,24 +4,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from agent_skills_mcp.atlas.models.ids import EntityId
 from agent_skills_mcp.atlas.names import fold_name
 from agent_skills_mcp.atlas.tables.base import Base, entity_id_column
+from agent_skills_mcp.atlas.tables.history import HasHistory
 
 
 def spelling_key() -> ForeignKey:
     return ForeignKey("spelling.key", deferrable=True, initially="DEFERRED")
-
-
-class Alias(Base):
-    """A name of an entity that is not its label."""
-
-    __tablename__ = "alias"
-
-    entity_id: Mapped[EntityId] = mapped_column(entity_id_column, ForeignKey("entity.id"), primary_key=True)
-    text: Mapped[str] = mapped_column(primary_key=True)
-    key: Mapped[str] = mapped_column(spelling_key(), index=True)
-
-    def __init__(self, text: str) -> None:
-        self.text = text
-        self.key = fold_name(text)
 
 
 class Spelling(Base):
@@ -45,3 +32,17 @@ class Trigram(Base):
     key: Mapped[str] = mapped_column(ForeignKey("spelling.key"), primary_key=True)
 
     spelling: Mapped[Spelling] = relationship()
+
+
+class Alias(HasHistory):
+    """A name of an entity that is not its label."""
+
+    __tablename__ = "alias"
+
+    entity_id: Mapped[EntityId] = mapped_column(entity_id_column, ForeignKey("entity.id"), primary_key=True)
+    text: Mapped[str] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(spelling_key(), index=True)
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.key = fold_name(text)

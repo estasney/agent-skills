@@ -1,0 +1,81 @@
+from collections.abc import Iterable
+from datetime import datetime
+
+import pytest
+from fastmcp.exceptions import ToolError
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from agent_skills_mcp.atlas.entities import edit
+from agent_skills_mcp.atlas.tables.base import Base
+from agent_skills_mcp.atlas.tables.entities import Entity
+from agent_skills_mcp.atlas.tables.history import Revision
+from tests.atlas.conftest import Atlas
+
+
+def test_two_calls_are_two_revisions_with_rising_numbers(
+    atlas: Atlas, finished: dict[str, str], session: Session
+) -> None:
+    """
+    Arrange: the entity `orders`.
+    Act: give it a description, then an alias.
+    Assert: the two calls wrote the last two revisions. Each revision has a time and is closed, and the ids rise by one.
+    """
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "describe", "description": "what a customer buys"})
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "add_aliases", "aliases": ["purchases"]})
+
+    entity, alias = Base.metadata.tables["entity"], Base.metadata.tables["alias"]
+    revisions = session.scalars(select(Revision).order_by(Revision.id)).all()
+    assert [revision.id for revision in revisions] == list(range(1, len(revisions) + 1))
+    assert all(isinstance(revision.time, datetime) and revision.open is None for revision in revisions)
+    assert [
+        session.scalars(select(entity.c.revision_id).where(entity.c.id == finished["orders"])).one(),
+        session.scalars(select(alias.c.revision_id).where(alias.c.text == "purchases")).one(),
+    ] == [revisions[-2].id, revisions[-1].id]
+
+
+def test_a_call_that_changes_nothing_makes_no_revision(
+    atlas: Atlas, finished: dict[str, str], session: Session
+) -> None:
+    """
+    Arrange: the entity `orders` with a new description, which the last revision wrote.
+    Act: give it the same description again.
+    Assert: the last revision is still the one that wrote the entity, and the history has the entity one time.
+    """
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "describe", "description": "what a customer buys"})
+
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "describe", "description": "what a customer buys"})
+
+    entity, earlier = Base.metadata.tables["entity"], Base.metadata.tables["entity_history"]
+    written = session.scalars(select(entity.c.revision_id).where(entity.c.id == finished["orders"])).one()
+    assert session.scalars(select(func.max(Revision.id))).one() == written
+    assert session.scalars(select(earlier.c.ended_by_id).where(earlier.c.id == finished["orders"])).all() == [written]
+
+
+def test_a_call_that_fails_after_a_change_leaves_no_revision_and_no_history(
+    atlas: Atlas, finished: dict[str, str], session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Arrange: the entity `orders` with a new description, and an edit that fails after it wrote the entity.
+    Act: give the entity a new label.
+    Assert: the call fails. The last revision is still the one of the description, and the history has no new row.
+    """
+
+    def fail(session: Session, entities: Iterable[Entity]) -> None:
+        raise RuntimeError("no index")
+
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "describe", "description": "what a customer buys"})
+    monkeypatch.setattr(edit, "index_names", fail)
+
+    with pytest.raises(ToolError, match="no index"):
+        atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "sales order"})
+
+    entity, earlier = Base.metadata.tables["entity"], Base.metadata.tables["entity_history"]
+    of_orders = entity.c.id == finished["orders"]
+    assert session.execute(select(entity.c.label, entity.c.revision_id).where(of_orders)).one() == (
+        "orders",
+        session.scalars(select(func.max(Revision.id))).one(),
+    )
+    assert session.scalars(select(earlier.c.description).where(earlier.c.id == finished["orders"])).all() == [
+        "the orders of the shop"
+    ]

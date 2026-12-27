@@ -7,11 +7,12 @@ from sqlalchemy.orm import Mapped, attribute_keyed_dict, mapped_column, relation
 from agent_skills_mcp.atlas.models.extraction import Stage
 from agent_skills_mcp.atlas.models.ids import EntityId, ItemId, RangeId
 from agent_skills_mcp.atlas.names import fold_name
-from agent_skills_mcp.atlas.tables.base import Base, entity_id_column, item_id_column, range_id_column
+from agent_skills_mcp.atlas.tables.base import entity_id_column, item_id_column, range_id_column
 from agent_skills_mcp.atlas.tables.entities import Entity, File
+from agent_skills_mcp.atlas.tables.history import HasHistory
 
 
-class Range(Base):
+class Range(HasHistory):
     """A part of the text of one content of a file. An agent marks its names and resolves them."""
 
     __tablename__ = "range"
@@ -63,7 +64,7 @@ class Range(Base):
         return cls.file.has(and_(File.hash == cls.hash, File.listed))
 
 
-class Item(Base):
+class Item(HasHistory):
     """One name in a range. Every mention of the name in the range is the same entity."""
 
     __tablename__ = "item"
@@ -84,7 +85,7 @@ class Item(Base):
         return sorted({mention.quote for mention in self.mentions.values()})
 
 
-class Mention(Base):
+class Mention(HasHistory):
     """One place where the text has the name of an item. `start` and `stop` count code points from the file start."""
 
     __tablename__ = "mention"
