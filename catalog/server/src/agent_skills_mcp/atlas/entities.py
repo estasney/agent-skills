@@ -6,7 +6,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, aliased
 
 from agent_skills_mcp.atlas import models, tables
-from agent_skills_mcp.atlas.queries.names import select_entities_with_name, select_entities_with_similar_names
+from agent_skills_mcp.atlas.queries.names import select_entities_with_similar_names
 from agent_skills_mcp.atlas.settings import Settings
 
 
@@ -15,9 +15,7 @@ class SimilarEntity:
     """An entity with a name like a sought folded name. `key` is the sought name and `name` is the name of the entity."""
 
     key: str
-    id: models.EntityId
-    label: str
-    description: str
+    entity: tables.Entity
     name: str
 
 
@@ -32,12 +30,19 @@ def find_similar_entities(session: Session, settings: Settings, keys: Collection
 def search_entities_by_name(session: Session, settings: Settings, search: str) -> list[models.SearchHit]:
     """The entities with this name. When no entity has it, the entities with a similar name, the most alike first."""
     key = tables.fold_name(search)
+    named = (
+        select(tables.Entity, tables.Name.text)
+        .join(tables.Entity.names)
+        .where(tables.Name.key == key, ~tables.Entity.is_merged)
+    )
     exact = [
-        models.SearchHit(id=entity, label=label, description=description, match=name)
-        for entity, label, description, name in session.execute(select_entities_with_name(key))
+        models.SearchHit(id=entity.id, label=entity.label, description=entity.description, match=name)
+        for entity, name in session.execute(named)
     ]
     return exact or [
-        models.SearchHit(id=similar.id, label=similar.label, description=similar.description, match=similar.name)
+        models.SearchHit(
+            id=similar.entity.id, label=similar.entity.label, description=similar.entity.description, match=similar.name
+        )
         for similar in find_similar_entities(session, settings, [key])
     ]
 

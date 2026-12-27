@@ -104,6 +104,15 @@ class Entity(Base):
         self.description = description
         self.add_name(label)
 
+    @hybrid_property
+    def is_merged(self) -> bool:
+        return self.merged_into_id is not None
+
+    @is_merged.inplace.expression
+    @classmethod
+    def is_merged_in_sql(cls) -> ColumnElement[bool]:
+        return cls.merged_into_id.is_not(None)
+
     @property
     def merge_target(self) -> Entity:
         """The entity that this id leads to after merges."""

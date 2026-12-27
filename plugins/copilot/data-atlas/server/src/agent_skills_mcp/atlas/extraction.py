@@ -43,8 +43,10 @@ def describe_items_with_candidates(
             id=item.id,
             quotes=item.quotes,
             candidates=[
-                models.Candidate(id=entity.id, label=entity.label, description=entity.description)
-                for entity in candidates.get(item.key, [])
+                models.Candidate(
+                    id=similar.entity.id, label=similar.entity.label, description=similar.entity.description
+                )
+                for similar in candidates.get(item.key, [])
             ],
         )
         for item in items

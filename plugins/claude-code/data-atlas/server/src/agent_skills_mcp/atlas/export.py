@@ -25,8 +25,8 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
         graph.add((node, SDO.description, Literal(entity.description)))
         for alias in entity.aliases:
             graph.add((node, SKOS.altLabel, Literal(alias)))
-        if entity.merged_into_id is not None:
-            graph.add((node, OWL.sameAs, atlas[entity.merged_into_id]))
+        if entity.merged_into is not None:
+            graph.add((node, OWL.sameAs, atlas[entity.merged_into.id]))
 
     for file in session.scalars(select(File)):
         node = URIRef(Path(file.path).as_uri())
