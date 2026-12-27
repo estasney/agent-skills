@@ -6,7 +6,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
-from agent_skills_mcp.atlas.queries.entities import list_merge_statements, select_entity_mentions, select_merge_targets
+from agent_skills_mcp.atlas.queries.entities import list_merge_statements
 from agent_skills_mcp.atlas.queries.names import select_entities_with_name, select_entities_with_similar_names
 from agent_skills_mcp.atlas.settings import Settings
 
@@ -44,10 +44,18 @@ def search_entities_by_name(session: Session, settings: Settings, search: str) -
 
 
 def read_entity_mentions(session: Session, entities: Sequence[tables.Entity]) -> list[models.EntityMention]:
-    targets = [entity.id for entity in entities]
+    mentions = (
+        select(tables.Entity.id, tables.Item.id, tables.File.path, tables.Mention.line, tables.Mention.quote)
+        .join_from(tables.Entity, tables.Entity.items)
+        .join(tables.Item.mentions)
+        .join(tables.Item.range)
+        .join(tables.Range.file)
+        .where(tables.Entity.id.in_([entity.id for entity in entities]))
+        .order_by(tables.Entity.id, tables.File.path, tables.Mention.line)
+    )
     return [
         models.EntityMention(entity=entity, item=item, file=file, line=line, quote=quote)
-        for entity, item, file, line, quote in session.execute(select_entity_mentions(targets))
+        for entity, item, file, line, quote in session.execute(mentions)
     ]
 
 
@@ -60,8 +68,7 @@ def merge_entities_into_lowest_id(session: Session, entities: Sequence[tables.En
     for statement in list_merge_statements(kept, others):
         session.execute(statement, execution_options={"synchronize_session": False})
     session.expire_all()
-    _, merged = session.execute(select_merge_targets([kept])).one()
-    return models.FoundEntity.model_validate(merged, from_attributes=True)
+    return models.FoundEntity.model_validate(session.get_one(tables.Entity, kept), from_attributes=True)
 
 
 def change_entity(session: Session, edited: tables.Entity, change: models.Change) -> models.FoundEntity:

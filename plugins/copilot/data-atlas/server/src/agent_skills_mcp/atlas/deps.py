@@ -4,12 +4,12 @@ from typing import assert_never
 
 from fastmcp.dependencies import Depends
 from fastmcp.exceptions import ToolError
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy import select, tuple_
+from sqlalchemy.orm import Session
 from uncalled_for import CallArgument, without_dependencies
 
 from agent_skills_mcp.atlas.extraction import ItemDecision
 from agent_skills_mcp.atlas.models import CreateDecision, Decision, EntityId, ItemId, MatchDecision, RangeId, Stage
-from agent_skills_mcp.atlas.queries.entities import select_done_items, select_entities_described, select_merge_targets
 from agent_skills_mcp.atlas.sessions import open_session
 from agent_skills_mcp.atlas.settings import get_settings
 from agent_skills_mcp.atlas.tables import Entity, Item, Range
@@ -22,7 +22,8 @@ sent_entities = CallArgument("entities")
 
 def get_known_entities(entities: Sequence[EntityId] = sent_entities, session: Session = SessionDep) -> list[Entity]:
     """The entity that each sent id leads to after merges, in the order of the ids."""
-    targets = dict(session.execute(select_merge_targets(entities)).all())
+    known = session.scalars(select(Entity).where(Entity.id.in_(entities)))
+    targets = {entity.id: entity.merge_target for entity in known}
     if unknown := [each for each in entities if each not in targets]:
         raise ToolError(f"{', '.join(unknown)} is not an entity")
     return [targets[each] for each in entities]
@@ -34,11 +35,11 @@ sent_entity = CallArgument("entity")
 
 def get_known_entity(sent: EntityId = sent_entity, session: Session = SessionDep) -> Entity:
     """The entity that the sent id leads to after merges."""
-    match session.execute(select_merge_targets([sent])).one_or_none():
+    match session.get(Entity, sent):
         case None:
             raise ToolError(f"{sent} is not an entity")
-        case found:
-            return found[1]
+        case known:
+            return known.merge_target
 
 
 KnownEntityDep = Depends(get_known_entity)
@@ -47,8 +48,7 @@ sent_range = CallArgument("range")
 
 def get_known_range(sent: RangeId = sent_range, session: Session = SessionDep) -> Range:
     """The range of the sent id, with its file, its items and their mentions. It is part of the work of the last survey."""
-    with_work = (joinedload(Range.file), selectinload(Range.items).selectinload(Item.mentions))
-    match session.get(Range, sent, options=with_work):
+    match session.get(Range, sent):
         case Range(is_current=True) as known:
             return known
         case _:
@@ -94,13 +94,12 @@ def parse_decisions(
                 creates.append((label, description))
             case _ as never:
                 assert_never(never)
-    matched = dict(session.execute(select_merge_targets(matches)).all())
+    known = session.scalars(select(Entity).where(Entity.id.in_(matches)))
+    matched = {entity.id: entity.merge_target for entity in known}
     if unknown := [entity for entity in matches if entity not in matched]:
         raise ToolError(f"{', '.join(unknown)} is not an entity")
-    described = {
-        (label, description): entity
-        for label, description, entity in session.execute(select_entities_described(creates))
-    }
+    same = session.scalars(select(Entity).where(tuple_(Entity.label, Entity.description).in_(creates)))
+    described = {(entity.label, entity.description): entity.merge_target for entity in same}
     described |= {pair: Entity(*pair) for pair in dict.fromkeys(creates) if pair not in described}
     parsed: list[ItemDecision] = []
     for decision in decisions:
@@ -123,8 +122,9 @@ def get_decisions_on_range(
 def get_decisions_on_done_items(
     decisions: Sequence[Decision] = sent_decisions, session: Session = SessionDep
 ) -> list[ItemDecision]:
-    done = dict(session.execute(select_done_items([decision.item for decision in decisions])).all())
-    return parse_decisions(session, decisions, done, "a finished range")
+    sent = [decision.item for decision in decisions]
+    done = session.scalars(select(Item).join(Item.range).where(Item.id.in_(sent), Range.stage == Stage.done))
+    return parse_decisions(session, decisions, {item.id: item for item in done}, "a finished range")
 
 
 RangeDecisionsDep = Depends(get_decisions_on_range)

@@ -4,7 +4,7 @@ from pathlib import Path
 from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import OWL, SDO, SKOS
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.deps import GetSettingsDep, SessionDep, run_command
 from agent_skills_mcp.atlas.settings import Settings
@@ -19,7 +19,7 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
     for prefix, space in (("atlas", atlas), ("oa", oa), ("owl", OWL), ("schema", SDO), ("skos", SKOS)):
         graph.bind(prefix, space)
 
-    for entity in session.scalars(select(Entity).options(selectinload(Entity.names))):
+    for entity in session.scalars(select(Entity)):
         node = atlas[entity.id]
         graph.add((node, RDFS.label, Literal(entity.label)))
         graph.add((node, SDO.description, Literal(entity.description)))

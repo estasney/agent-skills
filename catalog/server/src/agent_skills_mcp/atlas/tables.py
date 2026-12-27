@@ -87,13 +87,15 @@ class Entity(Base):
     description: Mapped[str] = mapped_column()
     merged_into_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"))
 
-    merged_into: Mapped[Entity | None] = relationship(remote_side="Entity.id", back_populates="merged_from")
+    merged_into: Mapped[Entity | None] = relationship(
+        remote_side="Entity.id", back_populates="merged_from", lazy="joined", join_depth=1
+    )
     merged_from: Mapped[list[Entity]] = relationship(back_populates="merged_into")
     names: Mapped[dict[str, Name]] = relationship(
-        collection_class=attribute_keyed_dict("text"), back_populates="entity"
+        collection_class=attribute_keyed_dict("text"), back_populates="entity", lazy="selectin"
     )
     items: Mapped[list[Item]] = relationship(back_populates="entity")
-    files: Mapped[list[File]] = relationship(back_populates="entity")
+    files: Mapped[list[File]] = relationship(back_populates="entity", lazy="selectin")
 
     def __init__(self, label: str, description: str) -> None:
         self.label = label
@@ -172,9 +174,9 @@ class Range(Base):
     text: Mapped[str] = mapped_column()
     stage: Mapped[Stage] = mapped_column(default=Stage.mark)
 
-    file: Mapped[File] = relationship(back_populates="ranges")
+    file: Mapped[File] = relationship(back_populates="ranges", lazy="joined", innerjoin=True)
     items: Mapped[dict[str, Item]] = relationship(
-        collection_class=attribute_keyed_dict("key"), order_by="Item.id", back_populates="range"
+        collection_class=attribute_keyed_dict("key"), order_by="Item.id", back_populates="range", lazy="selectin"
     )
 
     def add_mention(self, start: int, stop: int) -> Item:
@@ -223,7 +225,7 @@ class Item(Base):
 
     range: Mapped[Range] = relationship(back_populates="items")
     entity: Mapped[Entity | None] = relationship(back_populates="items")
-    mentions: Mapped[dict[int, Mention]] = relationship(collection_class=attribute_keyed_dict("start"))
+    mentions: Mapped[dict[int, Mention]] = relationship(collection_class=attribute_keyed_dict("start"), lazy="selectin")
 
     @property
     def quotes(self) -> list[str]:

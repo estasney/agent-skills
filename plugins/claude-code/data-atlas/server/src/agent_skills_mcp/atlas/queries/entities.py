@@ -1,45 +1,10 @@
-from collections.abc import Collection, Sequence
+from collections.abc import Collection
 
-from sqlalchemy import Select, Update, func, or_, select, tuple_, update
-from sqlalchemy.orm import aliased, selectinload
+from sqlalchemy import Update, func, or_, select, update
+from sqlalchemy.orm import aliased
 
-from agent_skills_mcp.atlas.models import EntityId, ItemId, Stage
-from agent_skills_mcp.atlas.tables import Entity, File, Item, Mention, Name, Range
-
-
-def select_merge_targets(ids: Sequence[EntityId]) -> Select[EntityId, Entity]:
-    """Each id that an entity has, with the entity that the id leads to after merges."""
-    target = aliased(Entity)
-    return (
-        select(Entity.id, target)
-        .join(target, target.id == func.coalesce(Entity.merged_into_id, Entity.id))
-        .where(Entity.id.in_(ids))
-        .options(selectinload(target.names), selectinload(target.files))
-    )
-
-
-def select_entity_mentions(entities: Sequence[EntityId]) -> Select[EntityId, ItemId, str, int, str]:
-    """The entity, the item, the file path, the line and the quote of each mention of the entities."""
-    return (
-        select(Entity.id, Item.id, File.path, Mention.line, Mention.quote)
-        .join_from(Mention, Item)
-        .join(Entity, Entity.id == Item.entity_id)
-        .join(Range, Range.id == Item.range_id)
-        .join(File, File.id == Range.file_id)
-        .where(Entity.id.in_(entities))
-        .order_by(Entity.id, File.path, Mention.line)
-    )
-
-
-def select_entities_described(pairs: Collection[tuple[str, str]]) -> Select[str, str, Entity]:
-    """Each label and description that an entity has, with the entity that it leads to after merges."""
-    target = aliased(Entity)
-    return (
-        select(Entity.label, Entity.description, target)
-        .join(target, target.id == func.coalesce(Entity.merged_into_id, Entity.id))
-        .where(tuple_(Entity.label, Entity.description).in_(pairs))
-        .options(selectinload(target.names))
-    )
+from agent_skills_mcp.atlas.models import EntityId
+from agent_skills_mcp.atlas.tables import Entity, File, Item, Name
 
 
 def list_merge_statements(kept: EntityId, others: Collection[EntityId]) -> tuple[Update, ...]:
@@ -56,14 +21,4 @@ def list_merge_statements(kept: EntityId, others: Collection[EntityId]) -> tuple
         update(Item).where(Item.entity_id.in_(others)).values(entity_id=kept),
         update(File).where(File.entity_id.in_(others)).values(entity_id=kept),
         update(Name).where(Name.id.in_(one_per_text), Name.text.not_in(texts_of_kept)).values(entity_id=kept),
-    )
-
-
-def select_done_items(ids: Collection[ItemId]) -> Select[ItemId, Item]:
-    """Each id that an item of a finished range has, with the item and its mentions."""
-    return (
-        select(Item.id, Item)
-        .join(Range)
-        .where(Item.id.in_(ids), Range.stage == Stage.done)
-        .options(selectinload(Item.mentions))
     )
