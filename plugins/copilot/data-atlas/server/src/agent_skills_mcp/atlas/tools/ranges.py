@@ -1,0 +1,52 @@
+from sqlalchemy.orm import Session
+
+from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep
+from agent_skills_mcp.atlas.deps.ranges import KnownRangeDep
+from agent_skills_mcp.atlas.extraction.ranges import commit_range_stage, list_ranges_by_stage, read_range_work
+from agent_skills_mcp.atlas.models.extraction import ItemsUndecided, RangesListed, RangeWork, StageCommitted
+from agent_skills_mcp.atlas.models.ids import ListedRangeId
+from agent_skills_mcp.atlas.settings import Settings
+from agent_skills_mcp.atlas.tables.ranges import Range
+
+
+def list_ranges(
+    session: Session = SessionDep,
+) -> RangesListed:
+    """
+    List the ranges of the listed files that have work.
+    The reply has the R ids that wait for marks in `to_mark` and the R ids that wait for decisions in `to_resolve`.
+    It has the number of ranges that are done.
+    """
+    return list_ranges_by_stage(session)
+
+
+def read_range(
+    range: ListedRangeId,
+    known: Range = KnownRangeDep,
+    settings: Settings = GetSettingsDep,
+    session: Session = SessionDep,
+) -> RangeWork:
+    """
+    Read one range of text and its work.
+    The reply has the stage of the range.
+    It also has the absolute path of the file, the line where the range starts, and the text.
+    The text is the one that the last survey read.
+    The items are the ones that have no decision yet.
+    """
+    return read_range_work(session, settings, known)
+
+
+def commit(
+    range: ListedRangeId,
+    known: Range = KnownRangeDep,
+    session: Session = SessionDep,
+) -> StageCommitted | ItemsUndecided:
+    """
+    Close the current stage of a range.
+    At the mark stage its marks become the items to resolve.
+    At the resolve stage the range is done.
+    At the resolve stage the reply lists in `undecided` each item with no decision, and then nothing changes.
+    """
+    committed = commit_range_stage(known)
+    session.commit()
+    return committed

@@ -1,0 +1,77 @@
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+from fastmcp.exceptions import ToolError
+
+from tests.atlas.conftest import Atlas
+
+
+def list_paths_with_ranges(atlas: Atlas, folder: Path) -> set[str]:
+    """The path of each range that waits for marks, relative to the folder."""
+    return {
+        Path(str(atlas("read_range", range=each)["path"])).relative_to(folder).as_posix()
+        for each in atlas("list_ranges")["to_mark"]
+    }
+
+
+def test_survey_cuts_each_text_file_that_is_not_ignored_into_ranges(atlas: Atlas, folder: Path) -> None:
+    """
+    Arrange: a folder with a text file, a file that is not text and a file that `.gitignore` names.
+    Act: survey the folder.
+    Assert: the text files that are not ignored have ranges. The other two files have none.
+    """
+    (folder / "logo.png").write_bytes(b"\xff\xd8\x00")
+    (folder / ".gitignore").write_text("secret.txt\n")
+    (folder / "secret.txt").write_text("a password")
+
+    survey = atlas("list_inventory", location=str(folder))
+
+    assert survey == {"unopened": []}
+    assert list_paths_with_ranges(atlas, folder) == {".gitignore", "docs/orders.md"}
+
+
+def test_survey_of_a_repository_takes_tracked_and_new_files(atlas: Atlas, folder: Path) -> None:
+    """
+    Arrange: a git repository with a tracked file, a new file, an ignored file and a tracked file that is deleted.
+    Act: survey the repository.
+    Assert: the tracked file and the new file have ranges, and no other file has.
+    """
+    (folder / "gone.md").write_text("gone")
+    subprocess.run(["git", "init", "--quiet", folder], check=True)
+    subprocess.run(["git", "-C", folder, "add", "."], check=True)
+    (folder / "gone.md").unlink()
+    (folder / "new.md").write_text("new")
+    (folder / ".git" / "info" / "exclude").write_text("ignored.md\n")
+    (folder / "ignored.md").write_text("ignored")
+
+    atlas("list_inventory", location=str(folder))
+
+    assert list_paths_with_ranges(atlas, folder) == {"docs/orders.md", "new.md"}
+
+
+def test_survey_of_a_missing_location_fails(atlas: Atlas, folder: Path) -> None:
+    """
+    Arrange: a path where nothing is.
+    Act: survey it.
+    Assert: the call fails and names the path.
+    """
+    with pytest.raises(ToolError, match="missing"):
+        atlas("list_inventory", location=str(folder / "missing"))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens every file")
+def test_survey_names_a_file_that_it_cannot_open(atlas: Atlas, folder: Path) -> None:
+    """
+    Arrange: a file that this user may not read.
+    Act: survey the folder.
+    Assert: the file is in `unopened` and not in the inventory.
+    """
+    (folder / "closed.md").write_text("closed")
+    (folder / "closed.md").chmod(0)
+
+    survey = atlas("list_inventory", location=str(folder))
+
+    assert survey == {"unopened": ["closed.md"]}
+    assert list_paths_with_ranges(atlas, folder) == {"docs/orders.md"}

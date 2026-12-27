@@ -1,0 +1,68 @@
+import pytest
+from fastmcp.exceptions import ToolError
+
+from tests.atlas.conftest import Atlas
+
+
+def test_a_new_label_keeps_the_old_one_as_an_alias(atlas: Atlas, finished: dict[str, str]) -> None:
+    """
+    Arrange: the entity `orders`.
+    Act: give it the label `sales order`.
+    Assert: the old label is an alias, and search finds the entity by both.
+    """
+    edited = atlas("edit_entity", entity=finished["orders"], change={"label": "sales order"})
+
+    assert (edited["label"], edited["aliases"]) == ("sales order", ["orders"])
+    assert [hit["id"] for hit in atlas("search_entities", search="orders")["result"]] == [finished["orders"]]
+    assert [hit["id"] for hit in atlas("search_entities", search="Sales Order")["result"]] == [finished["orders"]]
+
+
+def test_an_alias_can_become_the_label(atlas: Atlas, finished: dict[str, str]) -> None:
+    """
+    Arrange: the entity `orders` with the label `sales order` and the alias `orders`.
+    Act: give it the label `orders` again.
+    Assert: the two names change roles, and the entity has no third name.
+    """
+    atlas("edit_entity", entity=finished["orders"], change={"label": "sales order"})
+
+    edited = atlas("edit_entity", entity=finished["orders"], change={"label": "orders"})
+
+    assert (edited["label"], edited["aliases"]) == ("orders", ["sales order"])
+
+
+def test_an_edit_changes_the_description_or_adds_aliases(atlas: Atlas, finished: dict[str, str]) -> None:
+    """
+    Arrange: the entity `orders`.
+    Act: give it a description, then two aliases.
+    Assert: the entity has the description and the aliases.
+    """
+    atlas("edit_entity", entity=finished["orders"], change={"description": "what a customer buys"})
+
+    edited = atlas("edit_entity", entity=finished["orders"], change={"aliases": ["purchases", "orders"]})
+
+    assert (edited["description"], edited["aliases"]) == ("what a customer buys", ["purchases"])
+
+
+def test_an_edit_with_two_changes_or_none_is_refused(atlas: Atlas, finished: dict[str, str]) -> None:
+    """
+    Arrange: the entity `orders`.
+    Act: send a change with a label and a description, then an empty change.
+    Assert: both calls fail at the change.
+    """
+    changes: list[dict[str, object]] = [{"label": "a", "description": "b"}, {}, {"aliases": []}]
+    for change in changes:
+        with pytest.raises(ToolError, match="change"):
+            atlas("edit_entity", entity=finished["orders"], change=change)
+
+
+def test_two_entities_cannot_have_the_same_label_and_description(atlas: Atlas, finished: dict[str, str]) -> None:
+    """
+    Arrange: the entities `orders` and `customer_account`, with one description for both.
+    Act: give `orders` the label of the other.
+    Assert: the call fails.
+    """
+    for name in ("orders", "customer_account"):
+        atlas("edit_entity", entity=finished[name], change={"description": "the same words"})
+
+    with pytest.raises(ToolError, match="Another entity has this label and this description"):
+        atlas("edit_entity", entity=finished["orders"], change={"label": "customer_account"})

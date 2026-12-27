@@ -4,7 +4,7 @@ from alembic import context
 from alembic.autogenerate.api import AutogenContext
 from sqlalchemy import Connection, create_engine
 
-from agent_skills_mcp.atlas.tables import Base, LetteredIdColumn
+from agent_skills_mcp.atlas.tables.base import Base, LetteredIdColumn
 
 
 def render_item(kind: str, item: object, autogen: AutogenContext) -> str | Literal[False]:

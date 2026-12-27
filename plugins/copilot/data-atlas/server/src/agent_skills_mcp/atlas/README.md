@@ -9,7 +9,7 @@ Data Atlas reads your files and stores what they name. Give an agent a folder. I
 3. The agent matches each name to an entity. It creates an entity when none fits.
 4. Search and lookup answer from what was recorded.
 
-The data-atlas plugin has an MCP server with one tool for each step. [tools.py](tools.py) has one function for each tool. The docstring of the function is the text that an agent reads.
+The data-atlas plugin has an MCP server with one tool for each step. [tools/](tools) has one function for each tool. The docstring of the function is the text that an agent reads.
 
 ## The inventory
 
@@ -86,17 +86,16 @@ Read [server.py](server.py) first. It adds the tools. `get_settings` in [setting
 
 | Part | Holds |
 | --- | --- |
-| [tools.py](tools.py) | the tools. Each one opens a transaction and calls one function. |
-| [models.py](models.py) | what a tool takes and gives |
-| [inventory.py](inventory.py) | the survey |
-| [extraction.py](extraction.py) | the marks and the decisions |
-| [directives.py](directives.py) | the text directive and the places it matches |
-| [entities.py](entities.py) | merge and edit |
-| [search.py](search.py) | the search by name |
-| [tables.py](tables.py) | the tables |
+| [tools/](tools) | the tools. Each one opens a transaction and calls one function. |
+| [models/](models) | what a tool takes and gives |
+| [inventory/](inventory) | the survey |
+| [extraction/](extraction) | the marks and the decisions, and the text directive with the places it matches |
+| [entities/](entities) | the mentions, the merge and the edit |
+| [search/](search) | the search by name |
+| [tables/](tables) | the tables |
 | [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. |
 | [sessions.py](sessions.py) | the sessions of the process |
-| [deps.py](deps.py) | what a tool or a command receives |
+| [deps/](deps) | what a tool or a command receives |
 | [export.py](export.py) | the RDF graph and its command |
 | [migrations/](migrations) | the revisions that make the tables. Alembic writes each one. `alembic.ini` in the `server` folder says how. |
 

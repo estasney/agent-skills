@@ -3,8 +3,18 @@ from collections.abc import AsyncGenerator
 from fastmcp import FastMCP
 from fastmcp.server.lifespan import lifespan
 
-from agent_skills_mcp.atlas import tools
 from agent_skills_mcp.atlas.sessions import get_sessionmaker
+from agent_skills_mcp.atlas.tools.decisions import resolve, revise
+from agent_skills_mcp.atlas.tools.entities import (
+    edit_entity,
+    get_entities,
+    get_mentions,
+    merge_entities,
+    search_entities,
+)
+from agent_skills_mcp.atlas.tools.inventory import list_inventory
+from agent_skills_mcp.atlas.tools.marks import mark
+from agent_skills_mcp.atlas.tools.ranges import commit, list_ranges, read_range
 
 
 def build_atlas_server() -> FastMCP:
@@ -17,18 +27,18 @@ def build_atlas_server() -> FastMCP:
 
     mcp = FastMCP("data-atlas", lifespan=run)
     for tool in (
-        tools.list_inventory,
-        tools.list_ranges,
-        tools.read_range,
-        tools.mark,
-        tools.commit,
-        tools.resolve,
-        tools.revise,
-        tools.search_entities,
-        tools.get_entities,
-        tools.get_mentions,
-        tools.merge_entities,
-        tools.edit_entity,
+        list_inventory,
+        list_ranges,
+        read_range,
+        mark,
+        commit,
+        resolve,
+        revise,
+        search_entities,
+        get_entities,
+        get_mentions,
+        merge_entities,
+        edit_entity,
     ):
         mcp.tool(tool, output_schema=None)
     return mcp

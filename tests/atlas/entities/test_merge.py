@@ -1,0 +1,56 @@
+from pathlib import Path
+
+from tests.atlas.conftest import Atlas
+
+
+def test_a_merge_keeps_the_lowest_id(atlas: Atlas, finished: dict[str, str]) -> None:
+    """
+    Arrange: the entities `customer_account` and `customer account`.
+    Act: merge them.
+    Assert: the first one has the name and the mentions of the other, and the other id leads to it.
+    """
+    kept, other = finished["customer_account"], finished["customer account"]
+
+    merged = atlas("merge_entities", entities=[other, kept])
+
+    assert (merged["id"], merged["aliases"]) == (kept, ["customer account"])
+    assert atlas("get_entities", entities=[other])["result"] == [merged]
+    assert [mention["entity"] for mention in atlas("get_mentions", entities=[other])["result"]] == [kept, kept]
+    assert [hit["id"] for hit in atlas("search_entities", search="customer account")["result"]] == [kept]
+
+
+def test_a_second_merge_and_a_merge_of_a_merged_entity_lead_to_the_kept_one(
+    atlas: Atlas, finished: dict[str, str]
+) -> None:
+    """
+    Arrange: `customer account` merged into `customer_account`, and `SalesOrderHeader` merged into `orders`.
+    Act: merge the two merged ids.
+    Assert: all four ids lead to `customer_account`, which has the names of the others.
+    """
+    atlas("merge_entities", entities=[finished["customer_account"], finished["customer account"]])
+    atlas("merge_entities", entities=[finished["SalesOrderHeader"], finished["orders"]])
+
+    merged = atlas("merge_entities", entities=[finished["customer account"], finished["orders"]])
+
+    assert (merged["label"], merged["aliases"]) == (
+        "customer_account",
+        ["SalesOrderHeader", "customer account", "orders"],
+    )
+    assert atlas("get_entities", entities=list(finished.values()))["result"] == [merged] * 4
+
+
+def test_a_merge_moves_the_linked_files_to_the_kept_entity(
+    atlas: Atlas, folder: Path, finished: dict[str, str]
+) -> None:
+    """
+    Arrange: a file linked to the entity with the higher id of two.
+    Act: merge the two entities.
+    Assert: the kept entity has the file.
+    """
+    path = str(folder / "docs" / "orders.md")
+    lower, higher = sorted((finished["customer_account"], finished["customer account"]), key=lambda each: int(each[1:]))
+    atlas("edit_entity", entity=higher, change={"files": [path]})
+
+    kept = atlas("merge_entities", entities=[lower, higher])
+
+    assert (kept["id"], [file["path"] for file in kept["files"]]) == (lower, [path])

@@ -7,9 +7,10 @@ from rdflib.namespace import OWL, SDO, SKOS
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.deps import GetSettingsDep, SessionDep, run_command
+from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep, run_command
 from agent_skills_mcp.atlas.settings import Settings
-from agent_skills_mcp.atlas.tables import Entity, File, Item, Mention, Range
+from agent_skills_mcp.atlas.tables.entities import Entity, File
+from agent_skills_mcp.atlas.tables.ranges import Item, Mention, Range
 
 
 def build_rdf_graph(session: Session, settings: Settings) -> Graph:
