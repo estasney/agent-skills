@@ -160,14 +160,14 @@ class Entity(Base):
         self.also_known_as.pop(label, None)
         self.add_alias(earlier)
 
-    def absorb(self, other: Entity) -> None:
-        """Take the names and the files of another entity. Its id leads to this entity from now on."""
-        for name in other.names:
-            self.add_alias(name)
-        other.also_known_as.clear()
-        for file in list(other.files):
-            file.entity = self
-        other.merged_into = self
+    def merge_into(self, kept: Entity) -> None:
+        """Give the names and the files to the kept entity. This id leads to it from now on."""
+        for name in self.names:
+            kept.add_alias(name)
+        self.also_known_as.clear()
+        for file in list(self.files):
+            file.entity = kept
+        self.merged_into = kept
 
 
 class Alias(Base):
