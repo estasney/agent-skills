@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from agent_skills_mcp.atlas import models, tables
 from agent_skills_mcp.atlas.directives import Directive, find_directive_places
 from agent_skills_mcp.atlas.models import Stage
-from agent_skills_mcp.atlas.queries.names import select_similar_names
+from agent_skills_mcp.atlas.queries.names import select_candidate_entities
 from agent_skills_mcp.atlas.settings import Settings
 
 
@@ -23,13 +23,13 @@ def read_range_work(session: Session, settings: Settings, text_range: tables.Ran
 
 
 def describe_item_with_candidates(session: Session, settings: Settings, item: tables.Item) -> models.ItemWithCandidates:
-    similar = select_similar_names(item.key, settings.similarity, settings.candidate_limit)
-    candidates = dict.fromkeys(name.entity for name in session.scalars(similar))
+    candidates = select_candidate_entities(item.key, settings.similarity, settings.candidate_limit)
     return models.ItemWithCandidates(
         id=item.id,
         quotes=item.quotes,
         candidates=[
-            models.Candidate(id=entity.id, label=entity.label, description=entity.description) for entity in candidates
+            models.Candidate(id=entity, label=label, description=description)
+            for entity, label, description in session.execute(candidates)
         ],
     )
 
@@ -38,8 +38,6 @@ def mark_names(
     session: Session, settings: Settings, text_range: tables.Range, directives: Sequence[Directive]
 ) -> models.NamesMarked:
     """Store a mention for each directive that matches one place. The reply names each directive that does not."""
-    if text_range.stage is not Stage.mark:
-        raise ValueError(f"The range is at stage {text_range.stage}. It takes marks at stage {Stage.mark} only")
     marked: dict[str, tables.Item] = {}
     unmatched: list[models.UnmatchedDirective] = []
     for directive in directives:
@@ -59,8 +57,6 @@ def mark_names(
 def resolve_items(
     session: Session, text_range: tables.Range, decisions: Sequence[models.Decision]
 ) -> models.ItemsResolved:
-    if text_range.stage is not Stage.resolve:
-        raise ValueError(f"The range is at stage {text_range.stage}. It takes decisions at stage {Stage.resolve} only")
     own = select(tables.Item).where(tables.Item.range_id == text_range.id)
     decided = [
         decide_item(session, session.scalars(own.where(tables.Item.id == decision.item)).one(), decision)

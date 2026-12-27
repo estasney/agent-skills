@@ -4,7 +4,14 @@ from pydantic import Field
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
-from agent_skills_mcp.atlas.deps import GetSettingsDep, KnownEntitiesDep, KnownRangeDep, SessionDep
+from agent_skills_mcp.atlas.deps import (
+    GetSettingsDep,
+    KnownEntitiesDep,
+    KnownRangeDep,
+    RangeToMarkDep,
+    RangeToResolveDep,
+    SessionDep,
+)
 from agent_skills_mcp.atlas.directives import Directive
 from agent_skills_mcp.atlas.entities import (
     change_entity,
@@ -88,7 +95,7 @@ def mark(
             "That white space goes in the prefix or the suffix.",
         ),
     ],
-    known: tables.Range = KnownRangeDep,
+    known: tables.Range = RangeToMarkDep,
     settings: Settings = GetSettingsDep,
     session: Session = SessionDep,
 ) -> models.NamesMarked:
@@ -131,7 +138,7 @@ def resolve(
             "A decision with `label` and `description` creates an entity.",
         ),
     ],
-    known: tables.Range = KnownRangeDep,
+    known: tables.Range = RangeToResolveDep,
     session: Session = SessionDep,
 ) -> models.ItemsResolved:
     """

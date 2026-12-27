@@ -6,7 +6,7 @@ from fastmcp.exceptions import ToolError
 from sqlalchemy.orm import Session
 from uncalled_for import CallArgument, without_dependencies
 
-from agent_skills_mcp.atlas.models import EntityId, RangeId
+from agent_skills_mcp.atlas.models import EntityId, RangeId, Stage
 from agent_skills_mcp.atlas.queries.entities import select_merge_targets
 from agent_skills_mcp.atlas.sessions import open_session
 from agent_skills_mcp.atlas.settings import get_settings
@@ -40,6 +40,22 @@ def get_known_range(sent: RangeId = sent_range, session: Session = SessionDep) -
 
 
 KnownRangeDep = Depends(get_known_range)
+
+
+def get_range_to_mark(known: Range = KnownRangeDep) -> Range:
+    if known.stage is not Stage.mark:
+        raise ToolError(f"{known.id} is at stage {known.stage}. It takes marks at stage {Stage.mark} only")
+    return known
+
+
+def get_range_to_resolve(known: Range = KnownRangeDep) -> Range:
+    if known.stage is not Stage.resolve:
+        raise ToolError(f"{known.id} is at stage {known.stage}. It takes decisions at stage {Stage.resolve} only")
+    return known
+
+
+RangeToMarkDep = Depends(get_range_to_mark)
+RangeToResolveDep = Depends(get_range_to_resolve)
 
 
 def run_command(command: Callable[..., None]) -> None:
