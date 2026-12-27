@@ -10,7 +10,7 @@ def test_a_new_label_keeps_the_old_one_as_an_alias(atlas: Atlas, finished: dict[
     Act: give it the label `sales order`.
     Assert: the old label is an alias, and search finds the entity by both.
     """
-    edited = atlas("edit_entity", entity=finished["orders"], change={"label": "sales order"})
+    edited = atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "sales order"})
 
     assert (edited["label"], edited["aliases"]) == ("sales order", ["orders"])
     assert [hit["id"] for hit in atlas("search_entities", search="orders")["result"]] == [finished["orders"]]
@@ -23,9 +23,9 @@ def test_an_alias_can_become_the_label(atlas: Atlas, finished: dict[str, str]) -
     Act: give it the label `orders` again.
     Assert: the two names change roles, and the entity has no third name.
     """
-    atlas("edit_entity", entity=finished["orders"], change={"label": "sales order"})
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "sales order"})
 
-    edited = atlas("edit_entity", entity=finished["orders"], change={"label": "orders"})
+    edited = atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "orders"})
 
     assert (edited["label"], edited["aliases"]) == ("orders", ["sales order"])
 
@@ -36,9 +36,11 @@ def test_an_edit_changes_the_description_or_adds_aliases(atlas: Atlas, finished:
     Act: give it a description, then two aliases.
     Assert: the entity has the description and the aliases.
     """
-    atlas("edit_entity", entity=finished["orders"], change={"description": "what a customer buys"})
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "describe", "description": "what a customer buys"})
 
-    edited = atlas("edit_entity", entity=finished["orders"], change={"aliases": ["purchases", "orders"]})
+    edited = atlas(
+        "edit_entity", entity=finished["orders"], change={"kind": "add_aliases", "aliases": ["purchases", "orders"]}
+    )
 
     assert (edited["description"], edited["aliases"]) == ("what a customer buys", ["purchases"])
 
@@ -46,10 +48,14 @@ def test_an_edit_changes_the_description_or_adds_aliases(atlas: Atlas, finished:
 def test_an_edit_with_two_changes_or_none_is_refused(atlas: Atlas, finished: dict[str, str]) -> None:
     """
     Arrange: the entity `orders`.
-    Act: send a change with a label and a description, then an empty change.
-    Assert: both calls fail at the change.
+    Act: send a relabel that also has a description, then an empty change, then a change with no alias to add.
+    Assert: each call fails at the change.
     """
-    changes: list[dict[str, object]] = [{"label": "a", "description": "b"}, {}, {"aliases": []}]
+    changes: list[dict[str, object]] = [
+        {"kind": "relabel", "label": "a", "description": "b"},
+        {},
+        {"kind": "add_aliases", "aliases": []},
+    ]
     for change in changes:
         with pytest.raises(ToolError, match="change"):
             atlas("edit_entity", entity=finished["orders"], change=change)
@@ -62,10 +68,10 @@ def test_two_entities_cannot_have_the_same_label_and_description(atlas: Atlas, f
     Assert: the call fails.
     """
     for name in ("orders", "customer_account"):
-        atlas("edit_entity", entity=finished[name], change={"description": "the same words"})
+        atlas("edit_entity", entity=finished[name], change={"kind": "describe", "description": "the same words"})
 
     with pytest.raises(ToolError, match="Another entity has this label and this description"):
-        atlas("edit_entity", entity=finished["orders"], change={"label": "customer_account"})
+        atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "customer_account"})
 
 
 def test_a_label_and_description_that_differ_only_in_case_are_the_same(atlas: Atlas, finished: dict[str, str]) -> None:
@@ -74,8 +80,10 @@ def test_a_label_and_description_that_differ_only_in_case_are_the_same(atlas: At
     Act: give `orders` the description `The Same Words`.
     Assert: the call fails.
     """
-    atlas("edit_entity", entity=finished["customer_account"], change={"description": "the same words"})
-    atlas("edit_entity", entity=finished["orders"], change={"label": "Customer_Account"})
+    atlas(
+        "edit_entity", entity=finished["customer_account"], change={"kind": "describe", "description": "the same words"}
+    )
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "Customer_Account"})
 
     with pytest.raises(ToolError, match="Another entity has this label and this description"):
-        atlas("edit_entity", entity=finished["orders"], change={"description": "The Same Words"})
+        atlas("edit_entity", entity=finished["orders"], change={"kind": "describe", "description": "The Same Words"})

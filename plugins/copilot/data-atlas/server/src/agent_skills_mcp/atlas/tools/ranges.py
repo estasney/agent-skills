@@ -1,9 +1,14 @@
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep
-from agent_skills_mcp.atlas.deps.ranges import KnownRangeDep
-from agent_skills_mcp.atlas.extraction.ranges import commit_range_stage, list_ranges_by_stage, read_range_work
-from agent_skills_mcp.atlas.models.extraction import ItemsUndecided, RangesListed, RangeWork, StageCommitted
+from agent_skills_mcp.atlas.deps.ranges import KnownRangeDep, StageCommitDep
+from agent_skills_mcp.atlas.extraction.ranges import (
+    StageCommit,
+    commit_range_stage,
+    list_ranges_by_stage,
+    read_range_work,
+)
+from agent_skills_mcp.atlas.models.extraction import RangesListed, RangeWork, StageCommitted
 from agent_skills_mcp.atlas.models.ids import ListedRangeId
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.ranges import Range
@@ -38,15 +43,18 @@ def read_range(
 
 def commit(
     range: ListedRangeId,
-    known: Range = KnownRangeDep,
+    stage_commit: StageCommit = StageCommitDep,
     session: Session = SessionDep,
-) -> StageCommitted | ItemsUndecided:
+) -> StageCommitted:
     """
     Close the current stage of a range.
     At the mark stage its marks become the items to resolve.
     At the resolve stage the range is done.
-    At the resolve stage the reply lists in `undecided` each item with no decision, and then nothing changes.
+    A commit at the resolve stage fails when an item has no decision, and then nothing changes.
+    The error names each such item.
+    Decide them with resolve and commit again.
+    A commit of a range that is done fails.
     """
-    committed = commit_range_stage(known)
+    committed = commit_range_stage(stage_commit)
     session.commit()
     return committed

@@ -1,3 +1,5 @@
+from typing import Annotated, Literal
+
 from pydantic import Field
 
 from agent_skills_mcp.atlas.models.base import ClosedModel, NonEmptyText
@@ -43,18 +45,22 @@ class EntityMention(ClosedModel):
 
 
 class RelabelChange(ClosedModel):
+    kind: Literal["relabel"]
     label: NonEmptyText = Field(description="the new label.\nThe old label becomes an alias.")
 
 
 class DescribeChange(ClosedModel):
+    kind: Literal["describe"]
     description: NonEmptyText = Field(description="the new description")
 
 
-class AliasChange(ClosedModel):
+class AddAliasesChange(ClosedModel):
+    kind: Literal["add_aliases"]
     aliases: list[NonEmptyText] = Field(min_length=1, description="aliases to add.\nThe entity keeps the ones it has.")
 
 
 class LinkFilesChange(ClosedModel):
+    kind: Literal["link_files"]
     files: list[NonEmptyText] = Field(
         min_length=1,
         description="absolute paths of files in the inventory to link to the entity.\n"
@@ -63,9 +69,11 @@ class LinkFilesChange(ClosedModel):
 
 
 class UnlinkFilesChange(ClosedModel):
-    unlink_files: list[NonEmptyText] = Field(
-        min_length=1, description="absolute paths of files to unlink from the entity"
-    )
+    kind: Literal["unlink_files"]
+    files: list[NonEmptyText] = Field(min_length=1, description="absolute paths of files to unlink from the entity")
 
 
-type Change = RelabelChange | DescribeChange | AliasChange | LinkFilesChange | UnlinkFilesChange
+type Change = Annotated[
+    RelabelChange | DescribeChange | AddAliasesChange | LinkFilesChange | UnlinkFilesChange,
+    Field(discriminator="kind"),
+]

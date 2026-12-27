@@ -1,5 +1,5 @@
 from functools import cached_property
-from typing import Annotated, assert_never
+from typing import Annotated, Literal, assert_never
 
 from pydantic import AfterValidator, Field
 
@@ -9,11 +9,13 @@ from agent_skills_mcp.atlas.names import FoldedPair, fold_name
 
 
 class MatchDecision(ClosedModel):
+    kind: Literal["match"]
     item: ItemId = Field(description="an M id of an item")
     entity: EntityId = Field(description="the Q id of the entity that the item is")
 
 
 class CreateDecision(ClosedModel):
+    kind: Literal["create"]
     item: ItemId = Field(description="an M id of an item")
     label: NonEmptyText = Field(description="the name of the new entity")
     description: NonEmptyText = Field(description="what tells the new entity apart from others with the same name")
@@ -23,7 +25,7 @@ class CreateDecision(ClosedModel):
         return FoldedPair(label=fold_name(self.label), description=fold_name(self.description))
 
 
-type Decision = MatchDecision | CreateDecision
+type Decision = Annotated[MatchDecision | CreateDecision, Field(discriminator="kind")]
 
 
 def refuse_equal_creates(decisions: list[Decision]) -> list[Decision]:

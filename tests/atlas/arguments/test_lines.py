@@ -51,34 +51,54 @@ def test_a_missing_argument_and_an_unknown_argument_get_one_line_each(atlas: Atl
     ]
 
 
-def test_a_decision_gets_the_lines_of_the_one_form_with_the_fewest_problems(atlas: Atlas) -> None:
+def test_a_tagged_union_gets_the_lines_of_its_kind_and_the_place_does_not_show_the_kind(atlas: Atlas) -> None:
     """
     Arrange: a server.
-    Act: resolve with a decision whose `entity` key is misspelled.
-    Assert: the lines are the two problems of a match, and no line is about a create.
+    Act: resolve with a match whose `entity` key is misspelled, a match to an id of another form, and a create with
+    no description. Then edit an entity with a relabel that has no label.
+    Assert: each line is a problem of the sent kind, with the description of that kind and a place without the kind.
     """
-    with pytest.raises(ToolError) as refused:
-        atlas("resolve", range="R1", decisions=[{"item": "M1", "entty": "Q1"}])
+    match = {"kind": "match", "item": "M1"}
+    sent = [{**match, "entty": "Q1"}, {**match, "entity": "X1"}, {"kind": "create", "item": "M2", "label": "a"}]
 
-    assert str(refused.value).splitlines() == [
+    with pytest.raises(ToolError) as decisions:
+        atlas("resolve", range="R1", decisions=sent)
+    with pytest.raises(ToolError) as change:
+        atlas("edit_entity", entity="Q1", change={"kind": "relabel"})
+
+    assert str(decisions.value).splitlines() == [
         "decisions[0].entity: Field required. Accepted: the Q id of the entity that the item is",
         'decisions[0].entty is "Q1". Extra inputs are not permitted',
+        'decisions[1].entity is "X1". It does not have the accepted form. '
+        "Accepted: the Q id of the entity that the item is",
+        "decisions[2].description: Field required. "
+        "Accepted: what tells the new entity apart from others with the same name",
     ]
+    assert str(change.value) == "change.label: Field required. Accepted: the new label"
 
 
-def test_a_change_that_is_close_to_no_one_form_gets_one_line_with_the_keys_of_each_form(atlas: Atlas) -> None:
+def test_a_missing_kind_and_an_unknown_kind_get_one_line_with_the_accepted_kinds(atlas: Atlas) -> None:
     """
     Arrange: a server.
-    Act: edit an entity with an empty change.
-    Assert: one line gives the description of the change and the keys of each of the five forms.
+    Act: resolve with a decision that has no `kind`, one whose `kind` is `merge` and one whose `kind` is a list.
+    Then edit an entity with an empty change.
+    Assert: each decision and the change get one line that names the kinds of the schema. A sent text is shown.
     """
-    with pytest.raises(ToolError) as refused:
+    no_kind = {"item": "M1", "entity": "Q1"}
+    sent = [no_kind, {**no_kind, "kind": "merge"}, {**no_kind, "kind": ["match"]}]
+
+    with pytest.raises(ToolError) as decisions:
+        atlas("resolve", range="R1", decisions=sent)
+    with pytest.raises(ToolError) as change:
         atlas("edit_entity", entity="Q1", change={})
 
-    assert str(refused.value) == (
-        "change: It matches none of the accepted forms. "
-        "Accepted: a new label, a new description, aliases to add, files to link, or files to unlink. "
-        "A form has the keys {label} or {description} or {aliases} or {files} or {unlink_files}"
+    assert str(decisions.value).splitlines() == [
+        'decisions[0].kind is missing. It must be "create" or "match"',
+        'decisions[1].kind is "merge". It must be "create" or "match"',
+        'decisions[2].kind: It must be "create" or "match"',
+    ]
+    assert str(change.value) == (
+        'change.kind is missing. It must be "add_aliases" or "describe" or "link_files" or "relabel" or "unlink_files"'
     )
 
 
@@ -88,10 +108,12 @@ def test_a_line_cuts_a_long_text_and_does_not_show_an_object(atlas: Atlas) -> No
     Act: search for a number, then add an alias of 200 letters and an alias that is an object.
     Assert: the number is shown, the text is cut after 80 letters, and the object is not shown.
     """
+    change = {"kind": "add_aliases", "aliases": ["a" * 200, {"name": "b"}], "more": "a" * 200}
+
     with pytest.raises(ToolError) as number:
         atlas("search_entities", search=7)
     with pytest.raises(ToolError) as aliases:
-        atlas("edit_entity", entity="Q1", change={"aliases": ["a" * 200, {"name": "b"}], "more": "a" * 200})
+        atlas("edit_entity", entity="Q1", change=change)
 
     assert str(number.value) == "search is 7. Input should be a valid string. Accepted: the name to look for"
     assert str(aliases.value).splitlines() == [

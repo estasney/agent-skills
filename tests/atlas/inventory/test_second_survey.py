@@ -62,7 +62,7 @@ def test_a_file_that_is_gone_leaves_the_work_and_keeps_its_records(
     Assert: no range waits, its range cannot be read, and its link to an entity stays.
     """
     path = folder / "docs" / "orders.md"
-    atlas("edit_entity", entity=finished["orders"], change={"files": [str(path)]})
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "link_files", "files": [str(path)]})
     path.unlink()
 
     atlas("list_inventory", location=str(folder))

@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.models.entities import (
-    AliasChange,
+    AddAliasesChange,
     Change,
     DescribeChange,
     FoundEntity,
@@ -20,7 +20,7 @@ from agent_skills_mcp.atlas.tables.entities import Entity, File
 
 def change_entity(session: Session, edited: Entity, change: Change) -> FoundEntity:
     match change:
-        case AliasChange(aliases=aliases):
+        case AddAliasesChange(aliases=aliases):
             for alias in aliases:
                 edited.add_alias(alias)
         case RelabelChange(label=label):
@@ -29,7 +29,7 @@ def change_entity(session: Session, edited: Entity, change: Change) -> FoundEnti
             edited.describe(description)
         case LinkFilesChange(files=paths):
             link_files(session, edited, paths)
-        case UnlinkFilesChange(unlink_files=paths):
+        case UnlinkFilesChange(files=paths):
             unlink_files(edited, paths)
         case _ as never:
             assert_never(never)

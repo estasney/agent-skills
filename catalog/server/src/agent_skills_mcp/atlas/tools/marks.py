@@ -36,6 +36,7 @@ def mark(
 ) -> NamesMarked:
     """
     Mark names in the text of a range at the mark stage.
+    Send all the Text Directives of the range in one call.
     The reply has one M item per name with its quotes and its candidate entities.
     The quotes of an item are the exact texts of its marks.
     They are a set: each exact text is there one time.
@@ -43,7 +44,6 @@ def mark(
     One directive that matches no place or more than one place fails the whole call, and the call marks nothing.
     The error names each such directive.
     Correct them and send all directives again.
-    Call it again to mark more names.
     A mark that the range already has stays as it is.
     """
     marked = mark_names(session, settings, known, marks)

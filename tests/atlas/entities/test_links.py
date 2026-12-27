@@ -16,7 +16,7 @@ def test_a_linked_file_is_part_of_the_details_of_its_entity(
     """
     path = str(folder / "docs" / "orders.md")
 
-    edited = atlas("edit_entity", entity=finished["orders"], change={"files": [path]})
+    edited = atlas("edit_entity", entity=finished["orders"], change={"kind": "link_files", "files": [path]})
 
     [found] = atlas("get_entities", entities=[finished["orders"]])["result"]
     assert edited["files"] == found["files"] == [{"path": path}]
@@ -29,10 +29,10 @@ def test_a_link_to_a_file_of_another_entity_is_refused(atlas: Atlas, folder: Pat
     Assert: the call fails and names the entity that has the file, and that entity keeps the file.
     """
     path = str(folder / "docs" / "orders.md")
-    atlas("edit_entity", entity=finished["orders"], change={"files": [path]})
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "link_files", "files": [path]})
 
     with pytest.raises(ToolError, match=f"orders\\.md is linked to {finished['orders']}"):
-        atlas("edit_entity", entity=finished["SalesOrderHeader"], change={"files": [path]})
+        atlas("edit_entity", entity=finished["SalesOrderHeader"], change={"kind": "link_files", "files": [path]})
 
     [first] = atlas("get_entities", entities=[finished["orders"]])["result"]
     assert [file["path"] for file in first["files"]] == [path]
@@ -45,13 +45,13 @@ def test_an_unlink_removes_the_file_from_its_entity(atlas: Atlas, folder: Path, 
     Assert: the entity has no file, and the second call fails and names the path.
     """
     path = str(folder / "docs" / "orders.md")
-    atlas("edit_entity", entity=finished["orders"], change={"files": [path]})
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "link_files", "files": [path]})
 
-    edited = atlas("edit_entity", entity=finished["orders"], change={"unlink_files": [path]})
+    edited = atlas("edit_entity", entity=finished["orders"], change={"kind": "unlink_files", "files": [path]})
 
     assert edited["files"] == []
     with pytest.raises(ToolError, match=r"orders\.md is not linked to this entity"):
-        atlas("edit_entity", entity=finished["orders"], change={"unlink_files": [path]})
+        atlas("edit_entity", entity=finished["orders"], change={"kind": "unlink_files", "files": [path]})
 
 
 def test_a_link_to_a_path_outside_the_inventory_fails(atlas: Atlas, folder: Path, finished: dict[str, str]) -> None:
@@ -61,4 +61,8 @@ def test_a_link_to_a_path_outside_the_inventory_fails(atlas: Atlas, folder: Path
     Assert: the call fails and names the path.
     """
     with pytest.raises(ToolError, match=r"missing\.md is not a file in the inventory"):
-        atlas("edit_entity", entity=finished["orders"], change={"files": [str(folder / "missing.md")]})
+        atlas(
+            "edit_entity",
+            entity=finished["orders"],
+            change={"kind": "link_files", "files": [str(folder / "missing.md")]},
+        )

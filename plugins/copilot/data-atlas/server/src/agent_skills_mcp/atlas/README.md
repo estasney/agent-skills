@@ -28,19 +28,19 @@ The next survey of a location brings the inventory in line with the disk.
 
 A range is a part of the text of one file, stored in the database. It ends at its last line end within the size limit. A line longer than the limit is cut at the limit.
 
-A range has three stages: `mark`, `resolve` and `done`. The server does not hand ranges to agents. `atlas_list_ranges` gives the ranges with work, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its decisions.
+A range has three stages: `mark`, `resolve` and `done`. `atlas_commit` closes the current stage of a range. A commit at the `resolve` stage fails when an item has no decision, and the error names each such item. A commit of a range that is done fails. The server does not hand ranges to agents. `atlas_list_ranges` gives the ranges with work, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its decisions.
 
-An agent sends each mark as a Text Directive in the form `text=[prefix-,]start[,end][,-suffix]`. A directive must match exactly one place in the range. One directive that does not fails the whole call: the server stores no mark of that call, and the error names each such directive. All marks of one name in a range are one item, and one decision covers the item. The quotes of an item are the exact texts of its marks. They are a set: each exact text is there one time, and their order means nothing.
+An agent sends each mark as a Text Directive in the form `text=[prefix-,]start[,end][,-suffix]`. It sends all the Text Directives of a range in one call. A directive must match exactly one place in the range. One directive that does not fails the whole call: the server stores no mark of that call, and the error names each such directive. All marks of one name in a range are one item, and one decision covers the item. The quotes of an item are the exact texts of its marks. They are a set: each exact text is there one time, and their order means nothing.
 
 ## Entities
 
-An entity has a label, a description and aliases. Each quote that an agent matches to an entity becomes an alias.
+An entity has a label, a description and aliases. A decision on an item has a `kind`. A `match` names an entity that exists, and a `create` makes an entity with a label and a description. Each quote that an agent matches to an entity becomes an alias.
 
 No two entities have the same label and the same description. Case and extra white space do not count. A create with the label and the description of an entity fails the whole call, and the error names that entity. Two creates in one call with the same label and description fail the whole call too.
 
 A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the mentions of the others. Their labels and their aliases become its aliases. Each other id leads to the kept entity. `atlas_get_entities` answers a merged id with the kept entity, as a Wikidata redirect does. That result names the merged id in `redirected_from`.
 
-An edit replaces the label or the description, or adds aliases. The old label becomes an alias. An edit can also link files of the inventory to the entity. A merge moves the linked files to the kept entity.
+An edit makes one change, and the `kind` of the change says which: `relabel`, `describe`, `add_aliases`, `link_files` or `unlink_files`. An edit replaces the label or the description, or adds aliases. The old label becomes an alias. An edit can also link files of the inventory to the entity. A merge moves the linked files to the kept entity.
 
 ## Search
 
@@ -56,7 +56,8 @@ A line says where the problem is, such as `decisions[1].entity`. It shows a sent
 
 - A text that does not match a pattern gets the description. It gets the regular expression only when the schema has no description there.
 - The sentence that a validator raised is the whole explanation.
-- Some arguments take one of several forms, such as a match or a create. Pydantic reports the problems of every form. The lines are those of the one form with the fewest. When more than one form has the fewest, one line names the keys of each form.
+- Some arguments are a tagged union: one key holds a tag, and the tag says which keys the object has. A decision is one, and its key `kind` holds `match` or `create`. Pydantic reports the problems of the sent tag only. The place in a line does not show the tag: it is `decisions[0].entity`, and not `decisions[0].match.entity`. The description is the one that the schema of that tag has there.
+- A tag that is missing or is not in the schema gets one line. The line names the key of the tag and each tag that the schema accepts.
 
 An error that the code raised passes as it is.
 

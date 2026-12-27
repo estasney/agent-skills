@@ -1,13 +1,12 @@
 from collections import defaultdict
 from collections.abc import Sequence
-from typing import assert_never
+from dataclasses import dataclass
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.models.extraction import (
     Candidate,
-    ItemsUndecided,
     ItemWithCandidates,
     RangesListed,
     RangeWork,
@@ -41,19 +40,20 @@ def describe_items_with_candidates(
     ]
 
 
-def commit_range_stage(text_range: Range) -> StageCommitted | ItemsUndecided:
-    match text_range.stage, text_range.undecided:
-        case Stage.mark, _:
-            text_range.stage = Stage.resolve
-        case Stage.resolve, []:
-            text_range.stage = Stage.done
-        case Stage.resolve, undecided:
-            return ItemsUndecided(undecided=[item.id for item in undecided])
-        case Stage.done, _:
-            raise ValueError("The range is done")
-        case _ as never:
-            assert_never(never)
-    return StageCommitted(range=text_range.id, stage=text_range.stage)
+@dataclass(frozen=True)
+class StageCommit:
+    """
+    A commit that closes the current stage of a range. `next_stage` is the stage that the range gets.
+    At the resolve stage, every item of the range has a decision.
+    """
+
+    text_range: Range
+    next_stage: Stage
+
+
+def commit_range_stage(commit: StageCommit) -> StageCommitted:
+    commit.text_range.stage = commit.next_stage
+    return StageCommitted(range=commit.text_range.id, stage=commit.next_stage)
 
 
 def list_ranges_by_stage(session: Session) -> RangesListed:

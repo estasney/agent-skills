@@ -27,13 +27,13 @@ Without workers, your ranges are the ones that `atlas_list_ranges` lists.
 Do these steps for each range that you have. Then stop.
 
 1. Read the range with `atlas_read_range`. When its stage is `resolve`, go to step 4. When its stage is `done`, take your next range.
-2. Mark each occurrence of each name in the text with `atlas_mark`. A name is a word or phrase that names one thing. A table name is one example and a business term is another. One directive that does not match exactly one place fails the whole call, and the call marks nothing. Correct each directive that the error names and send all directives again.
+2. Mark each occurrence of each name in the text with `atlas_mark`. Send all the Text Directives of the range in one call. A name is a word or phrase that names one thing. A table name is one example and a business term is another. One directive that does not match exactly one place fails the whole call, and the call marks nothing. Correct each directive that the error names and send all directives again.
 3. Close the mark stage with `atlas_commit`.
-4. Decide each item with `atlas_resolve`.
-   - Match when a candidate is the thing the text means. Read more about a candidate with `atlas_get_entities`.
-   - Create when no candidate is that thing. Write a description that tells it apart from others with the same name. A create with the label and the description of an entity fails the whole call. Match the item to the entity that the error names and send all decisions again.
+4. Decide each item with `atlas_resolve`. Each decision has a `kind`.
+   - Send kind `match` when a candidate is the thing the text means. Read more about a candidate with `atlas_get_entities`.
+   - Send kind `create` when no candidate is that thing. Write a description that tells it apart from others with the same name. A create with the label and the description of an entity fails the whole call. Match the item to the entity that the error names and send all decisions again.
    - Decide with the evidence you have and ask no one. A wrong match can be corrected later.
-5. Close the resolve stage with `atlas_commit`. When the reply lists `undecided`, go to step 4 for those items.
+5. Close the resolve stage with `atlas_commit`. The commit fails when an item has no decision. Then go to step 4 for the items that the error names.
 6. Go to step 1 with your next range.
 
 Correct what you find wrong.

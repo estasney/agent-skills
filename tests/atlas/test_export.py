@@ -22,7 +22,7 @@ def test_the_graph_has_the_entities_their_names_and_their_mentions(
     """
     atlas("merge_entities", entities=[finished["customer_account"], finished["customer account"]])
     path = folder / "docs" / "orders.md"
-    atlas("edit_entity", entity=finished["orders"], change={"files": [str(path)]})
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "link_files", "files": [str(path)]})
     settings = get_settings()
 
     with Session(settings.get_engine()) as session:

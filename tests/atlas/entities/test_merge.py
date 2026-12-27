@@ -50,7 +50,7 @@ def test_a_merge_moves_the_linked_files_to_the_kept_entity(
     """
     path = str(folder / "docs" / "orders.md")
     lower, higher = sorted((finished["customer_account"], finished["customer account"]), key=lambda each: int(each[1:]))
-    atlas("edit_entity", entity=higher, change={"files": [path]})
+    atlas("edit_entity", entity=higher, change={"kind": "link_files", "files": [path]})
 
     kept = atlas("merge_entities", entities=[lower, higher])
 

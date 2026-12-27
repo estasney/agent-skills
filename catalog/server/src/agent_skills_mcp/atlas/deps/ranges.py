@@ -1,9 +1,12 @@
+from typing import assert_never
+
 from fastmcp.dependencies import Depends
 from fastmcp.exceptions import ToolError
 from sqlalchemy.orm import Session
 from uncalled_for import CallArgument
 
 from agent_skills_mcp.atlas.deps.base import SessionDep
+from agent_skills_mcp.atlas.extraction.ranges import StageCommit
 from agent_skills_mcp.atlas.models.extraction import Stage
 from agent_skills_mcp.atlas.models.ids import RangeId
 from agent_skills_mcp.atlas.tables.ranges import Range
@@ -35,5 +38,25 @@ def get_range_to_resolve(known: Range = KnownRangeDep) -> Range:
     return known
 
 
+def get_stage_commit(known: Range = KnownRangeDep) -> StageCommit:
+    """
+    The commit that closes the current stage of the range. A range at the done stage stops the call.
+    A range at the resolve stage with an item that has no decision stops the call. The error names each such item.
+    """
+    match known.stage, known.undecided:
+        case Stage.mark, _:
+            return StageCommit(text_range=known, next_stage=Stage.resolve)
+        case Stage.resolve, []:
+            return StageCommit(text_range=known, next_stage=Stage.done)
+        case Stage.resolve, undecided:
+            items = ", ".join(item.id for item in undecided)
+            raise ToolError(f"{known.id} has no decision for {items}. It stays at stage {Stage.resolve}")
+        case Stage.done, _:
+            raise ToolError(f"{known.id} is at stage {Stage.done}. It has no stage to close")
+        case _ as never:
+            assert_never(never)
+
+
 RangeToMarkDep = Depends(get_range_to_mark)
 RangeToResolveDep = Depends(get_range_to_resolve)
+StageCommitDep = Depends(get_stage_commit)

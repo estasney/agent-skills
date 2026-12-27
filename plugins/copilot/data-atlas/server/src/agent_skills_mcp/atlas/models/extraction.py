@@ -40,10 +40,6 @@ class StageCommitted(ClosedModel):
     stage: Stage
 
 
-class ItemsUndecided(ClosedModel):
-    undecided: list[ItemId]
-
-
 class RangesListed(ClosedModel):
     unmarked: list[RangeId]
     unresolved: list[RangeId]

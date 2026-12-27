@@ -20,8 +20,8 @@ def resolve(
         Field(
             min_length=1,
             description="decisions on items of this range.\n"
-            "A decision with `entity` matches an entity that exists.\n"
-            "A decision with `label` and `description` creates an entity.",
+            "A decision of kind `match` matches the item to an entity that exists.\n"
+            "A decision of kind `create` creates an entity for the item.",
         ),
     ],
     known: Range = RangeToResolveDep,

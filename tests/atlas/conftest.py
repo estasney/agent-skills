@@ -84,7 +84,12 @@ def finished(atlas: Atlas, range_id: str) -> dict[str, str]:
     marked = atlas("mark", range=range_id, directives=[f"text={name}" for name in names])
     atlas("commit", range=range_id)
     decisions = [
-        {"item": item["id"], "label": item["quotes"][0], "description": f"the {item['quotes'][0]} of the shop"}
+        {
+            "kind": "create",
+            "item": item["id"],
+            "label": item["quotes"][0],
+            "description": f"the {item['quotes'][0]} of the shop",
+        }
         for item in marked["items"]
     ]
     resolved = atlas("resolve", range=range_id, decisions=decisions)
