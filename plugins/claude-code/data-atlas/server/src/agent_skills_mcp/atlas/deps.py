@@ -99,7 +99,7 @@ def parse_decisions(
     if unknown := [entity for entity in matches if entity not in matched]:
         raise ToolError(f"{', '.join(unknown)} is not an entity")
     same = session.scalars(select(Entity).where(tuple_(Entity.label, Entity.description).in_(creates)))
-    described = {(entity.label, entity.description): entity for entity in same}
+    described = {(entity.label, entity.description): entity.merge_target for entity in same}
     described |= {pair: Entity(*pair) for pair in dict.fromkeys(creates) if pair not in described}
 
     def choose_entity(decision: Decision) -> Entity:

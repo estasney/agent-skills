@@ -42,10 +42,10 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
 
     decided = select(Mention, Entity.id, File.path).join_from(Mention, Item).join(Range).join(File).join(Item.entity)
     for mention, entity, path in session.execute(decided):
-        annotation = atlas[f"mention/{mention.id}"]
-        target = atlas[f"mention/{mention.id}/target"]
-        position = atlas[f"mention/{mention.id}/position"]
-        quote = atlas[f"mention/{mention.id}/quote"]
+        annotation = atlas[f"mention/{mention.item_id}/{mention.start}"]
+        target = atlas[f"mention/{mention.item_id}/{mention.start}/target"]
+        position = atlas[f"mention/{mention.item_id}/{mention.start}/position"]
+        quote = atlas[f"mention/{mention.item_id}/{mention.start}/quote"]
         graph.add((annotation, RDF.type, oa.Annotation))
         graph.add((annotation, oa.motivatedBy, oa.identifying))
         graph.add((annotation, oa.hasBody, atlas[entity]))

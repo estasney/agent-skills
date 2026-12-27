@@ -38,7 +38,7 @@ An entity has a label, a description and aliases. Each quote that an agent match
 
 No two entities have the same label and the same description. A create with the label and the description of an entity matches that entity.
 
-A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the mentions of the others. Their labels and their aliases become its aliases. Each other id leads to the kept entity and has no names of its own.
+A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the mentions of the others. Their labels and their aliases become its aliases. Each other id leads to the kept entity.
 
 An edit replaces the label or the description, or adds aliases. The old label becomes an alias. An edit can also link files of the inventory to the entity. A merge moves the linked files to the kept entity.
 
@@ -62,10 +62,12 @@ uv run --frozen --no-dev python -m agent_skills_mcp.atlas.export > atlas.ttl
 | label | `rdfs:label` |
 | description | `schema:description` |
 | alias | `skos:altLabel` |
-| merged id | `owl:sameAs`, and nothing else |
+| merged id | `owl:sameAs` |
 | file | `schema:DigitalDocument` at the file URI of its path, with `schema:sha256` |
 | link of a file to an entity | `schema:about` |
 | mention | `oa:Annotation` with a position selector and a quote selector |
+
+A merged id has only `owl:sameAs`.
 
 ## Settings
 

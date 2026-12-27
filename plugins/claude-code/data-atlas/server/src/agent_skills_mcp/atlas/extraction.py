@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from agent_skills_mcp.atlas import models, tables
 from agent_skills_mcp.atlas.directives import Directive, find_directive_places
 from agent_skills_mcp.atlas.models import Stage
-from agent_skills_mcp.atlas.search import find_similar_entities
+from agent_skills_mcp.atlas.search import find_similar_entities, index_names
 from agent_skills_mcp.atlas.settings import Settings
 
 
@@ -71,6 +71,7 @@ def decide_items(session: Session, decisions: Sequence[ItemDecision]) -> list[mo
         for quote in decision.item.quotes:
             decision.entity.add_alias(quote)
     session.flush()
+    index_names(session, [decision.entity for decision in decisions])
     return [models.ItemDecided(item=decision.item.id, entity=decision.entity.id) for decision in decisions]
 
 

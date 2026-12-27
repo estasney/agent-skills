@@ -1,11 +1,13 @@
 from collections.abc import Sequence
 from typing import assert_never
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models
-from agent_skills_mcp.atlas.tables import Entity, File, Item, Mention, Name, Range, Role
+from agent_skills_mcp.atlas.search import index_names
+from agent_skills_mcp.atlas.tables import Entity, File, Item, Mention, Range
 
 
 def read_entity_mentions(session: Session, entities: Sequence[Entity]) -> list[models.EntityMention]:
@@ -26,25 +28,17 @@ def read_entity_mentions(session: Session, entities: Sequence[Entity]) -> list[m
 
 def merge_entities_into_lowest_id(session: Session, entities: Sequence[Entity]) -> models.FoundEntity:
     """
-    The entity with the lowest id is kept. Each other id, and each id that led to it, leads to the kept entity.
-    The kept entity gets the items, the files and the names of the others. Each of those names is an alias of it.
-    The names of an entity are a set, so a name that the kept entity has is not moved. It is deleted with the rest.
+    The entity with the lowest id is kept. It takes the names and the files of the others, and their items.
+    Each other id, and each id that led to it, leads to the kept entity.
     """
     sent = [entity.id for entity in entities]
-    kept, *others = session.scalars(select(Entity.id).where(Entity.id.in_(sent)).order_by(Entity.id))
-    connection = session.connection()
-    connection.execute(
-        update(Entity).where(or_(Entity.id.in_(others), Entity.merged_into_id.in_(others))).values(merged_into_id=kept)
-    )
-    connection.execute(update(Item).where(Item.entity_id.in_(others)).values(entity_id=kept))
-    connection.execute(update(File).where(File.entity_id.in_(others)).values(entity_id=kept))
-    names_of_others = Name.entity_id.in_(others)
-    connection.execute(
-        update(Name).prefix_with("OR IGNORE").where(names_of_others).values(entity_id=kept, role=Role.alias)
-    )
-    connection.execute(delete(Name).where(names_of_others))
-    session.expire_all()
-    return models.FoundEntity.model_validate(session.get_one(Entity, kept), from_attributes=True)
+    kept, *others = session.scalars(select(Entity).where(Entity.id.in_(sent)).order_by(Entity.id))
+    for other in others:
+        kept.absorb(other)
+    gone = [other.id for other in others]
+    session.execute(update(Entity).where(Entity.merged_into_id.in_(gone)).values(merged_into_id=kept.id))
+    session.execute(update(Item).where(Item.entity_id.in_(gone)).values(entity_id=kept.id))
+    return models.FoundEntity.model_validate(kept, from_attributes=True)
 
 
 def change_entity(session: Session, edited: Entity, change: models.Change) -> models.FoundEntity:
@@ -53,10 +47,8 @@ def change_entity(session: Session, edited: Entity, change: models.Change) -> mo
             for alias in aliases:
                 edited.add_alias(alias)
         case models.RelabelChange(label=label):
-            refuse_the_words_of_another_entity(session, edited, label, edited.description)
             edited.relabel(label)
         case models.DescribeChange(description=description):
-            refuse_the_words_of_another_entity(session, edited, edited.label, description)
             edited.description = description
         case models.LinkFilesChange(files=paths):
             link_files(session, edited, paths)
@@ -64,14 +56,12 @@ def change_entity(session: Session, edited: Entity, change: models.Change) -> mo
             unlink_files(edited, paths)
         case _ as never:
             assert_never(never)
+    try:
+        session.flush()
+    except IntegrityError as two_alike:
+        raise ValueError("Another entity has this label and this description") from two_alike
+    index_names(session, [edited])
     return models.FoundEntity.model_validate(edited, from_attributes=True)
-
-
-def refuse_the_words_of_another_entity(session: Session, edited: Entity, label: str, description: str) -> None:
-    """No two entities have the same label and the same description."""
-    other = select(Entity.id).where(Entity.label == label, Entity.description == description, Entity.id != edited.id)
-    if owner := session.scalars(other).first():
-        raise ValueError(f"{owner} has this label and this description")
 
 
 def link_files(session: Session, entity: Entity, paths: Sequence[str]) -> None:
