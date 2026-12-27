@@ -8,23 +8,26 @@ from sqlalchemy.ext.hybrid import hybrid_method, hybrid_property
 from sqlalchemy.orm import Mapped, attribute_keyed_dict, mapped_column, relationship
 
 from agent_skills_mcp.atlas.models.ids import EntityId
+from agent_skills_mcp.atlas.names import fold_name
 from agent_skills_mcp.atlas.tables.base import Base, entity_id_column
-from agent_skills_mcp.atlas.tables.names import Alias, fold_name, spelling_key
+from agent_skills_mcp.atlas.tables.names import Alias, spelling_key
 
 
 class Entity(Base):
     """
     A thing that the files name. It has one label, a description and a set of aliases.
+    `key` is the folded label and `description_key` is the folded description. No two entities have the same pair.
     A merged entity has no aliases: its id leads to the entity that it was merged into.
     """
 
     __tablename__ = "entity"
-    __table_args__ = (UniqueConstraint("label", "description"),)
+    __table_args__ = (UniqueConstraint("key", "description_key"),)
 
     id: Mapped[EntityId] = mapped_column(entity_id_column, primary_key=True)
     label: Mapped[str] = mapped_column()
     key: Mapped[str] = mapped_column(spelling_key(), index=True)
     description: Mapped[str] = mapped_column()
+    description_key: Mapped[str] = mapped_column()
     merged_into_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"), index=True)
 
     merged_into: Mapped[Entity | None] = relationship(remote_side="Entity.id", lazy="joined", join_depth=1)
@@ -37,6 +40,7 @@ class Entity(Base):
         self.label = label
         self.key = fold_name(label)
         self.description = description
+        self.description_key = fold_name(description)
 
     @property
     def aliases(self) -> list[str]:
@@ -72,6 +76,10 @@ class Entity(Base):
         self.key = fold_name(label)
         self.also_known_as.pop(label, None)
         self.add_alias(earlier)
+
+    def describe(self, description: str) -> None:
+        self.description = description
+        self.description_key = fold_name(description)
 
     def merge_into(self, kept: Entity) -> None:
         """Give the names and the files to the kept entity. This id leads to it from now on."""

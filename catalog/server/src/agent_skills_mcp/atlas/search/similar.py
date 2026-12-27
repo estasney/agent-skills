@@ -4,10 +4,11 @@ from dataclasses import dataclass
 from sqlalchemy import Integer, Select, String, column, func, select, values
 from sqlalchemy.orm import Session
 
+from agent_skills_mcp.atlas.names import split_trigrams
 from agent_skills_mcp.atlas.search.names import select_names
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.entities import Entity
-from agent_skills_mcp.atlas.tables.names import Spelling, Trigram, split_trigrams
+from agent_skills_mcp.atlas.tables.names import Spelling, Trigram
 
 
 @dataclass(frozen=True)

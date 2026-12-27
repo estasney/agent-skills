@@ -26,7 +26,7 @@ def change_entity(session: Session, edited: Entity, change: Change) -> FoundEnti
         case RelabelChange(label=label):
             edited.relabel(label)
         case DescribeChange(description=description):
-            edited.description = description
+            edited.describe(description)
         case LinkFilesChange(files=paths):
             link_files(session, edited, paths)
         case UnlinkFilesChange(unlink_files=paths):

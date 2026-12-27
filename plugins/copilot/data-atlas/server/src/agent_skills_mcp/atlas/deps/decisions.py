@@ -1,4 +1,5 @@
 from collections.abc import Mapping, Sequence
+from dataclasses import astuple
 from typing import assert_never
 
 from fastmcp.dependencies import Depends
@@ -10,8 +11,10 @@ from uncalled_for import CallArgument
 from agent_skills_mcp.atlas.deps.base import SessionDep
 from agent_skills_mcp.atlas.deps.ranges import RangeToResolveDep
 from agent_skills_mcp.atlas.extraction.decisions import ItemDecision
-from agent_skills_mcp.atlas.models.extraction import CreateDecision, Decision, MatchDecision, Stage
+from agent_skills_mcp.atlas.models.decisions import CreateDecision, Decision, MatchDecision
+from agent_skills_mcp.atlas.models.extraction import Stage
 from agent_skills_mcp.atlas.models.ids import EntityId, ItemId
+from agent_skills_mcp.atlas.names import FoldedPair
 from agent_skills_mcp.atlas.tables.entities import Entity
 from agent_skills_mcp.atlas.tables.ranges import Item, Range
 
@@ -23,34 +26,41 @@ def parse_decisions(
 ) -> list[ItemDecision]:
     """
     Each decision with its item and its entity. An item outside `items` or an id of no entity stops the call.
-    A create with the label and the description of an entity is that entity, and two equal creates are one new entity.
+    A create with the folded pair of an entity stops the call. The error names the entity that the pair leads to.
     """
     if unknown := [decision.item for decision in decisions if decision.item not in items]:
         raise ToolError(f"{', '.join(unknown)} is not an item of {place}")
     matches: list[EntityId] = []
-    creates: list[tuple[str, str]] = []
+    creates: list[CreateDecision] = []
     for decision in decisions:
         match decision:
             case MatchDecision(entity=entity):
                 matches.append(entity)
-            case CreateDecision(label=label, description=description):
-                creates.append((label, description))
+            case CreateDecision():
+                creates.append(decision)
             case _ as never:
                 assert_never(never)
     known = session.scalars(select(Entity).where(Entity.id.in_(matches)))
     matched = {entity.id: entity.merge_target for entity in known}
     if unknown := [entity for entity in matches if entity not in matched]:
         raise ToolError(f"{', '.join(unknown)} is not an entity")
-    same = session.scalars(select(Entity).where(tuple_(Entity.label, Entity.description).in_(creates)))
-    described = {(entity.label, entity.description): entity.merge_target for entity in same}
-    described |= {pair: Entity(*pair) for pair in dict.fromkeys(creates) if pair not in described}
+    pairs = [astuple(create.folded_pair) for create in creates]
+    same = session.scalars(select(Entity).where(tuple_(Entity.key, Entity.description_key).in_(pairs)))
+    taken = {FoldedPair(entity.key, entity.description_key): entity.merge_target.id for entity in same}
+    refused = [
+        f"The create for {create.item} has the label and the description of {taken[create.folded_pair]}"
+        for create in creates
+        if create.folded_pair in taken
+    ]
+    if refused:
+        raise ToolError(". ".join(refused))
 
     def choose_entity(decision: Decision) -> Entity:
         match decision:
             case MatchDecision(entity=entity):
                 return matched[entity]
             case CreateDecision(label=label, description=description):
-                return described[label, description]
+                return Entity(label, description)
             case _ as never:
                 assert_never(never)
 

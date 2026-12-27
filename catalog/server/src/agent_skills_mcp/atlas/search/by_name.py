@@ -2,11 +2,11 @@ from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.models.entities import SearchHit
+from agent_skills_mcp.atlas.names import fold_name
 from agent_skills_mcp.atlas.search.names import select_names
 from agent_skills_mcp.atlas.search.similar import find_similar_entities
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.entities import Entity
-from agent_skills_mcp.atlas.tables.names import fold_name
 
 
 def select_entities_named(key: str) -> Select[Entity, str]:

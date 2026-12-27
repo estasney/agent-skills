@@ -1,8 +1,8 @@
 """create tables
 
-Revision ID: 33d36239749e
+Revision ID: 325197a14720
 Revises:
-Create Date: 2026-12-27 03:35:50.089999
+Create Date: 2026-12-27 18:59:01.317057
 
 """
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "33d36239749e"
+revision: str = "325197a14720"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -33,6 +33,7 @@ def upgrade() -> None:
         sa.Column("label", sa.String(), nullable=False),
         sa.Column("key", sa.String(), nullable=False),
         sa.Column("description", sa.String(), nullable=False),
+        sa.Column("description_key", sa.String(), nullable=False),
         sa.Column("merged_into_id", sa.Integer(), nullable=True),
         sa.ForeignKeyConstraint(["key"], ["spelling.key"], initially="DEFERRED", deferrable=True),
         sa.ForeignKeyConstraint(
@@ -40,7 +41,7 @@ def upgrade() -> None:
             ["entity.id"],
         ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("label", "description"),
+        sa.UniqueConstraint("key", "description_key"),
     )
     with op.batch_alter_table("entity", schema=None) as batch_op:
         batch_op.create_index(batch_op.f("ix_entity_key"), ["key"], unique=False)

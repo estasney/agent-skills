@@ -36,7 +36,7 @@ An agent sends each mark as a text directive in the form `text=[prefix-,]start[,
 
 An entity has a label, a description and aliases. Each quote that an agent matches to an entity becomes an alias.
 
-No two entities have the same label and the same description. A create with the label and the description of an entity matches that entity.
+No two entities have the same label and the same description. Case and extra white space do not count. A create with the label and the description of an entity fails the whole call, and the error names that entity. Two creates in one call with the same label and description fail the whole call too.
 
 A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the mentions of the others. Their labels and their aliases become its aliases. Each other id leads to the kept entity.
 
@@ -93,6 +93,7 @@ Read [server.py](server.py) first. It adds the tools. `get_settings` in [setting
 | [entities/](entities) | the mentions, the merge and the edit |
 | [search/](search) | the search by name |
 | [tables/](tables) | the tables |
+| [names.py](names.py) | the folded form of a name, its trigrams, and the folded pair of a label and a description |
 | [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. |
 | [sessions.py](sessions.py) | the sessions of the process |
 | [deps/](deps) | what a tool or a command receives |

@@ -32,7 +32,7 @@ Do these steps for each range that you have. Then stop.
 3. Close the mark stage with `atlas_commit`.
 4. Decide each item with `atlas_resolve`.
    - Match when a candidate is the thing the text means. Read more about a candidate with `atlas_get_entities`.
-   - Create when no candidate is that thing. Write a description that tells it apart from others with the same name.
+   - Create when no candidate is that thing. Write a description that tells it apart from others with the same name. A create with the label and the description of an entity fails the whole call. Match the item to the entity that the error names and send all decisions again.
    - Decide with the evidence you have and ask no one. A wrong match can be corrected later.
 5. Close the resolve stage with `atlas_commit`. When the reply lists `undecided`, go to step 4 for those items.
 6. Go to step 1 with your next range.

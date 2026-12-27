@@ -8,7 +8,7 @@ from agent_skills_mcp.atlas.deps.decisions import DoneItemDecisionsDep, RangeDec
 from agent_skills_mcp.atlas.deps.ranges import RangeToResolveDep
 from agent_skills_mcp.atlas.extraction.decisions import ItemDecision, decide_items, resolve_items
 from agent_skills_mcp.atlas.models.base import Results
-from agent_skills_mcp.atlas.models.extraction import Decision, ItemDecided, ItemsResolved
+from agent_skills_mcp.atlas.models.decisions import Decisions, ItemDecided, ItemsResolved
 from agent_skills_mcp.atlas.models.ids import ListedRangeId
 from agent_skills_mcp.atlas.tables.ranges import Range
 
@@ -16,7 +16,7 @@ from agent_skills_mcp.atlas.tables.ranges import Range
 def resolve(
     range: ListedRangeId,
     decisions: Annotated[
-        list[Decision],
+        Decisions,
         Field(
             min_length=1,
             description="decisions on items of this range.\n"
@@ -30,7 +30,12 @@ def resolve(
 ) -> ItemsResolved:
     """
     Decide which entity each item of a range at the resolve stage is.
-    A create whose label and description equal those of an entity matches that entity.
+    No two entities have the same label and the same description.
+    Case and extra white space do not count.
+    A create with the label and the description of an entity fails the whole call, and the call decides nothing.
+    The error names that entity.
+    Match the item to it and send all decisions again.
+    Two creates in one call with the same label and description fail the whole call too.
     A match on a merged id matches the entity it was merged into.
     The reply lists the items that are still undecided.
     Call it again to decide more items or to change a decision.
@@ -41,12 +46,13 @@ def resolve(
 
 
 def revise(
-    decisions: Annotated[list[Decision], Field(min_length=1, description="decisions on items of finished ranges")],
+    decisions: Annotated[Decisions, Field(min_length=1, description="decisions on items of finished ranges")],
     parsed: list[ItemDecision] = DoneItemDecisionsDep,
     session: Session = SessionDep,
 ) -> Results[ItemDecided]:
     """
     Change the decision on an item of a finished range.
+    A create follows the same rules as in resolve.
     """
     decided = decide_items(session, parsed)
     session.commit()

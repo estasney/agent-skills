@@ -6,9 +6,9 @@ from sqlalchemy.orm import Mapped, attribute_keyed_dict, mapped_column, relation
 
 from agent_skills_mcp.atlas.models.extraction import Stage
 from agent_skills_mcp.atlas.models.ids import EntityId, ItemId, RangeId
+from agent_skills_mcp.atlas.names import fold_name
 from agent_skills_mcp.atlas.tables.base import Base, entity_id_column, item_id_column, range_id_column
 from agent_skills_mcp.atlas.tables.entities import Entity, File
-from agent_skills_mcp.atlas.tables.names import fold_name
 
 
 class Range(Base):

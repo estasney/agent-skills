@@ -1,0 +1,60 @@
+from functools import cached_property
+from typing import Annotated, assert_never
+
+from pydantic import AfterValidator, Field
+
+from agent_skills_mcp.atlas.models.base import ClosedModel, NonEmptyText
+from agent_skills_mcp.atlas.models.ids import EntityId, ItemId
+from agent_skills_mcp.atlas.names import FoldedPair, fold_name
+
+
+class MatchDecision(ClosedModel):
+    item: ItemId = Field(description="an M id of an item")
+    entity: EntityId = Field(description="the id of the entity that the item is")
+
+
+class CreateDecision(ClosedModel):
+    item: ItemId = Field(description="an M id of an item")
+    label: NonEmptyText = Field(description="the name of the new entity")
+    description: NonEmptyText = Field(description="what tells the new entity apart from others with the same name")
+
+    @cached_property
+    def folded_pair(self) -> FoldedPair:
+        return FoldedPair(label=fold_name(self.label), description=fold_name(self.description))
+
+
+type Decision = MatchDecision | CreateDecision
+
+
+def refuse_equal_creates(decisions: list[Decision]) -> list[Decision]:
+    """Two creates of one call with the same folded pair stop the call. The error names the items of each such pair."""
+    items: dict[FoldedPair, list[ItemId]] = {}
+    for decision in decisions:
+        match decision:
+            case MatchDecision():
+                pass
+            case CreateDecision(item=item, folded_pair=pair):
+                items.setdefault(pair, []).append(item)
+            case _ as never:
+                assert_never(never)
+    equal = [
+        f"The creates for {', '.join(alike)} have the same label and description"
+        for alike in items.values()
+        if len(alike) > 1
+    ]
+    if equal:
+        raise ValueError(". ".join(equal))
+    return decisions
+
+
+Decisions = Annotated[list[Decision], AfterValidator(refuse_equal_creates)]
+
+
+class ItemDecided(ClosedModel):
+    item: ItemId
+    entity: EntityId
+
+
+class ItemsResolved(ClosedModel):
+    decided: list[ItemDecided]
+    undecided: list[ItemId]

@@ -4,8 +4,9 @@ from sqlalchemy import CTE, select, union
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from agent_skills_mcp.atlas.names import fold_name, split_trigrams
 from agent_skills_mcp.atlas.tables.entities import Entity
-from agent_skills_mcp.atlas.tables.names import Alias, Spelling, Trigram, fold_name, split_trigrams
+from agent_skills_mcp.atlas.tables.names import Alias, Spelling, Trigram
 
 
 def select_names() -> CTE:
