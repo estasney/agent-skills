@@ -6,10 +6,10 @@ from sqlalchemy.orm import Session
 from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep
 from agent_skills_mcp.atlas.deps.marks import RangeMarksDep
 from agent_skills_mcp.atlas.deps.ranges import RangeToMarkDep
-from agent_skills_mcp.atlas.extraction.directives import Directive
-from agent_skills_mcp.atlas.extraction.marks import Mark, mark_names
-from agent_skills_mcp.atlas.models.extraction import NamesMarked
 from agent_skills_mcp.atlas.models.ids import ListedRangeId
+from agent_skills_mcp.atlas.models.marks import NamesMarked
+from agent_skills_mcp.atlas.recognition.directives import Directive
+from agent_skills_mcp.atlas.recognition.marks import Mark, mark_names
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.ranges import Range
 

@@ -6,10 +6,10 @@ from sqlalchemy.orm import Session
 from agent_skills_mcp.atlas.deps.base import SessionDep
 from agent_skills_mcp.atlas.deps.decisions import DoneItemDecisionsDep, RangeDecisionsDep
 from agent_skills_mcp.atlas.deps.ranges import RangeToResolveDep
-from agent_skills_mcp.atlas.extraction.decisions import ItemDecision, decide_items, resolve_items
 from agent_skills_mcp.atlas.models.base import Results
 from agent_skills_mcp.atlas.models.decisions import Decisions, ItemDecided, ItemsResolved
 from agent_skills_mcp.atlas.models.ids import ListedRangeId
+from agent_skills_mcp.atlas.resolution.decisions import ItemDecision, decide_items, resolve_items
 from agent_skills_mcp.atlas.tables.ranges import Range
 
 

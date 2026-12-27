@@ -11,7 +11,7 @@ from agent_skills_mcp.atlas.tables.ranges import Item
 def merge_entities_into_lowest_id(session: Session, entities: Sequence[Entity]) -> FoundEntity:
     """
     The entity with the lowest id is kept. It takes the names and the files of the others, and their items.
-    Each other id, and each id that led to it, leads to the kept entity.
+    Each other id, and each id that redirected to it, redirects to the kept entity.
     """
     sent = [entity.id for entity in entities]
     kept, *others = session.scalars(select(Entity).where(Entity.id.in_(sent)).order_by(Entity.id))

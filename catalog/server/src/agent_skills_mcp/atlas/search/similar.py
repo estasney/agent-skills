@@ -8,12 +8,15 @@ from agent_skills_mcp.atlas.names import split_trigrams
 from agent_skills_mcp.atlas.search.names import select_names
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.entities import Entity
-from agent_skills_mcp.atlas.tables.names import Spelling, Trigram
+from agent_skills_mcp.atlas.tables.names import NormalizedName, Trigram
 
 
 @dataclass(frozen=True)
 class SimilarEntity:
-    """An entity with a name like a sought folded name. `key` is the sought name and `name` is the name of the entity."""
+    """
+    An entity with a name like a sought normalized name.
+    `key` is the sought name and `name` is the name of the entity.
+    """
 
     key: str
     entity: Entity
@@ -22,9 +25,9 @@ class SimilarEntity:
 
 def select_similar_entities(keys: Collection[str], share: float, limit: int) -> Select[str, Entity, str]:
     """
-    For each folded name: the name, each entity with a name like it, and that name of the entity.
-    A name is like a folded name when its spelling has at least a share of the trigrams of the folded name.
-    Each folded name has at most `limit` entities, the most alike first. At least one folded name has a trigram.
+    For each normalized name: the name, each entity with a name like it, and that name of the entity.
+    A name is like a normalized name when its own normalized name has at least a share of the trigrams of that one.
+    Each normalized name has at most `limit` entities, the most alike first. At least one normalized name has a trigram.
     """
     sought = (
         values(column("key", String), column("gram", String), column("size", Integer), name="sought")
@@ -32,12 +35,12 @@ def select_similar_entities(keys: Collection[str], share: float, limit: int) -> 
         .cte()
     )
     shared = func.count()
-    likeness = shared * 1.0 / (sought.c.size + Spelling.size - shared)
+    likeness = shared * 1.0 / (sought.c.size + NormalizedName.size - shared)
     alike = (
-        select(sought.c.key, Spelling.key.label("spelling"), likeness.label("likeness"))
+        select(sought.c.key, NormalizedName.key.label("normalized_name"), likeness.label("likeness"))
         .join_from(sought, Trigram, Trigram.gram == sought.c.gram)
-        .join(Trigram.spelling)
-        .group_by(sought.c.key, Spelling.key)
+        .join(Trigram.normalized_name)
+        .group_by(sought.c.key, NormalizedName.key)
         .having(shared >= share * sought.c.size)
         .cte("alike")
     )
@@ -47,7 +50,7 @@ def select_similar_entities(keys: Collection[str], share: float, limit: int) -> 
     )
     names = (
         select(alike.c.key, name.c.entity_id, name.c.text, alike.c.likeness, among_names_of_entity.label("place"))
-        .join_from(alike, name, name.c.key == alike.c.spelling)
+        .join_from(alike, name, name.c.key == alike.c.normalized_name)
         .cte("names")
     )
     among_entities = func.row_number().over(partition_by=names.c.key, order_by=names.c.likeness.desc())
@@ -65,7 +68,7 @@ def select_similar_entities(keys: Collection[str], share: float, limit: int) -> 
 
 
 def find_similar_entities(session: Session, settings: Settings, keys: Collection[str]) -> list[SimilarEntity]:
-    """The entities with a name like each folded name, in the order of the names, the most alike first."""
+    """The entities with a name like each normalized name, in the order of the names, the most alike first."""
     if not any(split_trigrams(key) for key in keys):
         return []
     similar = select_similar_entities(keys, settings.similarity, settings.candidate_limit)

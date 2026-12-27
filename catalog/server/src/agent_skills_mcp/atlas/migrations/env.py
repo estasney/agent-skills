@@ -8,7 +8,7 @@ from agent_skills_mcp.atlas.tables.base import Base, LetteredIdColumn
 
 
 def render_item(kind: str, item: object, autogen: AutogenContext) -> str | Literal[False]:
-    """A revision has an id column as the integer that the database stores."""
+    """A migration has an id column as the integer that the database stores."""
     return "sa.Integer()" if isinstance(item, LetteredIdColumn) else False
 
 

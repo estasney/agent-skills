@@ -9,6 +9,8 @@ Data Atlas reads your files and stores what they name. Give an agent a folder. I
 3. The agent matches each marked name to an entity. It creates an entity when none fits.
 4. Search and lookup answer from what was recorded.
 
+Steps 2 and 3 are entity recognition and resolution. Recognition is step 2. Resolution is step 3.
+
 The data-atlas plugin has an MCP server with one tool for each step. [tools/](tools) has one function for each tool. The docstring of the function is the text that an agent reads.
 
 ## The inventory
@@ -28,7 +30,7 @@ The next survey of a location brings the inventory in line with the disk.
 
 A range is a part of the text of one file, stored in the database. It ends at its last line end within the size limit. A line longer than the limit is cut at the limit.
 
-A range has three stages: `mark`, `resolve` and `done`. `atlas_commit` closes the current stage of a range. A commit at the `resolve` stage fails when an item has no decision, and the error names each such item. A commit of a range that is done fails. The server does not hand ranges to agents. `atlas_list_ranges` gives the ranges with work, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its decisions.
+A range has three stages: `mark`, `resolve` and `done`. The `mark` stage is entity recognition. The `resolve` stage is entity resolution. `atlas_commit` closes the current stage of a range. A commit at the `resolve` stage fails when an item has no decision, and the error names each such item. A commit of a range that is done fails. The server does not hand ranges to agents. `atlas_list_ranges` gives the ranges with work, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its decisions.
 
 An agent sends each mark as a Text Directive in the form `text=[prefix-,]start[,end][,-suffix]`. It sends all the Text Directives of a range in one call. A directive must match exactly one place in the range. One directive that does not fails the whole call: the server stores no mark of that call, and the error names each such directive. All marks of one name in a range are one item, and one decision covers the item. The quotes of an item are the exact texts of its marks. They are a set: each exact text is there one time, and their order means nothing.
 
@@ -38,13 +40,13 @@ An entity has a label, a description and aliases. A decision on an item has a `k
 
 No two entities have the same label and the same description. Case and extra white space do not count. A create with the label and the description of an entity fails the whole call, and the error names that entity. Two creates in one call with the same label and description fail the whole call too.
 
-A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the mentions of the others. Their labels and their aliases become its aliases. Each other id leads to the kept entity. `atlas_get_entities` answers a merged id with the kept entity, as a Wikidata redirect does. That result names the merged id in `redirected_from`.
+A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the mentions of the others. Their labels and their aliases become its aliases. Each other id redirects to the kept entity. `atlas_get_entities` answers a merged id with the kept entity, as a Wikidata redirect does. That result names the merged id in `redirected_from`.
 
 An edit makes one change, and the `kind` of the change says which: `relabel`, `describe`, `add_aliases`, `link_files` or `unlink_files`. An edit replaces the label or the description, or adds aliases. The old label becomes an alias. An edit can also link files of the inventory to the entity. A merge moves the linked files to the kept entity.
 
 ## Search
 
-A search first looks for a label or an alias that equals the name. Case and extra white space do not count.
+A search first looks for a label or an alias that equals the name. Case and extra white space do not count. The name without these differences is its normalized name.
 
 When there is none, it gives the names that have at least half of the trigrams of the sought name, the most alike first. `customerAccount` finds `customer_account`, `order` finds `salesorderheader`, and `statuses` finds `status`.
 
@@ -54,7 +56,7 @@ Data Atlas keeps each earlier state of what a tool changes, as Wikidata does. No
 
 A revision is one tool call that changed the database, as one commit in Git. It has a number and a time. A call that changes nothing makes no revision. A call that fails makes no revision.
 
-The tables of the entities, the aliases, the files, the ranges, the items and the mentions hold the current state. Each row has the revision that wrote it. Each of these tables has a history table. When a call changes or deletes a row, the earlier row goes to the history table, with the revision that wrote it and the revision that ended it. A row that one call changes two times goes there one time. The spellings and the trigrams have no history, because they are an index of the names.
+The tables of the entities, the aliases, the files, the ranges, the items and the mentions hold the current state. Each row has the revision that wrote it. Each of these tables has a history table. When a call changes or deletes a row, the earlier row goes to the history table, with the revision that wrote it and the revision that ended it. A row that one call changes two times goes there one time. The normalized names and the trigrams have no history, because they are an index of the names.
 
 Triggers in the database do this work. The code does one thing: each commit closes its revision. The database refuses a commit that leaves a revision open, when the connection checks foreign keys.
 
@@ -112,12 +114,14 @@ Read [server.py](server.py) first. It adds the tools and the middleware. `get_se
 | [tools/](tools) | the tools. Each one opens a transaction and calls one function. |
 | [models/](models) | what a tool takes and gives |
 | [inventory/](inventory) | the survey |
-| [extraction/](extraction) | the marks and the decisions, and the Text Directive with the places it matches |
+| [recognition/](recognition) | entity recognition: the marks, and the Text Directive with the places it matches |
+| [resolution/](resolution) | entity resolution: the decisions |
+| [ranges/](ranges) | what recognition and resolution both use: the work of a range, its items with their candidates, and its stages |
 | [entities/](entities) | the mentions, the merge, the edit, and the redirect of a merged id |
 | [search/](search) | the search by name |
 | [tables/](tables) | the tables |
 | [tables/history.py](tables/history.py) | the revision, and the history table of each table that keeps its earlier rows |
-| [names.py](names.py) | the folded form of a name, its trigrams, and the folded pair of a label and a description |
+| [names.py](names.py) | the normalized form of a name, its trigrams, and the normalized pair of a label and a description |
 | [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. Each commit on the engine closes its revision. |
 | [sessions.py](sessions.py) | the sessions of the process |
 | [deps/](deps) | what a tool or a command receives |

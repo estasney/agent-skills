@@ -1,7 +1,8 @@
 from enum import StrEnum
 
 from agent_skills_mcp.atlas.models.base import ClosedModel
-from agent_skills_mcp.atlas.models.ids import EntityId, ItemId, RangeId
+from agent_skills_mcp.atlas.models.ids import RangeId
+from agent_skills_mcp.atlas.models.items import ItemWithCandidates
 
 
 class Stage(StrEnum):
@@ -10,28 +11,12 @@ class Stage(StrEnum):
     done = "done"
 
 
-class Candidate(ClosedModel):
-    id: EntityId
-    label: str
-    description: str
-
-
-class ItemWithCandidates(ClosedModel):
-    id: ItemId
-    quotes: list[str]
-    candidates: list[Candidate]
-
-
 class RangeWork(ClosedModel):
     range: RangeId
     stage: Stage
     path: str
     line: int
     text: str
-    items: list[ItemWithCandidates]
-
-
-class NamesMarked(ClosedModel):
     items: list[ItemWithCandidates]
 
 

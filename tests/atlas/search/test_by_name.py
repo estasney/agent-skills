@@ -18,7 +18,7 @@ def test_a_search_that_equals_a_name_returns_only_that_name(atlas: Atlas, finish
             "id": finished["customer_account"],
             "label": "customer_account",
             "description": "the customer_account of the shop",
-            "match": "customer_account",
+            "name": "customer_account",
         }
     ]
 

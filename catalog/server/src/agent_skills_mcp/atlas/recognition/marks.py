@@ -3,9 +3,9 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.extraction.directives import TextPlace
-from agent_skills_mcp.atlas.extraction.ranges import describe_items_with_candidates
-from agent_skills_mcp.atlas.models.extraction import NamesMarked
+from agent_skills_mcp.atlas.models.marks import NamesMarked
+from agent_skills_mcp.atlas.ranges.items import describe_items_with_candidates
+from agent_skills_mcp.atlas.recognition.directives import TextPlace
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.ranges import Range
 

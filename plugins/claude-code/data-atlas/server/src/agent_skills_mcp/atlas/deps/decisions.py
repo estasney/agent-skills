@@ -10,11 +10,11 @@ from uncalled_for import CallArgument
 
 from agent_skills_mcp.atlas.deps.base import SessionDep
 from agent_skills_mcp.atlas.deps.ranges import RangeToResolveDep
-from agent_skills_mcp.atlas.extraction.decisions import ItemDecision
 from agent_skills_mcp.atlas.models.decisions import CreateDecision, Decision, MatchDecision
-from agent_skills_mcp.atlas.models.extraction import Stage
 from agent_skills_mcp.atlas.models.ids import EntityId, ItemId
-from agent_skills_mcp.atlas.names import FoldedPair
+from agent_skills_mcp.atlas.models.ranges import Stage
+from agent_skills_mcp.atlas.names import NormalizedPair
+from agent_skills_mcp.atlas.resolution.decisions import ItemDecision
 from agent_skills_mcp.atlas.tables.entities import Entity
 from agent_skills_mcp.atlas.tables.ranges import Item, Range
 
@@ -26,7 +26,7 @@ def parse_decisions(
 ) -> list[ItemDecision]:
     """
     Each decision with its item and its entity. An item outside `items` or an id of no entity stops the call.
-    A create with the folded pair of an entity stops the call. The error names the entity that the pair leads to.
+    A create with the normalized pair of an entity stops the call. The error names the redirect target of that entity.
     """
     if unknown := [decision.item for decision in decisions if decision.item not in items]:
         raise ToolError(f"{', '.join(unknown)} is not an item of {place}")
@@ -41,16 +41,16 @@ def parse_decisions(
             case _ as never:
                 assert_never(never)
     known = session.scalars(select(Entity).where(Entity.id.in_(matches)))
-    matched = {entity.id: entity.merge_target for entity in known}
+    matched = {entity.id: entity.redirect_target for entity in known}
     if unknown := [entity for entity in matches if entity not in matched]:
         raise ToolError(f"{', '.join(unknown)} is not an entity")
-    pairs = [astuple(create.folded_pair) for create in creates]
+    pairs = [astuple(create.normalized_pair) for create in creates]
     same = session.scalars(select(Entity).where(tuple_(Entity.key, Entity.description_key).in_(pairs)))
-    taken = {FoldedPair(entity.key, entity.description_key): entity.merge_target.id for entity in same}
+    taken = {NormalizedPair(entity.key, entity.description_key): entity.redirect_target.id for entity in same}
     refused = [
-        f"The create for {create.item} has the label and the description of {taken[create.folded_pair]}"
+        f"The create for {create.item} has the label and the description of {taken[create.normalized_pair]}"
         for create in creates
-        if create.folded_pair in taken
+        if create.normalized_pair in taken
     ]
     if refused:
         raise ToolError(". ".join(refused))

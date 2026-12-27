@@ -4,9 +4,9 @@ from sqlalchemy import ColumnElement, ForeignKey, Index, UniqueConstraint, and_
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, attribute_keyed_dict, mapped_column, relationship
 
-from agent_skills_mcp.atlas.models.extraction import Stage
 from agent_skills_mcp.atlas.models.ids import EntityId, ItemId, RangeId
-from agent_skills_mcp.atlas.names import fold_name
+from agent_skills_mcp.atlas.models.ranges import Stage
+from agent_skills_mcp.atlas.names import normalize_name
 from agent_skills_mcp.atlas.tables.base import entity_id_column, item_id_column, range_id_column
 from agent_skills_mcp.atlas.tables.entities import Entity, File
 from agent_skills_mcp.atlas.tables.history import HasHistory
@@ -37,7 +37,7 @@ class Range(HasHistory):
         A mention that the range has at that start stays as it is.
         """
         quote = self.text[start:stop]
-        item = self.items.setdefault(fold_name(quote), Item(key=fold_name(quote)))
+        item = self.items.setdefault(normalize_name(quote), Item(key=normalize_name(quote)))
         item.mentions.setdefault(
             self.start + start,
             Mention(

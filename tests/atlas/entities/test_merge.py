@@ -7,7 +7,7 @@ def test_a_merge_keeps_the_lowest_id(atlas: Atlas, finished: dict[str, str]) -> 
     """
     Arrange: the entities `customer_account` and `customer account`.
     Act: merge them.
-    Assert: the first one has the name and the mentions of the other, and the other id leads to it.
+    Assert: the first one has the name and the mentions of the other, and the other id redirects to it.
     """
     kept, other = finished["customer_account"], finished["customer account"]
 
@@ -19,13 +19,13 @@ def test_a_merge_keeps_the_lowest_id(atlas: Atlas, finished: dict[str, str]) -> 
     assert [hit["id"] for hit in atlas("search_entities", search="customer account")["result"]] == [kept]
 
 
-def test_a_second_merge_and_a_merge_of_a_merged_entity_lead_to_the_kept_one(
+def test_a_second_merge_and_a_merge_of_a_merged_entity_redirect_to_the_kept_one(
     atlas: Atlas, finished: dict[str, str]
 ) -> None:
     """
     Arrange: `customer account` merged into `customer_account`, and `SalesOrderHeader` merged into `orders`.
     Act: merge the two merged ids.
-    Assert: all four ids lead to `customer_account`, which has the names of the others.
+    Assert: all four ids redirect to `customer_account`, which has the names of the others.
     """
     atlas("merge_entities", entities=[finished["customer_account"], finished["customer account"]])
     atlas("merge_entities", entities=[finished["SalesOrderHeader"], finished["orders"]])

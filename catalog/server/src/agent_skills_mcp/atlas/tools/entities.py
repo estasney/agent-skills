@@ -29,7 +29,7 @@ def search_entities(
     """
     Find entities by name.
     Each result has its id, label and description.
-    Its `match` is the label or alias that was found.
+    Its `name` is the label or alias that was found.
     A search that equals a label or an alias returns only the entities with that name.
     Case and extra white space do not count.
     Any other search returns similar names.
@@ -72,7 +72,7 @@ def merge_entities(
 ) -> FoundEntity:
     """
     Merge entities that are the same thing.
-    The entity with the lowest id is kept and every other id leads to it.
+    The entity with the lowest id is kept and every other id redirects to it.
     The kept entity gets the mentions and the linked files of the others.
     Their labels and their aliases become aliases of the kept entity.
     """

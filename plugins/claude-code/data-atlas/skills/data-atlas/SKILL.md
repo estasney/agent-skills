@@ -15,6 +15,8 @@ You may start `data-atlas:atlas-worker` subagents with the Agent tool. Each one 
 
 Call `atlas_list_ranges` before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
 
+The person chooses how many workers run at one time. Ask the person for that number when the person has not given one.
+
 Give each worker its ranges as R ids in the message that starts it. You decide how many ranges a worker gets. Give each range to one worker only.
 
 Tell the person what failed when a worker cannot start or ends with an error. Use one line for each worker. Then continue.

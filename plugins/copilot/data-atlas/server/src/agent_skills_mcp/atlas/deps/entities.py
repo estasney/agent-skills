@@ -18,14 +18,14 @@ def get_known_entities(
     entities: Sequence[EntityId] = sent_entities, session: Session = SessionDep
 ) -> list[KnownEntity]:
     """
-    The entity that each sent id leads to after merges, in the order of the ids.
+    The redirect target of each sent id, in the order of the ids.
     The entity of a merged id has that id as the id it was redirected from.
     """
     sent = {entity.id: entity for entity in session.scalars(select(Entity).where(Entity.id.in_(entities)))}
     if unknown := [each for each in entities if each not in sent]:
         raise ToolError(f"{', '.join(unknown)} is not an entity")
     return [
-        KnownEntity(entity=sent[each].merge_target, redirected_from=each if sent[each].is_merged else None)
+        KnownEntity(entity=sent[each].redirect_target, redirected_from=each if sent[each].is_merged else None)
         for each in entities
     ]
 
@@ -35,12 +35,12 @@ sent_entity = CallArgument("entity")
 
 
 def get_known_entity(sent: EntityId = sent_entity, session: Session = SessionDep) -> Entity:
-    """The entity that the sent id leads to after merges."""
+    """The redirect target of the sent id."""
     match session.get(Entity, sent):
         case None:
             raise ToolError(f"{sent} is not an entity")
         case known:
-            return known.merge_target
+            return known.redirect_target
 
 
 KnownEntityDep = Depends(get_known_entity)

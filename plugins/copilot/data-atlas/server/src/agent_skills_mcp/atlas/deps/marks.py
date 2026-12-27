@@ -5,8 +5,8 @@ from fastmcp.exceptions import ToolError
 from uncalled_for import CallArgument
 
 from agent_skills_mcp.atlas.deps.ranges import RangeToMarkDep
-from agent_skills_mcp.atlas.extraction.directives import Directive, find_directive_places
-from agent_skills_mcp.atlas.extraction.marks import Mark
+from agent_skills_mcp.atlas.recognition.directives import Directive, find_directive_places
+from agent_skills_mcp.atlas.recognition.marks import Mark
 from agent_skills_mcp.atlas.tables.ranges import Range
 
 sent_directives = CallArgument("directives")

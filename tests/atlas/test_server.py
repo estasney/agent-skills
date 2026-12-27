@@ -56,7 +56,7 @@ def test_the_database_path_starts_at_the_data_directory(data_dir: Path) -> None:
 
 def test_a_database_of_an_unknown_version_stops_the_server(data_dir: Path, atlas: Atlas) -> None:
     """
-    Arrange: a database file that carries the mark of a revision that this version does not have.
+    Arrange: a database file at a migration that this version does not have.
     Act: call a tool, which starts the server.
     Assert: the server does not start.
     """

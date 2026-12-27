@@ -6,9 +6,9 @@ from sqlalchemy.orm import Session
 from uncalled_for import CallArgument
 
 from agent_skills_mcp.atlas.deps.base import SessionDep
-from agent_skills_mcp.atlas.extraction.ranges import StageCommit
-from agent_skills_mcp.atlas.models.extraction import Stage
 from agent_skills_mcp.atlas.models.ids import RangeId
+from agent_skills_mcp.atlas.models.ranges import Stage
+from agent_skills_mcp.atlas.ranges.stages import StageCommit
 from agent_skills_mcp.atlas.tables.ranges import Range
 
 sent_range = CallArgument("range")

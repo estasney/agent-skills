@@ -2,14 +2,10 @@ from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep
 from agent_skills_mcp.atlas.deps.ranges import KnownRangeDep, StageCommitDep
-from agent_skills_mcp.atlas.extraction.ranges import (
-    StageCommit,
-    commit_range_stage,
-    list_ranges_by_stage,
-    read_range_work,
-)
-from agent_skills_mcp.atlas.models.extraction import RangesListed, RangeWork, StageCommitted
 from agent_skills_mcp.atlas.models.ids import ListedRangeId
+from agent_skills_mcp.atlas.models.ranges import RangesListed, RangeWork, StageCommitted
+from agent_skills_mcp.atlas.ranges.stages import StageCommit, commit_range_stage, list_ranges_by_stage
+from agent_skills_mcp.atlas.ranges.work import read_range_work
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.ranges import Range
 

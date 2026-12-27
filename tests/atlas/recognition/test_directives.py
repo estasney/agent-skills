@@ -1,6 +1,6 @@
 import pytest
 
-from agent_skills_mcp.atlas.extraction.directives import Directive, TextPlace, find_directive_places
+from agent_skills_mcp.atlas.recognition.directives import Directive, TextPlace, find_directive_places
 from tests.atlas.conftest import TEXT
 
 

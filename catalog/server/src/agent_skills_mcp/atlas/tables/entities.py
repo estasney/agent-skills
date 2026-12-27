@@ -8,17 +8,18 @@ from sqlalchemy.ext.hybrid import hybrid_method, hybrid_property
 from sqlalchemy.orm import Mapped, attribute_keyed_dict, mapped_column, relationship
 
 from agent_skills_mcp.atlas.models.ids import EntityId
-from agent_skills_mcp.atlas.names import fold_name
+from agent_skills_mcp.atlas.names import normalize_name
 from agent_skills_mcp.atlas.tables.base import entity_id_column
 from agent_skills_mcp.atlas.tables.history import HasHistory
-from agent_skills_mcp.atlas.tables.names import Alias, spelling_key
+from agent_skills_mcp.atlas.tables.names import Alias, normalized_name_key
 
 
 class Entity(HasHistory):
     """
     A thing that the files name. It has one label, a description and a set of aliases.
-    `key` is the folded label and `description_key` is the folded description. No two entities have the same pair.
-    A merged entity has no aliases: its id leads to the entity that it was merged into.
+    `key` is the normalized label and `description_key` is the normalized description.
+    No two entities have the same pair.
+    A merged entity has no aliases: its id redirects to the entity that it was merged into.
     """
 
     __tablename__ = "entity"
@@ -26,7 +27,7 @@ class Entity(HasHistory):
 
     id: Mapped[EntityId] = mapped_column(entity_id_column, primary_key=True)
     label: Mapped[str] = mapped_column()
-    key: Mapped[str] = mapped_column(spelling_key(), index=True)
+    key: Mapped[str] = mapped_column(normalized_name_key(), index=True)
     description: Mapped[str] = mapped_column()
     description_key: Mapped[str] = mapped_column()
     merged_into_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"), index=True)
@@ -39,9 +40,9 @@ class Entity(HasHistory):
 
     def __init__(self, label: str, description: str) -> None:
         self.label = label
-        self.key = fold_name(label)
+        self.key = normalize_name(label)
         self.description = description
-        self.description_key = fold_name(description)
+        self.description_key = normalize_name(description)
 
     @property
     def aliases(self) -> list[str]:
@@ -61,8 +62,8 @@ class Entity(HasHistory):
         return cls.merged_into_id.is_not(None)
 
     @property
-    def merge_target(self) -> Entity:
-        """The entity that this id leads to after merges."""
+    def redirect_target(self) -> Entity:
+        """The entity that this id redirects to. An entity that is not merged is its own target."""
         return self.merged_into or self
 
     def add_alias(self, text: str) -> None:
@@ -74,16 +75,16 @@ class Entity(HasHistory):
         """The label before this one becomes an alias. An alias that becomes the label is not an alias after that."""
         earlier = self.label
         self.label = label
-        self.key = fold_name(label)
+        self.key = normalize_name(label)
         self.also_known_as.pop(label, None)
         self.add_alias(earlier)
 
     def describe(self, description: str) -> None:
         self.description = description
-        self.description_key = fold_name(description)
+        self.description_key = normalize_name(description)
 
     def merge_into(self, kept: Entity) -> None:
-        """Give the names and the files to the kept entity. This id leads to it from now on."""
+        """Give the names and the files to the kept entity. This id redirects to it from now on."""
         for name in self.names:
             kept.add_alias(name)
         self.also_known_as.clear()
