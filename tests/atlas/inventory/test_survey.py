@@ -12,7 +12,7 @@ def list_paths_with_ranges(atlas: Atlas, folder: Path) -> set[str]:
     """The path of each range that waits for marks, relative to the folder."""
     return {
         Path(str(atlas("read_range", range=each)["path"])).relative_to(folder).as_posix()
-        for each in atlas("list_ranges")["to_mark"]
+        for each in atlas("list_ranges")["unmarked"]
     }
 
 

@@ -17,6 +17,17 @@ def test_a_mark_gives_one_item_per_name(atlas: Atlas, range_id: str) -> None:
     assert [(item["id"], item["quotes"]) for item in marked["items"]] == [("M1", ["Orders", "orders"])]
 
 
+def test_the_quotes_of_an_item_are_a_set(atlas: Atlas, range_id: str) -> None:
+    """
+    Arrange: a range with `customer` in two places.
+    Act: mark both places.
+    Assert: the reply has one item, and the item has the quote one time.
+    """
+    marked = atlas("mark", range=range_id, directives=["text=The%20-,customer", "text=Each%20-,customer"])
+
+    assert [item["quotes"] for item in marked["items"]] == [["customer"]]
+
+
 def test_one_directive_that_does_not_match_one_place_fails_the_whole_mark(atlas: Atlas, range_id: str) -> None:
     """
     Arrange: a range where `customer` is in two places and `invoice` is in none.
@@ -84,7 +95,7 @@ def test_an_item_gets_the_entities_with_a_similar_name_as_candidates(
     """
     (folder / "new.md").write_text("CustomerAccounts are synced nightly.\n")
     atlas("list_inventory", location=str(folder))
-    (new,) = atlas("list_ranges")["to_mark"]
+    (new,) = atlas("list_ranges")["unmarked"]
 
     marked = atlas("mark", range=new, directives=["text=CustomerAccounts"])
 

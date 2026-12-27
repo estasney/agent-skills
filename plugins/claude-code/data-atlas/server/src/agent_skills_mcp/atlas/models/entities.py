@@ -16,6 +16,17 @@ class FoundEntity(ClosedModel):
     files: list[LinkedFile]
 
 
+class RedirectedEntity(ClosedModel):
+    """The entity that a merged id leads to. `redirected_from` is the merged id that the agent sent."""
+
+    id: EntityId
+    redirected_from: EntityId
+    label: str
+    description: str
+    aliases: list[str]
+    files: list[LinkedFile]
+
+
 class SearchHit(ClosedModel):
     id: EntityId
     label: str

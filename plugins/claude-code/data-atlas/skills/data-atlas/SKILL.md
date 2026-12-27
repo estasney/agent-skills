@@ -11,13 +11,13 @@ allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_invent
 
 ## Workers
 
-You may start `data-atlas:atlas-worker` subagents with the Agent tool. Each one marks and resolves the names in the ranges that you give it. Its final line counts what it did.
+You may start `data-atlas:atlas-worker` subagents with the Agent tool. Each one marks and resolves the names in the ranges that you give it.
 
 Call `atlas_list_ranges` before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
 
 Give each worker its ranges as R ids in the message that starts it. You decide how many ranges a worker gets. Give each range to one worker only.
 
-Tell the person what failed when a worker cannot start or ends with an error. Do the same when it ends without its line of counts. Use one line for each worker. Then continue.
+Tell the person what failed when a worker cannot start or ends with an error. Use one line for each worker. Then continue.
 
 Call `atlas_list_ranges` again after the workers end. Tell the person how much work is left. Give the ranges that a worker left behind to a new worker.
 

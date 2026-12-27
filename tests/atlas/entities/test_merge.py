@@ -14,7 +14,7 @@ def test_a_merge_keeps_the_lowest_id(atlas: Atlas, finished: dict[str, str]) -> 
     merged = atlas("merge_entities", entities=[other, kept])
 
     assert (merged["id"], merged["aliases"]) == (kept, ["customer account"])
-    assert atlas("get_entities", entities=[other])["result"] == [merged]
+    assert [found["id"] for found in atlas("get_entities", entities=[other])["result"]] == [kept]
     assert [mention["entity"] for mention in atlas("get_mentions", entities=[other])["result"]] == [kept, kept]
     assert [hit["id"] for hit in atlas("search_entities", search="customer account")["result"]] == [kept]
 
@@ -36,7 +36,8 @@ def test_a_second_merge_and_a_merge_of_a_merged_entity_lead_to_the_kept_one(
         "customer_account",
         ["SalesOrderHeader", "customer account", "orders"],
     )
-    assert atlas("get_entities", entities=list(finished.values()))["result"] == [merged] * 4
+    found = atlas("get_entities", entities=list(finished.values()))["result"]
+    assert [each["id"] for each in found] == [finished["customer_account"]] * 4
 
 
 def test_a_merge_moves_the_linked_files_to_the_kept_entity(

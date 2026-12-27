@@ -16,7 +16,7 @@ def test_a_second_survey_of_an_unchanged_folder_changes_nothing(atlas: Atlas, fo
 
     atlas("list_inventory", location=str(folder))
 
-    assert atlas("list_ranges") == {"to_mark": ["R1"], "to_resolve": [], "done": 0}
+    assert atlas("list_ranges") == {"unmarked": ["R1"], "unresolved": [], "done": 0}
 
 
 def test_a_changed_file_gets_new_ranges_and_keeps_its_mentions(
@@ -31,7 +31,7 @@ def test_a_changed_file_gets_new_ranges_and_keeps_its_mentions(
 
     atlas("list_inventory", location=str(folder))
 
-    assert atlas("list_ranges") == {"to_mark": ["R2"], "to_resolve": [], "done": 0}
+    assert atlas("list_ranges") == {"unmarked": ["R2"], "unresolved": [], "done": 0}
     assert atlas("read_range", range="R2")["text"] == "A new text about invoices.\n"
     assert len(atlas("get_mentions", entities=[finished["orders"]])["result"]) == 1
 
@@ -50,7 +50,7 @@ def test_a_file_back_at_an_earlier_content_gets_no_new_ranges(
 
     atlas("list_inventory", location=str(folder))
 
-    assert atlas("list_ranges") == {"to_mark": [], "to_resolve": [], "done": 1}
+    assert atlas("list_ranges") == {"unmarked": [], "unresolved": [], "done": 1}
 
 
 def test_a_file_that_is_gone_leaves_the_work_and_keeps_its_records(
@@ -67,7 +67,7 @@ def test_a_file_that_is_gone_leaves_the_work_and_keeps_its_records(
 
     atlas("list_inventory", location=str(folder))
 
-    assert atlas("list_ranges") == {"to_mark": [], "to_resolve": [], "done": 0}
+    assert atlas("list_ranges") == {"unmarked": [], "unresolved": [], "done": 0}
     with pytest.raises(ToolError, match="R1 is not a range"):
         atlas("read_range", range="R1")
     [found] = atlas("get_entities", entities=[finished["orders"]])["result"]

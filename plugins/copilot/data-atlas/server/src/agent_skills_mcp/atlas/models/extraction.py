@@ -45,6 +45,6 @@ class ItemsUndecided(ClosedModel):
 
 
 class RangesListed(ClosedModel):
-    to_mark: list[RangeId]
-    to_resolve: list[RangeId]
+    unmarked: list[RangeId]
+    unresolved: list[RangeId]
     done: int

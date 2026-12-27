@@ -80,6 +80,7 @@ class Item(Base):
 
     @property
     def quotes(self) -> list[str]:
+        """The exact text of each mention, as a set: each text one time. The order means nothing."""
         return sorted({mention.quote for mention in self.mentions.values()})
 
 

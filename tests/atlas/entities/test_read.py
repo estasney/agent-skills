@@ -17,6 +17,27 @@ def test_mentions_have_the_file_the_line_and_the_quote(atlas: Atlas, folder: Pat
     assert (mention["file"], mention["line"], mention["quote"]) == (str(folder / "docs" / "orders.md"), 3, "orders")
 
 
+def test_a_merged_id_is_a_redirect_to_the_kept_entity(atlas: Atlas, finished: dict[str, str]) -> None:
+    """
+    Arrange: `customer account` merged into `customer_account`.
+    Act: get the kept id and the merged id.
+    Assert: both results are the kept entity, and only the result for the merged id has `redirected_from`.
+    """
+    kept, other = finished["customer_account"], finished["customer account"]
+    atlas("merge_entities", entities=[kept, other])
+    entity = {
+        "label": "customer_account",
+        "description": "the customer_account of the shop",
+        "aliases": ["customer account"],
+        "files": [],
+    }
+
+    own, redirected = atlas("get_entities", entities=[kept, other])["result"]
+
+    assert own == {"id": kept, **entity}
+    assert redirected == {"id": kept, "redirected_from": other, **entity}
+
+
 def test_an_unknown_entity_fails(atlas: Atlas, finished: dict[str, str]) -> None:
     """
     Arrange: a database without Q99.

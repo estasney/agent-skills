@@ -9,7 +9,7 @@ from pydantic import ConfigDict, Field, RootModel, model_validator
 
 @dataclass(frozen=True)
 class DirectiveTerms:
-    """The terms of a text directive, percent-decoded. A term that the agent left out is None."""
+    """The terms of a Text Directive, percent-decoded. A term that the agent left out is None."""
 
     prefix: str | None
     start: str
@@ -25,7 +25,7 @@ class TextPlace:
 
 class Directive(RootModel[str]):
     """
-    A text directive in the form `text=[prefix-,]start[,end][,-suffix]`. `-` and `,` in a term are percent-encoded.
+    A Text Directive in the form `text=[prefix-,]start[,end][,-suffix]`. `-` and `,` in a term are percent-encoded.
     """
 
     model_config = ConfigDict(frozen=True)

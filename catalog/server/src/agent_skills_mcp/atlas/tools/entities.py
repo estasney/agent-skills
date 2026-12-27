@@ -6,10 +6,11 @@ from sqlalchemy.orm import Session
 from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep
 from agent_skills_mcp.atlas.deps.entities import KnownEntitiesDep, KnownEntityDep
 from agent_skills_mcp.atlas.entities.edit import change_entity
+from agent_skills_mcp.atlas.entities.known import KnownEntity, describe_known_entity
 from agent_skills_mcp.atlas.entities.mentions import read_entity_mentions
 from agent_skills_mcp.atlas.entities.merge import merge_entities_into_lowest_id
 from agent_skills_mcp.atlas.models.base import NonEmptyText, Results
-from agent_skills_mcp.atlas.models.entities import Change, EntityMention, FoundEntity, SearchHit
+from agent_skills_mcp.atlas.models.entities import Change, EntityMention, FoundEntity, RedirectedEntity, SearchHit
 from agent_skills_mcp.atlas.models.ids import EntityId
 from agent_skills_mcp.atlas.search.by_name import search_entities_by_name
 from agent_skills_mcp.atlas.settings import Settings
@@ -38,18 +39,21 @@ def search_entities(
 
 def get_entities(
     entities: SentEntities,
-    known: list[Entity] = KnownEntitiesDep,
-) -> Results[FoundEntity]:
+    known: list[KnownEntity] = KnownEntitiesDep,
+) -> Results[FoundEntity | RedirectedEntity]:
     """
     Return the label, the description, the aliases and the linked files of each entity.
-    A merged id returns the entity it was merged into.
+    A merged id is a redirect.
+    It returns the entity it was merged into.
+    That result names in `redirected_from` the id that it was redirected from.
+    A result for the own id of an entity has no `redirected_from`.
     """
-    return Results(result=[FoundEntity.model_validate(entity, from_attributes=True) for entity in known])
+    return Results(result=[describe_known_entity(each) for each in known])
 
 
 def get_mentions(
     entities: SentEntities,
-    known: list[Entity] = KnownEntitiesDep,
+    known: list[KnownEntity] = KnownEntitiesDep,
     session: Session = SessionDep,
 ) -> Results[EntityMention]:
     """
@@ -58,12 +62,12 @@ def get_mentions(
     Its item is the id that revise takes.
     A merged id returns the mentions of the entity it was merged into.
     """
-    return Results(result=read_entity_mentions(session, known))
+    return Results(result=read_entity_mentions(session, [each.entity for each in known]))
 
 
 def merge_entities(
     entities: Annotated[list[EntityId], Field(min_length=2, description="ids of different entities")],
-    known: list[Entity] = KnownEntitiesDep,
+    known: list[KnownEntity] = KnownEntitiesDep,
     session: Session = SessionDep,
 ) -> FoundEntity:
     """
@@ -72,7 +76,7 @@ def merge_entities(
     The kept entity gets the mentions and the linked files of the others.
     Their labels and their aliases become aliases of the kept entity.
     """
-    kept = merge_entities_into_lowest_id(session, known)
+    kept = merge_entities_into_lowest_id(session, [each.entity for each in known])
     session.commit()
     return kept
 

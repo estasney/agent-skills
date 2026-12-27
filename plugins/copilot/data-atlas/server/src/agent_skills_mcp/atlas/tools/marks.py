@@ -20,7 +20,7 @@ def mark(
         list[Directive],
         Field(
             min_length=1,
-            description="text directives in the form `text=[prefix-,]start[,end][,-suffix]` "
+            description="Text Directives in the form `text=[prefix-,]start[,end][,-suffix]` "
             "that each match exactly one place in the range.\n"
             "Percent-encode the characters `%` `-` and `,` in each term.\n"
             "Other characters may stay as they are.\n"
@@ -37,6 +37,9 @@ def mark(
     """
     Mark names in the text of a range at the mark stage.
     The reply has one M item per name with its quotes and its candidate entities.
+    The quotes of an item are the exact texts of its marks.
+    They are a set: each exact text is there one time.
+    Their order means nothing.
     One directive that matches no place or more than one place fails the whole call, and the call marks nothing.
     The error names each such directive.
     Correct them and send all directives again.

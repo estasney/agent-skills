@@ -7,19 +7,27 @@ from sqlalchemy.orm import Session
 from uncalled_for import CallArgument
 
 from agent_skills_mcp.atlas.deps.base import SessionDep
+from agent_skills_mcp.atlas.entities.known import KnownEntity
 from agent_skills_mcp.atlas.models.ids import EntityId
 from agent_skills_mcp.atlas.tables.entities import Entity
 
 sent_entities = CallArgument("entities")
 
 
-def get_known_entities(entities: Sequence[EntityId] = sent_entities, session: Session = SessionDep) -> list[Entity]:
-    """The entity that each sent id leads to after merges, in the order of the ids."""
-    known = session.scalars(select(Entity).where(Entity.id.in_(entities)))
-    targets = {entity.id: entity.merge_target for entity in known}
-    if unknown := [each for each in entities if each not in targets]:
+def get_known_entities(
+    entities: Sequence[EntityId] = sent_entities, session: Session = SessionDep
+) -> list[KnownEntity]:
+    """
+    The entity that each sent id leads to after merges, in the order of the ids.
+    The entity of a merged id has that id as the id it was redirected from.
+    """
+    sent = {entity.id: entity for entity in session.scalars(select(Entity).where(Entity.id.in_(entities)))}
+    if unknown := [each for each in entities if each not in sent]:
         raise ToolError(f"{', '.join(unknown)} is not an entity")
-    return [targets[each] for each in entities]
+    return [
+        KnownEntity(entity=sent[each].merge_target, redirected_from=each if sent[each].is_merged else None)
+        for each in entities
+    ]
 
 
 KnownEntitiesDep = Depends(get_known_entities)

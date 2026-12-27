@@ -18,7 +18,7 @@ def test_a_directive_has_up_to_four_decoded_terms(
     sent: str, parsed: tuple[str | None, str, str | None, str | None]
 ) -> None:
     """
-    Arrange: a text directive.
+    Arrange: a Text Directive.
     Act: parse it.
     Assert: each term is percent-decoded and a term that is left out is None.
     """

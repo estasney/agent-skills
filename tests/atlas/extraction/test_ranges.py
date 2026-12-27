@@ -17,7 +17,7 @@ def test_a_read_gives_the_text_of_a_range(atlas: Atlas, folder: Path) -> None:
 
     read = atlas("read_range", range="R1")
 
-    assert listed == {"to_mark": ["R1"], "to_resolve": [], "done": 0}
+    assert listed == {"unmarked": ["R1"], "unresolved": [], "done": 0}
     assert read == {
         "range": "R1",
         "stage": "mark",
@@ -67,7 +67,7 @@ def test_a_commit_waits_for_every_decision(atlas: Atlas, range_id: str) -> None:
 
     assert resolved["undecided"] == ["M2"]
     assert committed == {"undecided": ["M2"]}
-    assert atlas("list_ranges") == {"to_mark": [], "to_resolve": [range_id], "done": 0}
+    assert atlas("list_ranges") == {"unmarked": [], "unresolved": [range_id], "done": 0}
 
 
 def test_a_finished_range_is_done(atlas: Atlas, finished: dict[str, str]) -> None:
@@ -76,6 +76,6 @@ def test_a_finished_range_is_done(atlas: Atlas, finished: dict[str, str]) -> Non
     Act: list the ranges and commit the range again.
     Assert: the range is done, no range has work, and the commit is refused.
     """
-    assert atlas("list_ranges") == {"to_mark": [], "to_resolve": [], "done": 1}
+    assert atlas("list_ranges") == {"unmarked": [], "unresolved": [], "done": 1}
     with pytest.raises(ToolError, match="The range is done"):
         atlas("commit", range="R1")

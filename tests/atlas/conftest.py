@@ -73,7 +73,7 @@ def folder(tmp_path: Path) -> Path:
 def range_id(atlas: Atlas, folder: Path) -> str:
     """The R id of the one range of the folder, at the mark stage."""
     atlas("list_inventory", location=str(folder))
-    (only,) = atlas("list_ranges")["to_mark"]
+    (only,) = atlas("list_ranges")["unmarked"]
     return str(only)
 
 

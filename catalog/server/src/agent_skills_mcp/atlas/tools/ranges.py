@@ -14,7 +14,7 @@ def list_ranges(
 ) -> RangesListed:
     """
     List the ranges of the listed files that have work.
-    The reply has the R ids that wait for marks in `to_mark` and the R ids that wait for decisions in `to_resolve`.
+    The reply has the R ids that wait for marks in `unmarked` and the R ids that wait for decisions in `unresolved`.
     It has the number of ranges that are done.
     """
     return list_ranges_by_stage(session)

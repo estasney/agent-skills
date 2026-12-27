@@ -1,12 +1,12 @@
 # Data Atlas
 
-Data Atlas reads your files and stores what they name. Give an agent a folder. It records each name in the text and the entity that the name means. Then ask what a name means and where it is used. The export writes the database as RDF.
+Data Atlas reads your files and stores what they name. Give an agent a folder. It reads each part of the text and marks the names that it finds. It records the entity that each marked name means. Then ask what a name means and where it is used. The export writes the database as RDF.
 
 ## How it works
 
 1. A survey adds the files at a location to the inventory. It cuts each text file into ranges.
-2. An agent marks each name in the text of a range.
-3. The agent matches each name to an entity. It creates an entity when none fits.
+2. An agent reads each range and marks the names that it finds in the text.
+3. The agent matches each marked name to an entity. It creates an entity when none fits.
 4. Search and lookup answer from what was recorded.
 
 The data-atlas plugin has an MCP server with one tool for each step. [tools/](tools) has one function for each tool. The docstring of the function is the text that an agent reads.
@@ -30,7 +30,7 @@ A range is a part of the text of one file, stored in the database. It ends at it
 
 A range has three stages: `mark`, `resolve` and `done`. The server does not hand ranges to agents. `atlas_list_ranges` gives the ranges with work, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its decisions.
 
-An agent sends each mark as a text directive in the form `text=[prefix-,]start[,end][,-suffix]`. A directive must match exactly one place in the range. One directive that does not fails the whole call: the server stores no mark of that call, and the error names each such directive. All marks of one name in a range are one item, and one decision covers the item.
+An agent sends each mark as a Text Directive in the form `text=[prefix-,]start[,end][,-suffix]`. A directive must match exactly one place in the range. One directive that does not fails the whole call: the server stores no mark of that call, and the error names each such directive. All marks of one name in a range are one item, and one decision covers the item. The quotes of an item are the exact texts of its marks. They are a set: each exact text is there one time, and their order means nothing.
 
 ## Entities
 
@@ -38,7 +38,7 @@ An entity has a label, a description and aliases. Each quote that an agent match
 
 No two entities have the same label and the same description. Case and extra white space do not count. A create with the label and the description of an entity fails the whole call, and the error names that entity. Two creates in one call with the same label and description fail the whole call too.
 
-A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the mentions of the others. Their labels and their aliases become its aliases. Each other id leads to the kept entity.
+A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the mentions of the others. Their labels and their aliases become its aliases. Each other id leads to the kept entity. `atlas_get_entities` answers a merged id with the kept entity, as a Wikidata redirect does. That result names the merged id in `redirected_from`.
 
 An edit replaces the label or the description, or adds aliases. The old label becomes an alias. An edit can also link files of the inventory to the entity. A merge moves the linked files to the kept entity.
 
@@ -101,8 +101,8 @@ Read [server.py](server.py) first. It adds the tools and the middleware. `get_se
 | [tools/](tools) | the tools. Each one opens a transaction and calls one function. |
 | [models/](models) | what a tool takes and gives |
 | [inventory/](inventory) | the survey |
-| [extraction/](extraction) | the marks and the decisions, and the text directive with the places it matches |
-| [entities/](entities) | the mentions, the merge and the edit |
+| [extraction/](extraction) | the marks and the decisions, and the Text Directive with the places it matches |
+| [entities/](entities) | the mentions, the merge, the edit, and the redirect of a merged id |
 | [search/](search) | the search by name |
 | [tables/](tables) | the tables |
 | [names.py](names.py) | the folded form of a name, its trigrams, and the folded pair of a label and a description |

@@ -60,7 +60,7 @@ def list_ranges_by_stage(session: Session) -> RangesListed:
     current = select(Range.id).where(Range.is_current)
     done = select(func.count()).select_from(Range).where(Range.is_current)
     return RangesListed(
-        to_mark=list(session.scalars(current.where(Range.stage == Stage.mark))),
-        to_resolve=list(session.scalars(current.where(Range.stage == Stage.resolve))),
+        unmarked=list(session.scalars(current.where(Range.stage == Stage.mark))),
+        unresolved=list(session.scalars(current.where(Range.stage == Stage.resolve))),
         done=session.scalars(done.where(Range.stage == Stage.done)).one(),
     )
