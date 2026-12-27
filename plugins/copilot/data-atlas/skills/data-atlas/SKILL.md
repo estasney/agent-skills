@@ -27,7 +27,7 @@ Without workers, your ranges are the ones that `atlas_list_ranges` lists.
 Do these steps for each range that you have. Then stop.
 
 1. Read the range with `atlas_read_range`. When its stage is `resolve`, go to step 4. When its stage is `done`, take your next range.
-2. Mark each occurrence of each name in the text with `atlas_mark`. A name is a word or phrase that names one thing. A table name is one example and a business term is another. Send each directive in `unmatched` again in a form that matches one place.
+2. Mark each occurrence of each name in the text with `atlas_mark`. A name is a word or phrase that names one thing. A table name is one example and a business term is another. One directive that does not match exactly one place fails the whole call, and the call marks nothing. Correct each directive that the error names and send all directives again.
 3. Close the mark stage with `atlas_commit`.
 4. Decide each item with `atlas_resolve`.
    - Match when a candidate is the thing the text means. Read more about a candidate with `atlas_get_entities`.

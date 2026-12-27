@@ -30,7 +30,7 @@ A range is a part of the text of one file, stored in the database. It ends at it
 
 A range has three stages: `mark`, `resolve` and `done`. The server does not hand ranges to agents. `atlas_list_ranges` gives the ranges with work, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its decisions.
 
-A mark is a text directive in the form `text=[prefix-,]start[,end][,-suffix]`. It must match exactly one place in the range. All marks of one name in a range are one item, and one decision covers the item.
+An agent sends each mark as a text directive in the form `text=[prefix-,]start[,end][,-suffix]`. A directive must match exactly one place in the range. One directive that does not fails the whole call: the server stores no mark of that call, and the error names each such directive. All marks of one name in a range are one item, and one decision covers the item.
 
 ## Entities
 

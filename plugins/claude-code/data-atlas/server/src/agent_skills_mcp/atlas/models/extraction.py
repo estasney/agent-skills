@@ -33,14 +33,8 @@ class RangeWork(ClosedModel):
     items: list[ItemWithCandidates]
 
 
-class UnmatchedDirective(ClosedModel):
-    directive: str
-    places: int
-
-
 class NamesMarked(ClosedModel):
     items: list[ItemWithCandidates]
-    unmatched: list[UnmatchedDirective]
 
 
 class MatchDecision(ClosedModel):

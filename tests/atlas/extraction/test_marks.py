@@ -17,19 +17,20 @@ def test_a_mark_gives_one_item_per_name(atlas: Atlas, range_id: str) -> None:
     assert [(item["id"], item["quotes"]) for item in marked["items"]] == [("M1", ["Orders", "orders"])]
 
 
-def test_a_mark_names_each_directive_that_does_not_match_one_place(atlas: Atlas, range_id: str) -> None:
+def test_one_directive_that_does_not_match_one_place_fails_the_whole_mark(atlas: Atlas, range_id: str) -> None:
     """
     Arrange: a range where `customer` is in two places and `invoice` is in none.
     Act: mark both and one name that matches one place.
-    Assert: the one name is marked and the reply counts the places of the others.
+    Assert: the call fails, the error names both directives and not the third, and the range has no item.
     """
-    marked = atlas("mark", range=range_id, directives=["text=customer", "text=invoice", "text=SalesOrderHeader"])
+    with pytest.raises(ToolError) as refused:
+        atlas("mark", range=range_id, directives=["text=customer", "text=invoice", "text=SalesOrderHeader"])
 
-    assert [item["quotes"] for item in marked["items"]] == [["SalesOrderHeader"]]
-    assert marked["unmatched"] == [
-        {"directive": "text=customer", "places": 2},
-        {"directive": "text=invoice", "places": 0},
+    assert str(refused.value).splitlines() == [
+        "text=customer is ambiguous. Add a prefix or a suffix so that it matches one place",
+        "text=invoice is not found in the range. A directive must match exactly one place",
     ]
+    assert atlas("read_range", range=range_id)["items"] == []
 
 
 def test_a_second_mark_of_one_place_changes_nothing(atlas: Atlas, range_id: str) -> None:
