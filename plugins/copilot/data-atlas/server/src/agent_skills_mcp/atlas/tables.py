@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
+from pathlib import Path
 from typing import Annotated, override
 
 from pydantic import TypeAdapter
 from sqlalchemy import ColumnElement, Dialect, ForeignKey, Index, Integer, TypeDecorator, UniqueConstraint, and_
-from sqlalchemy.ext.hybrid import hybrid_property
+from sqlalchemy.ext.hybrid import hybrid_method, hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, attribute_keyed_dict, mapped_column, relationship
 
 from agent_skills_mcp.atlas.models import (
@@ -158,6 +160,15 @@ class File(Base):
 
     entity: Mapped[Entity | None] = relationship(back_populates="files")
     ranges: Mapped[list[Range]] = relationship(back_populates="file")
+
+    @hybrid_method
+    def is_inside(self, folder: Path) -> bool:
+        return folder in Path(self.path).parents
+
+    @is_inside.inplace.expression
+    @classmethod
+    def is_inside_in_sql(cls, folder: Path) -> ColumnElement[bool]:
+        return cls.path.startswith(f"{folder}{os.sep}", autoescape=True)
 
 
 class Range(Base):

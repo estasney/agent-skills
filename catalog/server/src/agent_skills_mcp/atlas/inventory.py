@@ -8,10 +8,10 @@ from enum import Enum
 from pathlib import Path
 from typing import assert_never
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
-from agent_skills_mcp.atlas.queries.files import select_files_below, select_range_hashes_below
 from agent_skills_mcp.atlas.settings import Settings
 
 
@@ -49,9 +49,12 @@ def store_file_contents(
     session: Session, settings: Settings, location: Path, contents: Mapping[Path, FileContent]
 ) -> None:
     """A file at the location with no content leaves the list. Each content that is new is cut into ranges."""
-    known = {Path(file.path): file for file in session.scalars(select_files_below(location))}
+    known = {
+        Path(file.path): file for file in session.scalars(select(tables.File).where(tables.File.is_inside(location)))
+    }
     cut: defaultdict[int, set[str]] = defaultdict(set)
-    for file_id, content_hash in session.execute(select_range_hashes_below(location)):
+    hashes = select(tables.Range.file_id, tables.Range.hash).distinct().join(tables.Range.file)
+    for file_id, content_hash in session.execute(hashes.where(tables.File.is_inside(location))):
         cut[file_id].add(content_hash)
     for path in known.keys() - contents.keys():
         known[path].listed = False

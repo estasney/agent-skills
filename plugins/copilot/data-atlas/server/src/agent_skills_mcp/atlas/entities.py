@@ -2,11 +2,10 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import assert_never
 
-from sqlalchemy import or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.orm import Session, aliased
 
 from agent_skills_mcp.atlas import models, tables
-from agent_skills_mcp.atlas.queries.entities import list_merge_statements
 from agent_skills_mcp.atlas.queries.names import select_entities_with_name, select_entities_with_similar_names
 from agent_skills_mcp.atlas.settings import Settings
 
@@ -60,13 +59,26 @@ def read_entity_mentions(session: Session, entities: Sequence[tables.Entity]) ->
 
 
 def merge_entities_into_lowest_id(session: Session, entities: Sequence[tables.Entity]) -> models.FoundEntity:
-    """The entity with the lowest id is kept. It gets the names, the items and the files of the others, and their ids lead to it."""
+    """
+    The entity with the lowest id is kept. Each id that led to another entity leads to it.
+    It gets the items and the files of the others, and one name for each text that it does not have.
+    """
     sent = [entity.id for entity in entities]
     kept, *others = session.scalars(
         select(tables.Entity.id).where(tables.Entity.id.in_(sent)).order_by(tables.Entity.id)
     )
-    for statement in list_merge_statements(kept, others):
-        session.execute(statement, execution_options={"synchronize_session": False})
+    theirs = aliased(tables.Name)
+    one_per_text = select(func.min(theirs.id)).where(theirs.entity_id.in_(others)).group_by(theirs.text)
+    texts_of_kept = select(theirs.text).where(theirs.entity_id == kept)
+    led_to_others = or_(tables.Entity.id.in_(others), tables.Entity.merged_into_id.in_(others))
+    session.execute(update(tables.Entity).where(led_to_others).values(merged_into_id=kept))
+    session.execute(update(tables.Item).where(tables.Item.entity_id.in_(others)).values(entity_id=kept))
+    session.execute(update(tables.File).where(tables.File.entity_id.in_(others)).values(entity_id=kept))
+    session.execute(
+        update(tables.Name)
+        .where(tables.Name.id.in_(one_per_text), tables.Name.text.not_in(texts_of_kept))
+        .values(entity_id=kept)
+    )
     session.expire_all()
     return models.FoundEntity.model_validate(session.get_one(tables.Entity, kept), from_attributes=True)
 

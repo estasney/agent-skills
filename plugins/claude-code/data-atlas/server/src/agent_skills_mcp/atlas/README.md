@@ -90,7 +90,7 @@ Read [server.py](server.py) first. It adds the tools. `get_settings` in [setting
 | [extraction.py](extraction.py) | the marks and the decisions |
 | [directives.py](directives.py) | the text directive and the places it matches |
 | [entities.py](entities.py) | search, merge and edit |
-| [queries/](queries) | the statements that these parts share |
+| [queries/](queries) | the statements of the search by name |
 | [tables.py](tables.py) | the tables |
 | [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. |
 | [sessions.py](sessions.py) | the sessions of the process |
