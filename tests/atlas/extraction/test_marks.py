@@ -58,7 +58,7 @@ def test_a_directive_of_another_form_is_refused(atlas: Atlas, range_id: str, dir
     Act: mark with a directive that is not in the form, or whose text begins with white space.
     Assert: the call fails at that directive.
     """
-    with pytest.raises(ToolError, match=r"directives\.0"):
+    with pytest.raises(ToolError, match=r"^directives\[0\] is "):
         atlas("mark", range=range_id, directives=[directive])
 
 

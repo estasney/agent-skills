@@ -48,6 +48,18 @@ A search first looks for a label or an alias that equals the name. Case and extr
 
 When there is none, it gives the names that have at least half of the trigrams of the sought name, the most alike first. `customerAccount` finds `customer_account`, `order` finds `salesorderheader`, and `statuses` finds `status`.
 
+## Refused arguments
+
+Pydantic checks the arguments of a tool call against the schema of the tool. When it refuses them, the agent gets one line for each problem, in the order of Pydantic. The server has no text of its own for a tool, a model or a field.
+
+A line says where the problem is, such as `decisions[1].entity`. It shows a sent text or number, and cuts a long text. It gives the sentence of Pydantic. It ends with the first line of the description that the schema has there, so a better description gives a better line.
+
+- A text that does not match a pattern gets the description. It gets the regular expression only when the schema has no description there.
+- The sentence that a validator raised is the whole explanation.
+- Some arguments take one of several forms, such as a match or a create. Pydantic reports the problems of every form. The lines are those of the one form with the fewest. When more than one form has the fewest, one line names the keys of each form.
+
+An error that the code raised passes as it is.
+
 ## Export
 
 This command writes the database as Turtle in UTF-8. Run it in the plugin's `server` folder. It reads the same settings as the server.
@@ -82,7 +94,7 @@ The server makes the database file when there is none. The folder of the file mu
 
 ## The code
 
-Read [server.py](server.py) first. It adds the tools. `get_settings` in [settings.py](settings.py) reads the settings one time for the process. `get_sessionmaker` in [sessions.py](sessions.py) makes the engine one time for the process. Neither one belongs to the MCP server, so a second server in the process uses the same ones.
+Read [server.py](server.py) first. It adds the tools and the middleware. `get_settings` in [settings.py](settings.py) reads the settings one time for the process. `get_sessionmaker` in [sessions.py](sessions.py) makes the engine one time for the process. Neither one belongs to the MCP server, so a second server in the process uses the same ones.
 
 | Part | Holds |
 | --- | --- |
@@ -97,6 +109,7 @@ Read [server.py](server.py) first. It adds the tools. `get_settings` in [setting
 | [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. |
 | [sessions.py](sessions.py) | the sessions of the process |
 | [deps/](deps) | what a tool or a command receives |
+| [arguments/](arguments) | the plain lines for arguments that Pydantic refuses, and the middleware that sends them |
 | [export.py](export.py) | the RDF graph and its command |
 | [migrations/](migrations) | the revisions that make the tables. Alembic writes each one. `alembic.ini` in the `server` folder says how. |
 

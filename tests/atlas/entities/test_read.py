@@ -33,5 +33,5 @@ def test_an_id_with_another_letter_is_refused(atlas: Atlas, finished: dict[str, 
     Act: get the entity `M1`.
     Assert: the call fails at the id.
     """
-    with pytest.raises(ToolError, match=r"entities\.0"):
+    with pytest.raises(ToolError, match=r'^entities\[0\] is "M1"'):
         atlas("get_entities", entities=["M1"])["result"]

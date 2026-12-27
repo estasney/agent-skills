@@ -10,7 +10,7 @@ from agent_skills_mcp.atlas.names import FoldedPair, fold_name
 
 class MatchDecision(ClosedModel):
     item: ItemId = Field(description="an M id of an item")
-    entity: EntityId = Field(description="the id of the entity that the item is")
+    entity: EntityId = Field(description="the Q id of the entity that the item is")
 
 
 class CreateDecision(ClosedModel):

@@ -3,6 +3,7 @@ from collections.abc import AsyncGenerator
 from fastmcp import FastMCP
 from fastmcp.server.lifespan import lifespan
 
+from agent_skills_mcp.atlas.arguments.middleware import PlainArgumentErrors
 from agent_skills_mcp.atlas.sessions import get_sessionmaker
 from agent_skills_mcp.atlas.tools.decisions import resolve, revise
 from agent_skills_mcp.atlas.tools.entities import (
@@ -41,4 +42,5 @@ def build_atlas_server() -> FastMCP:
         edit_entity,
     ):
         mcp.tool(tool, output_schema=None)
+    mcp.add_middleware(PlainArgumentErrors(mcp))
     return mcp

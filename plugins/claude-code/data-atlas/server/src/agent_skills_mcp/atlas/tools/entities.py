@@ -78,7 +78,7 @@ def merge_entities(
 
 
 def edit_entity(
-    entity: Annotated[EntityId, Field(description="the id of the entity to edit")],
+    entity: Annotated[EntityId, Field(description="the Q id of the entity to edit")],
     change: Annotated[
         Change,
         Field(description="a new label, a new description, aliases to add, files to link, or files to unlink"),

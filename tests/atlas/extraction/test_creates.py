@@ -39,7 +39,7 @@ def test_two_equal_creates_in_one_call_fail_and_write_nothing(atlas: Atlas, rang
     """
     create = {"label": "buyer", "description": "who pays"}
 
-    with pytest.raises(ToolError, match="The creates for M2, M3 have the same label and description"):
+    with pytest.raises(ToolError, match="decisions: The creates for M2, M3 have the same label and description"):
         atlas("resolve", range=range_id, decisions=[{"item": "M2", **create}, {"item": "M3", **create}])
 
     assert atlas("search_entities", search="buyer")["result"] == []
@@ -56,7 +56,7 @@ def test_a_pair_that_differs_only_in_case_is_the_same_pair(atlas: Atlas, range_i
 
     with pytest.raises(ToolError, match=f"The create for M2 has the label and the description of {ledger}"):
         atlas("resolve", range=range_id, decisions=[{"item": "M2", "label": "ledger", "description": "A Table"}])
-    with pytest.raises(ToolError, match="The creates for M2, M3 have the same label and description"):
+    with pytest.raises(ToolError, match="decisions: The creates for M2, M3 have the same label and description"):
         atlas(
             "resolve",
             range=range_id,

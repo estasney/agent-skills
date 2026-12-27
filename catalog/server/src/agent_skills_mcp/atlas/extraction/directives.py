@@ -24,7 +24,9 @@ class TextPlace:
 
 
 class Directive(RootModel[str]):
-    """A text directive in the form that the agent sent. `-` and `,` in a term are percent-encoded."""
+    """
+    A text directive in the form `text=[prefix-,]start[,end][,-suffix]`. `-` and `,` in a term are percent-encoded.
+    """
 
     model_config = ConfigDict(frozen=True)
 
