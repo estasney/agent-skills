@@ -20,7 +20,6 @@ from agent_skills_mcp.atlas.entities import (
     change_entity,
     merge_entities_into_lowest_id,
     read_entity_mentions,
-    search_entities_by_name,
 )
 from agent_skills_mcp.atlas.extraction import (
     ItemDecision,
@@ -32,6 +31,7 @@ from agent_skills_mcp.atlas.extraction import (
     resolve_items,
 )
 from agent_skills_mcp.atlas.inventory import survey_location
+from agent_skills_mcp.atlas.search import search_entities_by_name
 from agent_skills_mcp.atlas.settings import Settings
 
 SentEntities = Annotated[
@@ -222,7 +222,8 @@ def merge_entities(
     """
     Merge entities that are the same thing.
     The entity with the lowest id is kept and every other id leads to it.
-    The kept entity gets the mentions, the aliases and the linked files of the others.
+    The kept entity gets the mentions and the linked files of the others.
+    Their labels and their aliases become aliases of the kept entity.
     """
     kept = merge_entities_into_lowest_id(session, known)
     session.commit()

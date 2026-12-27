@@ -99,18 +99,19 @@ def parse_decisions(
     if unknown := [entity for entity in matches if entity not in matched]:
         raise ToolError(f"{', '.join(unknown)} is not an entity")
     same = session.scalars(select(Entity).where(tuple_(Entity.label, Entity.description).in_(creates)))
-    described = {(entity.label, entity.description): entity.merge_target for entity in same}
+    described = {(entity.label, entity.description): entity for entity in same}
     described |= {pair: Entity(*pair) for pair in dict.fromkeys(creates) if pair not in described}
-    parsed: list[ItemDecision] = []
-    for decision in decisions:
+
+    def choose_entity(decision: Decision) -> Entity:
         match decision:
-            case MatchDecision(item=item, entity=entity):
-                parsed.append(ItemDecision(item=items[item], entity=matched[entity]))
-            case CreateDecision(item=item, label=label, description=description):
-                parsed.append(ItemDecision(item=items[item], entity=described[label, description]))
+            case MatchDecision(entity=entity):
+                return matched[entity]
+            case CreateDecision(label=label, description=description):
+                return described[label, description]
             case _ as never:
                 assert_never(never)
-    return parsed
+
+    return [ItemDecision(item=items[decision.item], entity=choose_entity(decision)) for decision in decisions]
 
 
 def get_decisions_on_range(

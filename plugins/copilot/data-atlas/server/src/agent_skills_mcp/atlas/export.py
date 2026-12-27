@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+from typing import assert_never
 
 from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import OWL, SDO, SKOS
@@ -21,12 +22,16 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
 
     for entity in session.scalars(select(Entity)):
         node = atlas[entity.id]
-        graph.add((node, RDFS.label, Literal(entity.label)))
-        graph.add((node, SDO.description, Literal(entity.description)))
-        for alias in entity.aliases:
-            graph.add((node, SKOS.altLabel, Literal(alias)))
-        if entity.merged_into is not None:
-            graph.add((node, OWL.sameAs, atlas[entity.merged_into.id]))
+        match entity.merged_into:
+            case None:
+                graph.add((node, RDFS.label, Literal(entity.label)))
+                graph.add((node, SDO.description, Literal(entity.description)))
+                for alias in entity.aliases:
+                    graph.add((node, SKOS.altLabel, Literal(alias)))
+            case Entity(id=target):
+                graph.add((node, OWL.sameAs, atlas[target]))
+            case _ as never:
+                assert_never(never)
 
     for file in session.scalars(select(File)):
         node = URIRef(Path(file.path).as_uri())

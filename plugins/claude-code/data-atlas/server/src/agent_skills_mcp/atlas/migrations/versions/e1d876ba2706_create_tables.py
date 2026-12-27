@@ -1,8 +1,8 @@
 """create tables
 
-Revision ID: 8e61673e2a39
+Revision ID: e1d876ba2706
 Revises:
-Create Date: 2026-12-26 23:48:34.703171
+Create Date: 2026-12-27 02:56:32.785982
 
 """
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "8e61673e2a39"
+revision: str = "e1d876ba2706"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -24,7 +24,6 @@ def upgrade() -> None:
     op.create_table(
         "entity",
         sa.Column("id", sa.Integer(), nullable=False),
-        sa.Column("label", sa.String(), nullable=False),
         sa.Column("description", sa.String(), nullable=False),
         sa.Column("merged_into_id", sa.Integer(), nullable=True),
         sa.ForeignKeyConstraint(
@@ -32,7 +31,6 @@ def upgrade() -> None:
             ["entity.id"],
         ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("label", "description"),
     )
     op.create_table(
         "file",
@@ -56,6 +54,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("entity_id", sa.Integer(), nullable=False),
         sa.Column("text", sa.String(), nullable=False),
+        sa.Column("role", sa.Enum("label", "alias", name="role"), nullable=False),
         sa.Column("key", sa.String(), nullable=False),
         sa.Column("size", sa.Integer(), nullable=False),
         sa.ForeignKeyConstraint(
@@ -90,10 +89,7 @@ def upgrade() -> None:
         "trigram",
         sa.Column("gram", sa.String(), nullable=False),
         sa.Column("name_id", sa.Integer(), nullable=False),
-        sa.ForeignKeyConstraint(
-            ["name_id"],
-            ["name.id"],
-        ),
+        sa.ForeignKeyConstraint(["name_id"], ["name.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("gram", "name_id"),
     )
     op.create_table(

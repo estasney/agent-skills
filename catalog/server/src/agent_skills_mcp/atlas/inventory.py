@@ -1,7 +1,6 @@
 import hashlib
 import subprocess
 import tempfile
-from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -49,13 +48,10 @@ def store_file_contents(
     session: Session, settings: Settings, location: Path, contents: Mapping[Path, FileContent]
 ) -> None:
     """A file at the location with no content leaves the list. Each content that is new is cut into ranges."""
-    known = {
-        Path(file.path): file for file in session.scalars(select(tables.File).where(tables.File.is_inside(location)))
-    }
-    cut: defaultdict[int, set[str]] = defaultdict(set)
-    hashes = select(tables.Range.file_id, tables.Range.hash).distinct().join(tables.Range.file)
-    for file_id, content_hash in session.execute(hashes.where(tables.File.is_inside(location))):
-        cut[file_id].add(content_hash)
+    here = tables.File.is_inside(location)
+    known = {Path(file.path): file for file in session.scalars(select(tables.File).where(here))}
+    contents_cut = select(tables.Range.file_id, tables.Range.hash).distinct().join(tables.Range.file).where(here)
+    cut = {(file_id, content_hash) for file_id, content_hash in session.execute(contents_cut)}
     for path in known.keys() - contents.keys():
         known[path].listed = False
     for path, content in contents.items():
@@ -72,11 +68,8 @@ def store_file_contents(
             case tables.File(hash=content.hash) as file:
                 file.listed = True
             case tables.File() as file:
-                if content.hash not in cut[file.id]:
-                    ranges = cut_text_into_ranges(content, settings.range_max)
-                    for new in ranges:
-                        new.file_id = file.id
-                    session.add_all(ranges)
+                if (file.id, content.hash) not in cut:
+                    file.ranges.add_all(cut_text_into_ranges(content, settings.range_max))
                 file.hash = content.hash
                 file.listed = True
             case _ as never:

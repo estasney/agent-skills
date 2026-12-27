@@ -38,7 +38,7 @@ An entity has a label, a description and aliases. Each quote that an agent match
 
 No two entities have the same label and the same description. A create with the label and the description of an entity matches that entity.
 
-A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the names and the mentions of the others. Each other id leads to the kept entity.
+A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the mentions of the others. Their labels and their aliases become its aliases. Each other id leads to the kept entity and has no names of its own.
 
 An edit replaces the label or the description, or adds aliases. The old label becomes an alias. An edit can also link files of the inventory to the entity. A merge moves the linked files to the kept entity.
 
@@ -62,7 +62,7 @@ uv run --frozen --no-dev python -m agent_skills_mcp.atlas.export > atlas.ttl
 | label | `rdfs:label` |
 | description | `schema:description` |
 | alias | `skos:altLabel` |
-| merged id | `owl:sameAs` |
+| merged id | `owl:sameAs`, and nothing else |
 | file | `schema:DigitalDocument` at the file URI of its path, with `schema:sha256` |
 | link of a file to an entity | `schema:about` |
 | mention | `oa:Annotation` with a position selector and a quote selector |
@@ -89,8 +89,8 @@ Read [server.py](server.py) first. It adds the tools. `get_settings` in [setting
 | [inventory.py](inventory.py) | the survey |
 | [extraction.py](extraction.py) | the marks and the decisions |
 | [directives.py](directives.py) | the text directive and the places it matches |
-| [entities.py](entities.py) | search, merge and edit |
-| [queries/](queries) | the statements of the search by name |
+| [entities.py](entities.py) | merge and edit |
+| [search.py](search.py) | the search by name |
 | [tables.py](tables.py) | the tables |
 | [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. |
 | [sessions.py](sessions.py) | the sessions of the process |

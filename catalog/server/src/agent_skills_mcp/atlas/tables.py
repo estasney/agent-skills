@@ -3,13 +3,31 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, override
 
 from pydantic import TypeAdapter
-from sqlalchemy import ColumnElement, Dialect, ForeignKey, Index, Integer, TypeDecorator, UniqueConstraint, and_
+from sqlalchemy import (
+    ColumnElement,
+    Dialect,
+    ForeignKey,
+    Index,
+    Integer,
+    TypeDecorator,
+    UniqueConstraint,
+    and_,
+    select,
+)
 from sqlalchemy.ext.hybrid import hybrid_method, hybrid_property
-from sqlalchemy.orm import DeclarativeBase, Mapped, attribute_keyed_dict, mapped_column, relationship
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    WriteOnlyMapped,
+    attribute_keyed_dict,
+    mapped_column,
+    relationship,
+)
 
 from agent_skills_mcp.atlas.models import (
     EntityId,
@@ -78,57 +96,70 @@ class Base(DeclarativeBase):
     pass
 
 
+class Role(StrEnum):
+    label = "label"
+    alias = "alias"
+
+
 class Entity(Base):
-    """A thing that the files name."""
+    """
+    A thing that the files name. It has one label and a set of aliases.
+    A merged entity has no names: its id leads to the entity that it was merged into.
+    """
 
     __tablename__ = "entity"
-    __table_args__ = (UniqueConstraint("label", "description"),)
 
     id: Mapped[EntityId] = mapped_column(entity_id_column, primary_key=True)
-    label: Mapped[str] = mapped_column()
     description: Mapped[str] = mapped_column()
     merged_into_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"))
 
-    merged_into: Mapped[Entity | None] = relationship(
-        remote_side="Entity.id", back_populates="merged_from", lazy="joined", join_depth=1
-    )
-    merged_from: Mapped[list[Entity]] = relationship(back_populates="merged_into")
+    merged_into: Mapped[Entity | None] = relationship(remote_side="Entity.id", lazy="joined", join_depth=1)
     names: Mapped[dict[str, Name]] = relationship(
-        collection_class=attribute_keyed_dict("text"), back_populates="entity", lazy="selectin"
+        collection_class=attribute_keyed_dict("text"),
+        back_populates="entity",
+        cascade="all, delete-orphan",
+        lazy="selectin",
     )
-    items: Mapped[list[Item]] = relationship(back_populates="entity")
     files: Mapped[list[File]] = relationship(back_populates="entity", lazy="selectin")
+    items: WriteOnlyMapped[Item] = relationship(back_populates="entity")
 
     def __init__(self, label: str, description: str) -> None:
-        self.label = label
         self.description = description
-        self.add_name(label)
+        self.names[label] = Name(label, Role.label)
 
     @hybrid_property
-    def is_merged(self) -> bool:
-        return self.merged_into_id is not None
+    def label(self) -> str:
+        [label] = [name.text for name in self.names.values() if name.role is Role.label]
+        return label
 
-    @is_merged.inplace.expression
+    @label.inplace.expression
     @classmethod
-    def is_merged_in_sql(cls) -> ColumnElement[bool]:
-        return cls.merged_into_id.is_not(None)
+    def label_in_sql(cls) -> ColumnElement[str]:
+        return select(Name.text).where(Name.entity_id == cls.id, Name.role == Role.label).scalar_subquery()
+
+    @property
+    def aliases(self) -> list[str]:
+        return sorted(name.text for name in self.names.values() if name.role is Role.alias)
 
     @property
     def merge_target(self) -> Entity:
         """The entity that this id leads to after merges."""
         return self.merged_into or self
 
-    @property
-    def aliases(self) -> list[str]:
-        return sorted(self.names.keys() - {self.label})
-
-    def add_name(self, text: str) -> None:
+    def add_alias(self, text: str) -> None:
         """Search finds the entity by this name from now on. A name that the entity has stays as it is."""
-        self.names.setdefault(text, Name(text))
+        if text not in self.names:
+            self.names[text] = Name(text, Role.alias)
+
+    def relabel(self, text: str) -> None:
+        """The name becomes the label. The label before it becomes an alias."""
+        self.names[self.label].role = Role.alias
+        self.add_alias(text)
+        self.names[text].role = Role.label
 
 
 class Name(Base):
-    """A label or an alias of an entity, with what search needs to find it."""
+    """The label or an alias of an entity, with what search needs to find it."""
 
     __tablename__ = "name"
     __table_args__ = (UniqueConstraint("entity_id", "text"), Index("name_key", "key"))
@@ -136,28 +167,36 @@ class Name(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     entity_id: Mapped[EntityId] = mapped_column(entity_id_column, ForeignKey("entity.id"))
     text: Mapped[str] = mapped_column()
+    role: Mapped[Role] = mapped_column()
     key: Mapped[str] = mapped_column()
     size: Mapped[int] = mapped_column()
 
     entity: Mapped[Entity] = relationship(back_populates="names")
-    trigrams: Mapped[list[Trigram]] = relationship()
+    trigrams: Mapped[list[Trigram]] = relationship(
+        back_populates="name", cascade="all, delete-orphan", passive_deletes=True
+    )
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, role: Role) -> None:
         self.text = text
+        self.role = role
         self.key = fold_name(text)
         self.trigrams = [Trigram(gram=gram) for gram in split_trigrams(self.key)]
         self.size = len(self.trigrams)
 
 
 class Trigram(Base):
+    """One trigram of the folded form of a name."""
+
     __tablename__ = "trigram"
 
     gram: Mapped[str] = mapped_column(primary_key=True)
-    name_id: Mapped[int] = mapped_column(ForeignKey("name.id"), primary_key=True)
+    name_id: Mapped[int] = mapped_column(ForeignKey("name.id", ondelete="CASCADE"), primary_key=True)
+
+    name: Mapped[Name] = relationship(back_populates="trigrams")
 
 
 class File(Base):
-    """A file in the inventory, as the last survey of its location found it."""
+    """A file in the inventory, as the last survey of its location found it. An entity can have it as a linked file."""
 
     __tablename__ = "file"
 
@@ -168,7 +207,7 @@ class File(Base):
     entity_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"), index=True)
 
     entity: Mapped[Entity | None] = relationship(back_populates="files")
-    ranges: Mapped[list[Range]] = relationship(back_populates="file")
+    ranges: WriteOnlyMapped[Range] = relationship(back_populates="file")
 
     @hybrid_method
     def is_inside(self, folder: Path) -> bool:

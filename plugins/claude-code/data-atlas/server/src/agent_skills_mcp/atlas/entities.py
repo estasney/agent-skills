@@ -1,61 +1,22 @@
-from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 from typing import assert_never
 
-from sqlalchemy import func, or_, select, update
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy import delete, or_, select, update
+from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas import models, tables
-from agent_skills_mcp.atlas.queries.names import select_entities_with_similar_names
-from agent_skills_mcp.atlas.settings import Settings
-
-
-@dataclass(frozen=True)
-class SimilarEntity:
-    """An entity with a name like a sought folded name. `key` is the sought name and `name` is the name of the entity."""
-
-    key: str
-    entity: tables.Entity
-    name: str
+from agent_skills_mcp.atlas import models
+from agent_skills_mcp.atlas.tables import Entity, File, Item, Mention, Name, Range, Role
 
 
-def find_similar_entities(session: Session, settings: Settings, keys: Collection[str]) -> list[SimilarEntity]:
-    """The entities with a name like each folded name, in the order of the names, the most alike first."""
-    if not any(tables.split_trigrams(key) for key in keys):
-        return []
-    similar = select_entities_with_similar_names(keys, settings.similarity, settings.candidate_limit)
-    return [SimilarEntity(*row) for row in session.execute(similar)]
-
-
-def search_entities_by_name(session: Session, settings: Settings, search: str) -> list[models.SearchHit]:
-    """The entities with this name. When no entity has it, the entities with a similar name, the most alike first."""
-    key = tables.fold_name(search)
-    named = (
-        select(tables.Entity, tables.Name.text)
-        .join(tables.Entity.names)
-        .where(tables.Name.key == key, ~tables.Entity.is_merged)
-    )
-    exact = [
-        models.SearchHit(id=entity.id, label=entity.label, description=entity.description, match=name)
-        for entity, name in session.execute(named)
-    ]
-    return exact or [
-        models.SearchHit(
-            id=similar.entity.id, label=similar.entity.label, description=similar.entity.description, match=similar.name
-        )
-        for similar in find_similar_entities(session, settings, [key])
-    ]
-
-
-def read_entity_mentions(session: Session, entities: Sequence[tables.Entity]) -> list[models.EntityMention]:
+def read_entity_mentions(session: Session, entities: Sequence[Entity]) -> list[models.EntityMention]:
     mentions = (
-        select(tables.Entity.id, tables.Item.id, tables.File.path, tables.Mention.line, tables.Mention.quote)
-        .join_from(tables.Entity, tables.Entity.items)
-        .join(tables.Item.mentions)
-        .join(tables.Item.range)
-        .join(tables.Range.file)
-        .where(tables.Entity.id.in_([entity.id for entity in entities]))
-        .order_by(tables.Entity.id, tables.File.path, tables.Mention.line)
+        select(Entity.id, Item.id, File.path, Mention.line, Mention.quote)
+        .join_from(Entity, Entity.items)
+        .join(Item.mentions)
+        .join(Item.range)
+        .join(Range.file)
+        .where(Entity.id.in_([entity.id for entity in entities]))
+        .order_by(Entity.id, File.path, Mention.line)
     )
     return [
         models.EntityMention(entity=entity, item=item, file=file, line=line, quote=quote)
@@ -63,75 +24,78 @@ def read_entity_mentions(session: Session, entities: Sequence[tables.Entity]) ->
     ]
 
 
-def merge_entities_into_lowest_id(session: Session, entities: Sequence[tables.Entity]) -> models.FoundEntity:
+def merge_entities_into_lowest_id(session: Session, entities: Sequence[Entity]) -> models.FoundEntity:
     """
-    The entity with the lowest id is kept. Each id that led to another entity leads to it.
-    It gets the items and the files of the others, and one name for each text that it does not have.
+    The entity with the lowest id is kept. Each other id, and each id that led to it, leads to the kept entity.
+    The kept entity gets the items, the files and the names of the others. Each of those names is an alias of it.
+    The names of an entity are a set, so a name that the kept entity has is not moved. It is deleted with the rest.
     """
     sent = [entity.id for entity in entities]
-    kept, *others = session.scalars(
-        select(tables.Entity.id).where(tables.Entity.id.in_(sent)).order_by(tables.Entity.id)
+    kept, *others = session.scalars(select(Entity.id).where(Entity.id.in_(sent)).order_by(Entity.id))
+    connection = session.connection()
+    connection.execute(
+        update(Entity).where(or_(Entity.id.in_(others), Entity.merged_into_id.in_(others))).values(merged_into_id=kept)
     )
-    theirs = aliased(tables.Name)
-    one_per_text = select(func.min(theirs.id)).where(theirs.entity_id.in_(others)).group_by(theirs.text)
-    texts_of_kept = select(theirs.text).where(theirs.entity_id == kept)
-    led_to_others = or_(tables.Entity.id.in_(others), tables.Entity.merged_into_id.in_(others))
-    session.execute(update(tables.Entity).where(led_to_others).values(merged_into_id=kept))
-    session.execute(update(tables.Item).where(tables.Item.entity_id.in_(others)).values(entity_id=kept))
-    session.execute(update(tables.File).where(tables.File.entity_id.in_(others)).values(entity_id=kept))
-    session.execute(
-        update(tables.Name)
-        .where(tables.Name.id.in_(one_per_text), tables.Name.text.not_in(texts_of_kept))
-        .values(entity_id=kept)
+    connection.execute(update(Item).where(Item.entity_id.in_(others)).values(entity_id=kept))
+    connection.execute(update(File).where(File.entity_id.in_(others)).values(entity_id=kept))
+    names_of_others = Name.entity_id.in_(others)
+    connection.execute(
+        update(Name).prefix_with("OR IGNORE").where(names_of_others).values(entity_id=kept, role=Role.alias)
     )
+    connection.execute(delete(Name).where(names_of_others))
     session.expire_all()
-    return models.FoundEntity.model_validate(session.get_one(tables.Entity, kept), from_attributes=True)
+    return models.FoundEntity.model_validate(session.get_one(Entity, kept), from_attributes=True)
 
 
-def change_entity(session: Session, edited: tables.Entity, change: models.Change) -> models.FoundEntity:
+def change_entity(session: Session, edited: Entity, change: models.Change) -> models.FoundEntity:
     match change:
         case models.AliasChange(aliases=aliases):
             for alias in aliases:
-                edited.add_name(alias)
+                edited.add_alias(alias)
         case models.RelabelChange(label=label):
-            edited.label = label
-            edited.add_name(label)
+            refuse_the_words_of_another_entity(session, edited, label, edited.description)
+            edited.relabel(label)
         case models.DescribeChange(description=description):
+            refuse_the_words_of_another_entity(session, edited, edited.label, description)
             edited.description = description
         case models.LinkFilesChange(files=paths):
             link_files(session, edited, paths)
         case models.UnlinkFilesChange(unlink_files=paths):
-            unlink_files(session, edited, paths)
+            unlink_files(edited, paths)
         case _ as never:
             assert_never(never)
-    session.flush()
     return models.FoundEntity.model_validate(edited, from_attributes=True)
 
 
-def link_files(session: Session, entity: tables.Entity, paths: Sequence[str]) -> None:
-    """Link each file that no other entity has, in one statement. A path that it cannot link stops the call."""
-    free = or_(tables.File.entity_id.is_(None), tables.File.entity_id == entity.id)
-    linked = update(tables.File).where(tables.File.path.in_(paths), free).values(entity_id=entity.id)
-    done = set(session.scalars(linked.returning(tables.File.path)))
-    if refused := [path for path in paths if path not in done]:
-        owners = dict(
-            session.execute(select(tables.File.path, tables.File.entity_id).where(tables.File.path.in_(refused))).all()
-        )
-        raise ValueError(
-            ". ".join(
-                f"{path} is linked to {owners[path]}. Unlink it there first"
-                if path in owners
-                else f"{path} is not a file in the inventory"
-                for path in refused
-            )
-        )
-    session.expire(entity, ["files"])
+def refuse_the_words_of_another_entity(session: Session, edited: Entity, label: str, description: str) -> None:
+    """No two entities have the same label and the same description."""
+    other = select(Entity.id).where(Entity.label == label, Entity.description == description, Entity.id != edited.id)
+    if owner := session.scalars(other).first():
+        raise ValueError(f"{owner} has this label and this description")
 
 
-def unlink_files(session: Session, entity: tables.Entity, paths: Sequence[str]) -> None:
-    """Unlink each file from the entity, in one statement. A path that the entity does not have stops the call."""
-    unlinked = update(tables.File).where(tables.File.entity_id == entity.id, tables.File.path.in_(paths))
-    done = set(session.scalars(unlinked.values(entity_id=None).returning(tables.File.path)))
-    if missing := [path for path in paths if path not in done]:
+def link_files(session: Session, entity: Entity, paths: Sequence[str]) -> None:
+    """Link each file to the entity. A file of another entity, or a path outside the inventory, stops the call."""
+    found = {file.path: file for file in session.scalars(select(File).where(File.path.in_(paths)))}
+    refused: list[str] = []
+    for path in paths:
+        match found.get(path):
+            case None:
+                refused.append(f"{path} is not a file in the inventory")
+            case File(entity_id=None | entity.id) as free:
+                free.entity = entity
+            case File(entity_id=owner):
+                refused.append(f"{path} is linked to {owner}. Unlink it there first")
+            case _ as never:
+                assert_never(never)
+    if refused:
+        raise ValueError(". ".join(refused))
+
+
+def unlink_files(entity: Entity, paths: Sequence[str]) -> None:
+    """Unlink each file from the entity. A path that the entity does not have stops the call."""
+    linked = {file.path: file for file in entity.files}
+    if missing := [path for path in paths if path not in linked]:
         raise ValueError(f"{', '.join(missing)} is not linked to this entity")
-    session.expire(entity, ["files"])
+    for path in paths:
+        entity.files.remove(linked[path])

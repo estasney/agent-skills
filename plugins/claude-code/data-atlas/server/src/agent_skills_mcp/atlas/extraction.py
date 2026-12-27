@@ -1,7 +1,6 @@
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from itertools import groupby
-from operator import attrgetter
 from typing import assert_never
 
 from sqlalchemy import func, select
@@ -9,8 +8,8 @@ from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import models, tables
 from agent_skills_mcp.atlas.directives import Directive, find_directive_places
-from agent_skills_mcp.atlas.entities import find_similar_entities
 from agent_skills_mcp.atlas.models import Stage
+from agent_skills_mcp.atlas.search import find_similar_entities
 from agent_skills_mcp.atlas.settings import Settings
 
 
@@ -36,19 +35,11 @@ def read_range_work(session: Session, settings: Settings, text_range: tables.Ran
 def describe_items_with_candidates(
     session: Session, settings: Settings, items: Sequence[tables.Item]
 ) -> list[models.ItemWithCandidates]:
-    similar = find_similar_entities(session, settings, [item.key for item in items])
-    candidates = {key: list(group) for key, group in groupby(similar, key=attrgetter("key"))}
+    candidates: defaultdict[str, list[models.Candidate]] = defaultdict(list)
+    for similar in find_similar_entities(session, settings, [item.key for item in items]):
+        candidates[similar.key].append(models.Candidate.model_validate(similar.entity, from_attributes=True))
     return [
-        models.ItemWithCandidates(
-            id=item.id,
-            quotes=item.quotes,
-            candidates=[
-                models.Candidate(
-                    id=similar.entity.id, label=similar.entity.label, description=similar.entity.description
-                )
-                for similar in candidates.get(item.key, [])
-            ],
-        )
+        models.ItemWithCandidates(id=item.id, quotes=item.quotes, candidates=candidates.get(item.key, []))
         for item in items
     ]
 
@@ -74,11 +65,11 @@ def mark_names(
 
 
 def decide_items(session: Session, decisions: Sequence[ItemDecision]) -> list[models.ItemDecided]:
-    """Make each item the entity of its decision. The entity gets each quote of the item as a name."""
+    """Make each item the entity of its decision. The entity gets each quote of the item as an alias."""
     for decision in decisions:
         decision.item.entity = decision.entity
         for quote in decision.item.quotes:
-            decision.entity.add_name(quote)
+            decision.entity.add_alias(quote)
     session.flush()
     return [models.ItemDecided(item=decision.item.id, entity=decision.entity.id) for decision in decisions]
 
@@ -107,9 +98,9 @@ def commit_range_stage(text_range: tables.Range) -> models.StageCommitted | mode
 
 def list_ranges_by_stage(session: Session) -> models.RangesListed:
     current = select(tables.Range.id).where(tables.Range.is_current)
-    done = select(func.count()).select_from(current.where(tables.Range.stage == Stage.done).subquery())
+    done = select(func.count()).select_from(tables.Range).where(tables.Range.is_current)
     return models.RangesListed(
         to_mark=list(session.scalars(current.where(tables.Range.stage == Stage.mark))),
         to_resolve=list(session.scalars(current.where(tables.Range.stage == Stage.resolve))),
-        done=session.scalars(done).one(),
+        done=session.scalars(done.where(tables.Range.stage == Stage.done)).one(),
     )

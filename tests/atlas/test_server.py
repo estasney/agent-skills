@@ -81,7 +81,7 @@ def test_the_graph_has_the_entities_their_names_and_their_mentions(
     """
     Arrange: a finished range, with `customer account` merged into `customer_account` and the file linked to `orders`.
     Act: build the graph of the database.
-    Assert: the kept entity has its label and its alias, the other id is the same as it, the file is about its entity, and each mention is an annotation.
+    Assert: the kept entity has its label and its alias, the other id is only the same as it, the file is about its entity, and each mention is an annotation.
     """
     atlas("merge_entities", entities=[finished["customer_account"], finished["customer account"]])
     path = folder / "docs" / "orders.md"
@@ -95,7 +95,7 @@ def test_the_graph_has_the_entities_their_names_and_their_mentions(
     kept, other = space[finished["customer_account"]], space[finished["customer account"]]
     assert (kept, RDFS.label, Literal("customer_account")) in graph
     assert (kept, SKOS.altLabel, Literal("customer account")) in graph
-    assert (other, OWL.sameAs, kept) in graph
+    assert list(graph.predicate_objects(other)) == [(OWL.sameAs, kept)]
     assert (URIRef(path.as_uri()), URIRef("https://schema.org/about"), space[finished["orders"]]) in graph
     bodies = list(graph.subject_objects(Namespace("http://www.w3.org/ns/oa#").hasBody))
     assert sorted(str(body) for _, body in bodies) == sorted(

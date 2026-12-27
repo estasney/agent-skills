@@ -220,6 +220,19 @@ def test_a_new_label_keeps_the_old_one_as_an_alias(atlas: Atlas, finished: dict[
     assert [hit["id"] for hit in atlas("search_entities", search="Sales Order")["result"]] == [finished["orders"]]
 
 
+def test_an_alias_can_become_the_label(atlas: Atlas, finished: dict[str, str]) -> None:
+    """
+    Arrange: the entity `orders` with the label `sales order` and the alias `orders`.
+    Act: give it the label `orders` again.
+    Assert: the two names change roles, and the entity has no third name.
+    """
+    atlas("edit_entity", entity=finished["orders"], change={"label": "sales order"})
+
+    edited = atlas("edit_entity", entity=finished["orders"], change={"label": "orders"})
+
+    assert (edited["label"], edited["aliases"]) == ("orders", ["sales order"])
+
+
 def test_an_edit_changes_the_description_or_adds_aliases(atlas: Atlas, finished: dict[str, str]) -> None:
     """
     Arrange: the entity `orders`.
@@ -254,5 +267,5 @@ def test_two_entities_cannot_have_the_same_label_and_description(atlas: Atlas, f
     for name in ("orders", "customer_account"):
         atlas("edit_entity", entity=finished[name], change={"description": "the same words"})
 
-    with pytest.raises(ToolError, match="UNIQUE"):
+    with pytest.raises(ToolError, match="Q1 has this label and this description"):
         atlas("edit_entity", entity=finished["orders"], change={"label": "customer_account"})
