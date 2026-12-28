@@ -5,7 +5,7 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool, ToolResult
 from mcp_types import CallToolRequestParams
 
-from agent_skills_mcp.atlas.arguments.lines import describe_argument_problems
+from agent_skills_mcp.atlas.arguments.plain_errors import describe_argument_problems
 
 
 class PlainArgumentErrors(Middleware):
