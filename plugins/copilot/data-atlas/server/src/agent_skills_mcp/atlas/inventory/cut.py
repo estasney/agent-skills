@@ -1,16 +1,20 @@
-from agent_skills_mcp.atlas.tables.files import Content
-from agent_skills_mcp.atlas.tables.ranges import Range
+from collections.abc import Iterator
+from dataclasses import dataclass
 
 
-def cut_text_into_ranges(content: Content, size: int) -> list[Range]:
-    """The ranges that cover the whole text of a content. A range has at most `size` code points."""
-    text = content.text
-    ranges: list[Range] = []
-    start = 0
+@dataclass(frozen=True)
+class RangeStart:
+    start: int
+    line: int
+
+
+def cut_text_into_ranges(text: str, size: int) -> Iterator[RangeStart]:
+    """The start of each range of a text. A range has at most `size` code points."""
+    start, line = 0, 1
     while start < len(text):
-        stop = min(start + size, len(text))
-        if stop < len(text) and (line_end := text.rfind("\n", start, stop)) >= 0:
-            stop = line_end + 1
-        ranges.append(Range(content=content, start=start, line=text.count("\n", 0, start) + 1))
-        start = stop
-    return ranges
+        next_start = min(start + size, len(text))  # at most `size` code points
+        if next_start < len(text) and (line_end := text.rfind("\n", start, next_start)) >= 0:
+            next_start = line_end + 1  # stop after last line end
+        yield RangeStart(start=start, line=line)
+        line += text.count("\n", start, next_start)  # lines this range holds
+        start = next_start  # next range starts here

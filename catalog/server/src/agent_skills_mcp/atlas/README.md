@@ -4,7 +4,7 @@ Data Atlas reads your files and stores what they name. Give an agent a folder. I
 
 ## How it works
 
-1. A survey adds the files at a location to the inventory. It stores the whole text of each text file and cuts it into ranges.
+1. An ingest adds the files below a root folder to the inventory. It stores the whole text of each text file and cuts it into ranges.
 2. An agent reads each range and marks the names that it finds in the text.
 3. The agent matches each marked name to an entity. It creates an entity when none fits.
 4. Search and lookup answer from what was recorded.
@@ -15,18 +15,18 @@ The data-atlas plugin has an MCP server with one tool for each step. [tools/](to
 
 ## The inventory
 
-A survey lists the files that git does not ignore. A folder outside a repository has only its own `.gitignore` files. A folder with its own repository inside the location is not read. Survey that folder as a location of its own.
+`atlas_ingest_location` ingests the files below a root folder that git does not ignore. A folder outside a repository has only its own `.gitignore` files. A folder with its own repository inside the root folder is not read. Ingest that folder as a root folder of its own. The reply has two counts: the files, and the new ranges to mark. When `new_ranges` is 0, these files are already ingested.
 
 A file in the inventory is not an entity. An agent links a file to an entity with `atlas_edit_entity`, and unlinks it the same way. `atlas_get_entities` returns the linked files. A file has at most one entity, as a Wikipedia page has at most one Wikidata item. A link to a file that another entity has is refused.
 
-A content of a file is the whole text that a survey found in the file. The database stores that text one time. A file whose bytes are not UTF-8, or have a NUL byte, is not text. It is in the inventory and has no content.
+A content of a file is the whole text that an ingest found in the file. The database stores that text one time. A file whose bytes are not UTF-8, or have a NUL byte, is not text. It is in the inventory and has no content.
 
-The next survey of a location brings the inventory in line with the disk.
+The next ingest of a root folder brings the inventory in line with the disk.
 
 - A changed file gets a new content with new ranges. The earlier content stays, with its ranges and their mentions.
 - A file back at an earlier content gets the ranges of that content again. That content is not stored or cut a second time.
 - A file that is gone or ignored keeps its records. Its ranges leave the work.
-- A file that the server cannot open is named in `unopened`. It is not in the inventory until a survey can read it.
+- A file that the server cannot read is skipped. It is not in the inventory until an ingest can read it.
 
 ## Ranges
 
@@ -63,7 +63,7 @@ The tables are of two kinds.
 - A knowledge table records what is known about an entity. These are the tables of the entities, the aliases and the links of files to entities. Each one has history.
 - An ingestion table records how the text was read and worked. These are the tables of the files, the contents, the ranges, the mentions and the quotes. They record work, so they have no history. A revised resolution does not keep the earlier resolution.
 
-A revision is one tool call that changed a knowledge table, as one commit in Git. It has a number and a time. A call that changes no knowledge table makes no revision. So a survey, a mark and a commit of a stage make none. A resolution makes a revision only when it creates an entity or adds an alias. A call that fails makes no revision.
+A revision is one tool call that changed a knowledge table, as one commit in Git. It has a number and a time. A call that changes no knowledge table makes no revision. So an ingest, a mark and a commit of a stage make none. A resolution makes a revision only when it creates an entity or adds an alias. A call that fails makes no revision.
 
 A knowledge table holds the current state. Each row has the revision that wrote it. Each knowledge table has a history table. When a call changes or deletes a row, the earlier row goes to the history table, with the revision that wrote it and the revision that ended it. A row that one call changes two times goes there one time. An unlink keeps the link that the file had, and a merge keeps the earlier link of each file that it moves. The normalized names and the trigrams have no history, because they are an index of the names.
 
@@ -116,13 +116,14 @@ The server makes the database file when there is none. The folder of the file mu
 
 ## The code
 
-Read [server.py](server.py) first. It adds the tools and the middleware. `get_settings` in [settings.py](settings.py) reads the settings one time for the process. `get_sessionmaker` in [sessions.py](sessions.py) makes the engine one time for the process. Neither one belongs to the MCP server, so a second server in the process uses the same ones.
+Read [server.py](server.py) first. It adds the tools and the middleware. `get_settings` in [settings.py](settings.py) reads the settings one time for the process. `get_engine` in [sessions.py](sessions.py) makes the engine one time for the process. Neither one belongs to the MCP server, so a second server in the process uses the same ones.
 
 | Part | Holds |
 | --- | --- |
 | [tools/](tools) | the tools. Each one opens a transaction and calls one function. |
 | [models/](models) | what a tool takes and gives |
-| [inventory/](inventory) | the survey: it reads the files, stores each new content and cuts its text into ranges |
+| [source_reader/](source_reader) | the `SourceReader` protocol, and the reader of the files that git does not ignore |
+| [inventory/](inventory) | the ingest: it stores the files that a source reader read, stores each new content and cuts its text into ranges |
 | [recognition/](recognition) | entity recognition: the marks, and the Text Directive with the places it matches |
 | [resolution/](resolution) | entity resolution: the resolutions of the mentions |
 | [ranges/](ranges) | what recognition and resolution both use: the reply of `read_range`, the candidates of each mention, and the stages |
@@ -132,7 +133,7 @@ Read [server.py](server.py) first. It adds the tools and the middleware. `get_se
 | [tables/history.py](tables/history.py) | the revision, and the history table of each table that keeps its earlier rows |
 | [names.py](names.py) | the normalized form of a name, its trigrams, and the normalized pair of a label and a description |
 | [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. Each commit on the engine closes its revision. |
-| [sessions.py](sessions.py) | the sessions of the process |
+| [sessions.py](sessions.py) | the engine and the sessions of the process |
 | [deps/](deps) | what a tool or a command receives |
 | [argument_errors/](argument_errors) | the plain lines for arguments that Pydantic refuses, and the middleware that sends them |
 | [export.py](export.py) | the RDF graph and its command |

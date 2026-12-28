@@ -10,7 +10,7 @@ def test_a_resolution_with_an_unknown_mention_or_entity_fails_and_writes_nothing
     Act: resolve the mention and a mention that is not there, then match an entity that is not there.
     Assert: both calls fail and the mention is still unresolved.
     """
-    atlas("mark", range=range_id, directives=["text=SalesOrderHeader"])
+    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"])
     atlas("commit", range=range_id)
     create = {"kind": "create", "mention": "M1", "label": "header", "description": "a table"}
 
@@ -50,7 +50,7 @@ def test_a_revise_of_an_unfinished_mention_fails(atlas: Atlas, range_id: str) ->
     Act: revise the mention.
     Assert: the call fails.
     """
-    atlas("mark", range=range_id, directives=["text=SalesOrderHeader"])
+    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"])
     atlas("commit", range=range_id)
     create = {"kind": "create", "mention": "M1", "label": "header", "description": "a table"}
 

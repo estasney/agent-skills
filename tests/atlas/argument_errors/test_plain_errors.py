@@ -28,7 +28,7 @@ def test_the_sentence_of_a_validator_is_the_whole_explanation(atlas: Atlas) -> N
     Assert: the line has the place, the sent text and the sentence that the validator raised.
     """
     with pytest.raises(ToolError) as refused:
-        atlas("mark", range="R1", directives=["text=%20name"])
+        atlas("mark_range", range="R1", directives=["text=%20name"])
 
     assert str(refused.value) == (
         'directives[0] is "text=%20name". '

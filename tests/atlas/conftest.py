@@ -7,7 +7,7 @@ import pytest
 from fastmcp import Client
 from mcp.types import TextContent
 
-from agent_skills_mcp.atlas.sessions import get_sessionmaker
+from agent_skills_mcp.atlas.sessions import get_engine, get_sessionmaker
 from agent_skills_mcp.atlas.settings import get_settings
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
@@ -36,6 +36,7 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path.mkdir()
     monkeypatch.setenv("AGENT_SKILLS_DATA_DIR", str(path))
     get_settings.cache_clear()
+    get_engine.cache_clear()
     get_sessionmaker.cache_clear()
     return path
 
@@ -72,7 +73,7 @@ def folder(tmp_path: Path) -> Path:
 @pytest.fixture
 def range_id(atlas: Atlas, folder: Path) -> str:
     """The R id of the one range of the folder, at the mark stage."""
-    atlas("list_inventory", location=str(folder))
+    atlas("ingest_location", root_folder=str(folder))
     (only,) = atlas("list_ranges")["unmarked"]
     return str(only)
 
@@ -81,7 +82,7 @@ def range_id(atlas: Atlas, folder: Path) -> str:
 def finished(atlas: Atlas, range_id: str) -> dict[str, str]:
     """The Q id of each name of the one range, which is done. Every name is an entity of its own."""
     names = ["customer_account", "SalesOrderHeader", "customer%20account", "has%20-,orders"]
-    marked = atlas("mark", range=range_id, directives=[f"text={name}" for name in names])
+    marked = atlas("mark_range", range=range_id, directives=[f"text={name}" for name in names])
     atlas("commit", range=range_id)
     resolutions = [
         {

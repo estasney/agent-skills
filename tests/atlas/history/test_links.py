@@ -39,7 +39,7 @@ def test_a_merge_that_moves_files_keeps_each_earlier_link(
     """
     kept, other = finished["customer_account"], finished["customer account"]
     (folder / "docs" / "accounts.md").write_text("Each account has an owner.\n")
-    atlas("list_inventory", location=str(folder))
+    atlas("ingest_location", root_folder=str(folder))
     paths = [str(folder / "docs" / name) for name in ("accounts.md", "orders.md")]
     atlas("edit_entity", entity=other, change={"kind": "link_files", "files": paths})
 

@@ -7,7 +7,7 @@ from tests.atlas.conftest import Atlas
 @pytest.fixture
 def ledger(atlas: Atlas, range_id: str) -> str:
     """The Q id of the entity `Ledger`, `a table`. It is the first of three mentions of a range at the resolve stage."""
-    atlas("mark", range=range_id, directives=["text=customer_account", "text=customer%20account", "text=orders"])
+    atlas("mark_range", range=range_id, directives=["text=customer_account", "text=customer%20account", "text=orders"])
     atlas("commit", range=range_id)
     resolved = atlas(
         "resolve",

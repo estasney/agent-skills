@@ -4,7 +4,7 @@ description: Answer from Data Atlas what a name means and where it is used. Use 
 allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_search_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_mentions
 ---
 
-Answer from what Data Atlas has recorded. Do not survey. Do not mark or resolve names. Do not start workers.
+Answer from what Data Atlas has recorded. Do not ingest. Do not mark or resolve names. Do not start workers.
 
 1. Search for the name the person asked about with `atlas_search_entities`.
 2. When the only result has that name as its `name`, answer with its description. Then call `atlas_get_mentions` for it. Cite each place where it is mentioned as `file:line` with its quote.

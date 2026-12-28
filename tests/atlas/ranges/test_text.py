@@ -23,7 +23,7 @@ def test_the_ranges_of_a_file_in_order_are_its_whole_text(
 ) -> None:
     """
     Arrange: a file whose text has characters of two, three and four bytes and a combining character, and a range size.
-    Act: survey the folder and read each range in the order of the R ids.
+    Act: ingest the folder and read each range in the order of the R ids.
     Assert: the texts of the ranges, one after the other, are the text of the file.
     Each range starts at the line that the text has there.
     """
@@ -31,7 +31,7 @@ def test_the_ranges_of_a_file_in_order_are_its_whole_text(
     folder = tmp_path / "notes"
     folder.mkdir()
     (folder / "notes.md").write_bytes(text.encode())
-    atlas("list_inventory", location=str(folder))
+    atlas("ingest_location", root_folder=str(folder))
     listed = sorted((str(each) for each in atlas("list_ranges")["unmarked"]), key=lambda each: int(each[1:]))
 
     read = [atlas("read_range", range=each) for each in listed]

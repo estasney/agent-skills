@@ -1,13 +1,12 @@
 ---
 name: data-atlas
-description: Extract RDF data from documents into Data Atlas. Use when the user asks to survey a folder or repository for Data Atlas or to find which things its files mention.
-allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_inventory, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_ranges, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_read_range, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_mark, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_resolve, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_commit, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_revise, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_merge_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_edit_entity
+description: Extract RDF data from documents into Data Atlas. Use when the user asks to ingest a folder or repository for Data Atlas or to find which things its files mention.
+allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_ingest_location, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_ranges, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_read_range, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_mark_range, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_resolve, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_commit, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_revise, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_merge_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_edit_entity
 ---
 
-## Survey
+## Ingest
 
-1. Survey the location with `atlas_list_inventory`.
-2. Name each path in `unopened` to the person. Data Atlas has nothing new from these paths until the person opens them and you survey the location again.
+Ingest the root folder with `atlas_ingest_location`. When `new_ranges` is 0, these files are already ingested and the call made no new work.
 
 ## Workers
 
@@ -30,7 +29,7 @@ Without workers, your ranges are the ones that `atlas_list_ranges` lists.
 Do these steps for each range that you have. Then stop.
 
 1. Read the range with `atlas_read_range`. When its stage is `resolve`, go to step 4. When its stage is `done`, take your next range.
-2. Mark each place where the text has a name with `atlas_mark`. Send all the Text Directives of the range in one call. A name is a word or phrase that names one thing. A table name is one example and a business term is another. All marks of one name in the range are one mention. The quotes of a mention are the exact texts of its marks, as a set. One directive that does not match exactly one place fails the whole call, and the call marks nothing. Correct each directive that the error names and send all directives again.
+2. Mark each place where the text has a name with `atlas_mark_range`. Send all the Text Directives of the range in one call. A name is a word or phrase that names one thing. A table name is one example and a business term is another. All marks of one name in the range are one mention. The quotes of a mention are the exact texts of its marks, as a set. One directive that does not match exactly one place fails the whole call, and the call marks nothing. Correct each directive that the error names and send all directives again.
 3. Close the mark stage with `atlas_commit`.
 4. Resolve each mention with `atlas_resolve`: say which entity it means. One resolution covers the mention. Each resolution has a `kind`.
    - Send kind `match` when a candidate is the thing the text means. Read more about a candidate with `atlas_get_entities`.

@@ -14,7 +14,7 @@ from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.ranges import Range
 
 
-def mark(
+def mark_range(
     range: ListedRangeId,
     directives: Annotated[
         list[Directive],

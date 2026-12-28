@@ -4,7 +4,7 @@ description: Marks and resolves the names in the Data Atlas ranges that its star
 model: fusion
 tools:
   - agent-skills-data-atlas/atlas_read_range
-  - agent-skills-data-atlas/atlas_mark
+  - agent-skills-data-atlas/atlas_mark_range
   - agent-skills-data-atlas/atlas_commit
   - agent-skills-data-atlas/atlas_resolve
   - agent-skills-data-atlas/atlas_revise
@@ -20,7 +20,7 @@ You mark and resolve the names in Data Atlas ranges. Your ranges are the R ids i
 Do these steps for each range that you have. Then stop.
 
 1. Read the range with `atlas_read_range`. When its stage is `resolve`, go to step 4. When its stage is `done`, take your next range.
-2. Mark each place where the text has a name with `atlas_mark`. Send all the Text Directives of the range in one call. A name is a word or phrase that names one thing. A table name is one example and a business term is another. All marks of one name in the range are one mention. The quotes of a mention are the exact texts of its marks, as a set. One directive that does not match exactly one place fails the whole call, and the call marks nothing. Correct each directive that the error names and send all directives again.
+2. Mark each place where the text has a name with `atlas_mark_range`. Send all the Text Directives of the range in one call. A name is a word or phrase that names one thing. A table name is one example and a business term is another. All marks of one name in the range are one mention. The quotes of a mention are the exact texts of its marks, as a set. One directive that does not match exactly one place fails the whole call, and the call marks nothing. Correct each directive that the error names and send all directives again.
 3. Close the mark stage with `atlas_commit`.
 4. Resolve each mention with `atlas_resolve`: say which entity it means. One resolution covers the mention. Each resolution has a `kind`.
    - Send kind `match` when a candidate is the thing the text means. Read more about a candidate with `atlas_get_entities`.

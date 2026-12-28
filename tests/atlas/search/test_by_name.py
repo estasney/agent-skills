@@ -55,10 +55,10 @@ def test_a_search_for_an_unlike_name_returns_nothing(atlas: Atlas, finished: dic
 
 def test_a_file_is_not_an_entity(atlas: Atlas, folder: Path) -> None:
     """
-    Arrange: a surveyed folder.
+    Arrange: an ingested folder.
     Act: search for the name of its file.
     Assert: the search finds no entity.
     """
-    atlas("list_inventory", location=str(folder))
+    atlas("ingest_location", root_folder=str(folder))
 
     assert atlas("search_entities", search="orders.md")["result"] == []

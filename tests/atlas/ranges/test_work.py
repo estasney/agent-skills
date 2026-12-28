@@ -8,11 +8,11 @@ from tests.atlas.conftest import TEXT, Atlas
 
 def test_a_read_gives_the_text_of_a_range(atlas: Atlas, folder: Path) -> None:
     """
-    Arrange: a surveyed folder with one text file.
+    Arrange: an ingested folder with one text file.
     Act: list the ranges and read the one that waits for marks.
     Assert: the reply has the R id, the mark stage, the path, the first line and the text.
     """
-    atlas("list_inventory", location=str(folder))
+    atlas("ingest_location", root_folder=str(folder))
     listed = atlas("list_ranges")
 
     read = atlas("read_range", range="R1")
@@ -30,7 +30,7 @@ def test_a_read_gives_the_text_of_a_range(atlas: Atlas, folder: Path) -> None:
 
 def test_an_unknown_range_fails(atlas: Atlas, range_id: str) -> None:
     """
-    Arrange: a surveyed folder with one range.
+    Arrange: an ingested folder with one range.
     Act: read a range with an id of no range.
     Assert: the call fails and names the id.
     """
@@ -44,7 +44,7 @@ def test_a_read_at_the_resolve_stage_gives_the_unresolved_mentions(atlas: Atlas,
     Act: read the range.
     Assert: the reply has the resolve stage and the unresolved mention.
     """
-    atlas("mark", range=range_id, directives=["text=SalesOrderHeader"])
+    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"])
     atlas("commit", range=range_id)
 
     read = atlas("read_range", range=range_id)

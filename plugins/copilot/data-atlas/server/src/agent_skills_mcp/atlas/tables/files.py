@@ -1,15 +1,12 @@
-import os
-from pathlib import Path
-
 from sqlalchemy import ColumnElement, ForeignKey, UniqueConstraint, and_
-from sqlalchemy.ext.hybrid import hybrid_method, hybrid_property
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from agent_skills_mcp.atlas.tables.base import Base
 
 
 class File(Base):
-    """A file in the inventory, as the last survey of its location found it."""
+    """A file in the inventory, as the last ingest of its root folder found it."""
 
     __tablename__ = "file"
 
@@ -18,18 +15,9 @@ class File(Base):
     hash: Mapped[str] = mapped_column()
     listed: Mapped[bool] = mapped_column()
 
-    @hybrid_method
-    def is_inside(self, folder: Path) -> bool:
-        return folder in Path(self.path).parents
-
-    @is_inside.inplace.expression
-    @classmethod
-    def is_inside_in_sql(cls, folder: Path) -> ColumnElement[bool]:
-        return cls.path.startswith(f"{folder}{os.sep}", autoescape=True)
-
 
 class Content(Base):
-    """One content of a file: the whole text that a survey found in the file, stored one time."""
+    """One content of a file: the whole text that an ingest found in the file, stored one time."""
 
     __tablename__ = "content"
     __table_args__ = (UniqueConstraint("file_id", "hash"),)
@@ -43,7 +31,7 @@ class Content(Base):
 
     @hybrid_property
     def is_current(self) -> bool:
-        """The last survey listed the file, and the file held this content."""
+        """The last ingest listed the file, and the file held this content."""
         return self.file.listed and self.file.hash == self.hash
 
     @is_current.inplace.expression

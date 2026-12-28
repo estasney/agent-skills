@@ -2,15 +2,22 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from functools import cache
 
+from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from agent_skills_mcp.atlas.settings import get_settings
 
 
 @cache
+def get_engine() -> Engine:
+    """The one engine of the process, on the database of its settings."""
+    return get_settings().get_engine()
+
+
+@cache
 def get_sessionmaker() -> sessionmaker[Session]:
-    """The sessions of the process, on the one engine of its settings."""
-    return sessionmaker(get_settings().get_engine())
+    """The sessions of the process, on its one engine."""
+    return sessionmaker(get_engine())
 
 
 @contextmanager

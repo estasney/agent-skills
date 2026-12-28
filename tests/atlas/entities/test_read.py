@@ -45,10 +45,10 @@ def test_a_place_in_the_second_range_of_a_file_has_the_line_of_the_file(
         "It joins the journal.\n",
     ]
     (folder / "books.md").write_bytes("".join(lines).encode())
-    atlas("list_inventory", location=str(folder))
+    atlas("ingest_location", root_folder=str(folder))
     second = atlas("read_range", range="R2")
 
-    atlas("mark", range="R2", directives=["text=journal"])
+    atlas("mark_range", range="R2", directives=["text=journal"])
     atlas("commit", range="R2")
     create = {"kind": "create", "mention": "M1", "label": "journal", "description": "a table"}
     [resolved] = atlas("resolve", range="R2", resolutions=[create])["resolved"]

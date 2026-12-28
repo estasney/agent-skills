@@ -10,7 +10,7 @@ def test_a_commit_fails_when_a_mention_has_no_resolution(atlas: Atlas, range_id:
     Act: commit.
     Assert: the call fails, the error names the two unresolved mentions, and the range stays at the resolve stage.
     """
-    atlas("mark", range=range_id, directives=["text=SalesOrderHeader", "text=customer_account", "text=joins"])
+    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader", "text=customer_account", "text=joins"])
     atlas("commit", range=range_id)
     create = {"kind": "create", "mention": "M1", "label": "header", "description": "a table"}
     resolved = atlas("resolve", range=range_id, resolutions=[create])
@@ -29,7 +29,7 @@ def test_a_commit_closes_each_stage_when_every_mention_has_a_resolution(atlas: A
     Act: commit, resolve the mention, and commit again.
     Assert: the first reply has the resolve stage and the second reply has the done stage.
     """
-    atlas("mark", range=range_id, directives=["text=SalesOrderHeader"])
+    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"])
 
     marked = atlas("commit", range=range_id)
     create = {"kind": "create", "mention": "M1", "label": "header", "description": "a table"}

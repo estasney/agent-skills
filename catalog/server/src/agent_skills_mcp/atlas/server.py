@@ -12,8 +12,8 @@ from agent_skills_mcp.atlas.tools.entities import (
     merge_entities,
     search_entities,
 )
-from agent_skills_mcp.atlas.tools.inventory import list_inventory
-from agent_skills_mcp.atlas.tools.marks import mark
+from agent_skills_mcp.atlas.tools.inventory import ingest_location
+from agent_skills_mcp.atlas.tools.marks import mark_range
 from agent_skills_mcp.atlas.tools.ranges import commit, list_ranges, read_range
 from agent_skills_mcp.atlas.tools.resolutions import resolve, revise
 
@@ -27,10 +27,10 @@ def build_atlas_server() -> FastMCP:
 
     mcp = FastMCP("data-atlas", lifespan=run)
     for tool in (
-        list_inventory,
+        ingest_location,
         list_ranges,
         read_range,
-        mark,
+        mark_range,
         commit,
         resolve,
         revise,

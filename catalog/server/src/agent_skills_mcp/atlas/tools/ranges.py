@@ -31,7 +31,7 @@ def read_range(
     Read one range of text and its work.
     The reply has the stage of the range.
     It also has the absolute path of the file, the line where the range starts, and the text.
-    The text is the one that the last survey read.
+    The text is the one that the last ingest read.
     The mentions are the ones that have no resolution yet.
     """
     return read_range_work(session, settings, known)
