@@ -9,10 +9,7 @@ from agent_skills_mcp.atlas.argument_errors.plain_errors import describe_argumen
 
 
 class RewritePydanticErrors(Middleware):
-    """
-    Replaces the Pydantic text for the arguments that a tool refuses with one plain line for each error.
-    Every other error of a tool call passes as it is.
-    """
+    """Replaces the Pydantic text for refused arguments with one plain line for each error."""
 
     def __init__(self, server: FastMCP) -> None:
         self.server = server
