@@ -8,7 +8,7 @@ from mcp_types import CallToolRequestParams
 from agent_skills_mcp.atlas.argument_errors.plain_errors import describe_argument_errors
 
 
-class PlainArgumentErrors(Middleware):
+class RewritePydanticErrors(Middleware):
     """
     Replaces the Pydantic text for the arguments that a tool refuses with one plain line for each error.
     Every other error of a tool call passes as it is.
