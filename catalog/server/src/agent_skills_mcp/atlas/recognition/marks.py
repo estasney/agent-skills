@@ -12,13 +12,13 @@ from agent_skills_mcp.atlas.tables.ranges import Range
 
 @dataclass(frozen=True)
 class Mark:
-    """A name in the text of a range. `place` is the one place that the directive of the mark matches."""
+    """A name in the text of a range."""
 
     place: TextPlace
 
 
 def mark_names(session: Session, settings: Settings, text_range: Range, marks: Sequence[Mark]) -> NamesMarked:
-    """Store each mark as a quote of a mention of the range. The reply has the mention of each mark."""
+    """Store each mark as a quote of a mention of the range."""
     mentions = [text_range.add_quote(mark.place.start, mark.place.stop) for mark in marks]
     session.flush()
     marked = list({mention.key: mention for mention in mentions}.values())

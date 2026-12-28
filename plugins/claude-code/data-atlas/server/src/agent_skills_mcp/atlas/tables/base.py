@@ -12,10 +12,7 @@ class Base(DeclarativeBase):
 
 
 class LetteredIdColumn(TypeDecorator[str]):
-    """
-    An integer column. Its value outside the database has the letter before the number, such as Q12.
-    Each value is checked on its way in and on its way out.
-    """
+    """An integer column whose value outside the database has the letter before the number, such as Q12."""
 
     impl = Integer
     cache_ok = True

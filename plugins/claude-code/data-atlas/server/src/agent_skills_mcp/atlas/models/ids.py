@@ -8,10 +8,7 @@ from pydantic_core import CoreSchema, core_schema
 
 @dataclass(frozen=True)
 class StartsWithLetter:
-    """
-    Text that is one letter and a positive whole number, such as Q12. An agent reads and sends an id in this form.
-    The schema says the form in words. A description on a field replaces those words.
-    """
+    """Text that is one letter and a positive whole number, such as Q12."""
 
     letter: str
 

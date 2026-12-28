@@ -11,14 +11,14 @@ from agent_skills_mcp.atlas.tables.ranges import Mention, Range
 
 @dataclass(frozen=True)
 class MentionDecision:
-    """A decision whose mention and entity are in the session. A new entity has no id before the flush."""
+    """A decision whose mention and entity are in the session."""
 
     mention: Mention
     entity: Entity
 
 
 def decide_mentions(session: Session, decisions: Sequence[MentionDecision]) -> list[MentionDecided]:
-    """Give each mention the entity of its decision. The entity gets each quote of the mention as an alias."""
+    """Give each mention the entity of its decision."""
     for decision in decisions:
         decision.mention.entity = decision.entity
         for quote in decision.mention.quotes:

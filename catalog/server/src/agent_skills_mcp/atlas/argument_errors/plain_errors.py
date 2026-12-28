@@ -9,10 +9,7 @@ from agent_skills_mcp.atlas.argument_errors.schema import ArgumentSchema, Discri
 
 
 def start_line(where: str, sent: JsonValue) -> str:
-    """
-    The start of a line: where the error is and what was sent there.
-    It shows a sent text, number or null, and cuts a long text. It does not show a sent list or object.
-    """
+    """The start of a line: where the error is and what was sent there."""
     match sent:
         case list() | dict():
             return f"{where}:"
@@ -25,12 +22,7 @@ def start_line(where: str, sent: JsonValue) -> str:
 
 
 def write_error_line(where: str, error: ArgumentError, accepted: list[str]) -> str:
-    """
-    The line for one error. `where` names the argument and the part of it, such as `decisions[1].entity`.
-    `accepted` is the sentence that says what the schema accepts there, when the schema has a description.
-    The sentence that a validator raised is the whole explanation.
-    For a text that does not match a pattern, the line gives the accepted sentence and not the regular expression.
-    """
+    """The line for one error. `where` names the argument and the part of it, such as `decisions[1].entity`."""
     start = start_line(where, error.input)
     if error.type == "value_error":
         return f"{start} {error.msg.removeprefix('Value error, ')}"
@@ -40,11 +32,7 @@ def write_error_line(where: str, error: ArgumentError, accepted: list[str]) -> s
 
 
 def write_tag_line(where: str, sent: JsonValue, discriminator: Discriminator) -> str:
-    """
-    The line for a tagged union whose tag is missing or is not an accepted tag.
-    `where` names the union, and `sent` is what was sent there.
-    The line names the key of the tag and each accepted tag, as the schema has them.
-    """
+    """The line for a tagged union whose tag is missing or is not an accepted tag."""
     key = f"{where}.{discriminator.property_name}"
     accepted = " or ".join(json.dumps(tag, ensure_ascii=False) for tag in discriminator.mapping)
     match sent:
@@ -57,12 +45,7 @@ def write_tag_line(where: str, sent: JsonValue, discriminator: Discriminator) ->
 def describe_errors_at(
     schema: ArgumentSchema, by_ref: Mapping[str, ArgumentSchema], where: str, errors: list[ArgumentError]
 ) -> list[str]:
-    """
-    The lines for the errors at one node of the schema and below it. A part outside the schema has no description.
-    At a tagged union, a tag that is missing or is not an accepted tag gets one line.
-    For an accepted tag, Pydantic reports the errors of the node of that tag only.
-    The part of `loc` after the union is then the tag. It leads to that node, and it is not a part of `where`.
-    """
+    """The lines for the errors at one node of the schema and below it."""
     node = schema.follow(by_ref)
     accepted = [f"Accepted: {node.description.partition('\n')[0].rstrip('.')}"] if node.description else []
     lines = [
@@ -91,11 +74,7 @@ def describe_errors_at(
 
 
 def describe_argument_errors(error: ValidationError, parameters: Mapping[str, object]) -> list[str]:
-    """
-    One plain line for each error that Pydantic found in the arguments of a tool call, in the order of Pydantic.
-    `parameters` is the JSON schema of the arguments of the tool.
-    A line says where the error is, what was sent, what is wrong, and the first line of the description there.
-    """
+    """One plain line for each error that Pydantic found in the arguments of a tool call."""
     schema = ArgumentSchema.model_validate(parameters)
     by_ref = {f"#/$defs/{name}": node for name, node in schema.definitions.items()}
     errors = ArgumentErrors.model_validate_json(error.json(include_url=False)).root

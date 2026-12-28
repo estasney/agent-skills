@@ -29,10 +29,6 @@ type Decision = Annotated[MatchDecision | CreateDecision, Field(discriminator="k
 
 
 def refuse_equal_creates(decisions: list[Decision]) -> list[Decision]:
-    """
-    Two creates of one call with the same normalized pair stop the call.
-    The error names the mentions of each such pair.
-    """
     mentions: dict[NormalizedPair, list[MentionId]] = {}
     for decision in decisions:
         match decision:

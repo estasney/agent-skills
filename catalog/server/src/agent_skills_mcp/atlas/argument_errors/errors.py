@@ -2,10 +2,7 @@ from pydantic import BaseModel, JsonValue, RootModel
 
 
 class ArgumentError(BaseModel):
-    """
-    One entry of the errors of a Pydantic validation error, as its JSON form has it.
-    `loc` leads from a node of the schema to the place of the error. `input` is what Pydantic read there.
-    """
+    """One entry of the errors of a Pydantic validation error, as its JSON form has it."""
 
     type: str
     loc: tuple[str | int, ...]

@@ -24,10 +24,7 @@ sent_decisions = CallArgument("decisions")
 def parse_decisions(
     session: Session, decisions: Sequence[Decision], mentions: Mapping[MentionId, Mention], place: str
 ) -> list[MentionDecision]:
-    """
-    Each decision with its mention and its entity. A mention outside `mentions` or an id of no entity stops the call.
-    A create with the normalized pair of an entity stops the call. The error names the redirect target of that entity.
-    """
+    """Each decision with its mention and its entity."""
     if unknown := [decision.mention for decision in decisions if decision.mention not in mentions]:
         raise ToolError(f"{', '.join(unknown)} is not a mention of {place}")
     matches: list[EntityId] = []

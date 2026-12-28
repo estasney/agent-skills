@@ -10,10 +10,7 @@ from typing import assert_never
 
 @dataclass(frozen=True)
 class FileContent:
-    """
-    What a file holds. `text` is None when the bytes are not UTF-8 text.
-    Bytes with a NUL byte are not text: SQLite ends a text at that byte, so the database cannot cut such a text.
-    """
+    """What a file holds. `text` is None when the bytes are not UTF-8 text."""
 
     hash: str
     text: str | None

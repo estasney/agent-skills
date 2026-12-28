@@ -17,10 +17,7 @@ def select_names() -> CTE:
 
 
 def index_names(session: Session, entities: Iterable[Entity]) -> None:
-    """
-    Search knows the normalized name of each name of the entities from now on.
-    A normalized name that it knows stays as it is.
-    """
+    """Store the normalized name and the trigrams of each name of the entities for search."""
     grams = {key: split_trigrams(key) for entity in entities for key in map(normalize_name, entity.names)}
     normalized_names = [{"key": key, "size": len(grams_of_key)} for key, grams_of_key in grams.items()]
     trigrams = [{"key": key, "gram": gram} for key, grams_of_key in grams.items() for gram in grams_of_key]

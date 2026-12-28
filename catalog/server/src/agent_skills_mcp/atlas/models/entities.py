@@ -19,7 +19,7 @@ class FoundEntity(ClosedModel):
 
 
 class RedirectedEntity(ClosedModel):
-    """The entity that a merged id redirects to. `redirected_from` is the merged id that the agent sent."""
+    """The entity that a merged id redirects to."""
 
     id: EntityId
     redirected_from: EntityId

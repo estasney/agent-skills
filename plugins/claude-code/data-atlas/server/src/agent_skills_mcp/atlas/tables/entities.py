@@ -13,12 +13,7 @@ from agent_skills_mcp.atlas.tables.names import Alias, normalized_name_key
 
 
 class Entity(HasHistory):
-    """
-    A thing that the files name. It has one label, a description and a set of aliases.
-    `key` is the normalized label and `description_key` is the normalized description.
-    No two entities have the same pair.
-    A merged entity has no aliases: its id redirects to the entity that it was merged into.
-    """
+    """A thing that the files name. `key` is the normalized label."""
 
     __tablename__ = "entity"
     __table_args__ = (UniqueConstraint("key", "description_key"),)
@@ -67,16 +62,15 @@ class Entity(HasHistory):
 
     @property
     def redirect_target(self) -> Entity:
-        """The entity that this id redirects to. An entity that is not merged is its own target."""
+        """The entity that this id redirects to."""
         return self.merged_into or self
 
     def add_alias(self, text: str) -> None:
-        """A name that the entity has stays as it is."""
         if text not in self.names:
             self.also_known_as[text] = Alias(text)
 
     def relabel(self, label: str) -> None:
-        """The label before this one becomes an alias. An alias that becomes the label is not an alias after that."""
+        """The label before this one becomes an alias."""
         earlier = self.label
         self.label = label
         self.key = normalize_name(label)
@@ -88,7 +82,7 @@ class Entity(HasHistory):
         self.description_key = normalize_name(description)
 
     def merge_into(self, kept: Entity) -> None:
-        """Give the names and the files to the kept entity. This id redirects to it from now on."""
+        """Give the names and the files to the kept entity, and redirect this id to it."""
         for name in self.names:
             kept.add_alias(name)
         self.also_known_as.clear()
@@ -98,10 +92,7 @@ class Entity(HasHistory):
 
 
 class FileLink(HasHistory):
-    """
-    The link of a file of the inventory to an entity. A file has at most one entity, so the file is the primary key.
-    The link is knowledge about the entity, so it has history. The file has none.
-    """
+    """The link of a file of the inventory to an entity."""
 
     __tablename__ = "file_link"
 

@@ -59,10 +59,7 @@ class Directive(RootModel[str]):
 
 
 def find_directive_places(text: str, directive: Directive) -> list[TextPlace]:
-    """
-    Each place where the directive matches the text. The prefix stands right before the start and the suffix right
-    after the end. With an end term, the match runs from the start to the nearest end that the suffix follows.
-    """
+    """Each place where the directive matches the text."""
     terms = directive.terms
     after_prefix = "" if terms.prefix is None else f"(?<={re.escape(terms.prefix)})"
     through_end = "" if terms.end is None else f".*?{re.escape(terms.end)}"

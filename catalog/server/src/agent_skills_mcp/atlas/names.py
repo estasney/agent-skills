@@ -20,7 +20,7 @@ def split_trigrams(key: str) -> set[str]:
 
 @dataclass(frozen=True)
 class NormalizedPair:
-    """The normalized label and the normalized description of an entity. No two entities have the same pair."""
+    """The normalized label and the normalized description of an entity."""
 
     label: str
     description: str

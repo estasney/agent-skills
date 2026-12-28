@@ -9,7 +9,7 @@ from agent_skills_mcp.atlas.settings import get_settings
 
 @cache
 def get_sessionmaker() -> sessionmaker[Session]:
-    """The sessions of the process, on the one engine of its settings. No server owns them."""
+    """The sessions of the process, on the one engine of its settings."""
     return sessionmaker(get_settings().get_engine())
 
 

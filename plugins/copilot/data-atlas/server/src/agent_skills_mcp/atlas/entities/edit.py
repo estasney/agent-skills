@@ -43,7 +43,6 @@ def change_entity(session: Session, edited: Entity, change: Change) -> FoundEnti
 
 
 def link_files(session: Session, entity: Entity, paths: Sequence[str]) -> None:
-    """Link each file to the entity. A file of another entity, or a path outside the inventory, stops the call."""
     found = {file.path: file for file in session.scalars(select(File).where(File.path.in_(paths)))}
     links = session.scalars(select(FileLink).where(FileLink.file_id.in_([file.id for file in found.values()])))
     owners = {link.file.path: link.entity_id for link in links}
@@ -65,7 +64,6 @@ def link_files(session: Session, entity: Entity, paths: Sequence[str]) -> None:
 
 
 def unlink_files(entity: Entity, paths: Sequence[str]) -> None:
-    """Unlink each file from the entity. A path that the entity does not have stops the call."""
     linked = {link.file.path: link for link in entity.file_links}
     if missing := [path for path in paths if path not in linked]:
         raise ValueError(f"{', '.join(missing)} is not linked to this entity")

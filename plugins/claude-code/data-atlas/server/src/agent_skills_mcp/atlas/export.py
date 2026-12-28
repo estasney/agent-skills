@@ -16,10 +16,7 @@ from agent_skills_mcp.atlas.tables.ranges import Mention, Range
 
 
 def build_rdf_graph(session: Session, settings: Settings) -> Graph:
-    """
-    The database as RDF: each entity with its names, each file with its content hash and its link to an entity,
-    and each quote of a mention as an annotation.
-    """
+    """The database as RDF: the entities, the files, and each quote of a mention as an annotation."""
     atlas = Namespace(settings.rdf_base)
     oa = Namespace("http://www.w3.org/ns/oa#")
     graph = Graph()

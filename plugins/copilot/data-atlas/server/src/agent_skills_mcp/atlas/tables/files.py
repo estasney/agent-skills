@@ -9,11 +9,7 @@ from agent_skills_mcp.atlas.tables.base import Base
 
 
 class File(Base):
-    """
-    A file in the inventory, as the last survey of its location found it. An entity can have it as a linked file.
-    `hash` is the hash of what the file held at that survey.
-    The content of the file with that hash is its current content.
-    """
+    """A file in the inventory, as the last survey of its location found it."""
 
     __tablename__ = "file"
 
@@ -33,12 +29,7 @@ class File(Base):
 
 
 class Content(Base):
-    """
-    One content of a file: the whole text that a survey found in the file, stored one time.
-    A file that changes gets a new content. The earlier content stays, with its ranges.
-    No two contents of one file have the same hash. A file that is not text has no content.
-    `text` is read only when code asks for it, so a read of a content or of a range does not read the whole text.
-    """
+    """One content of a file: the whole text that a survey found in the file, stored one time."""
 
     __tablename__ = "content"
     __table_args__ = (UniqueConstraint("file_id", "hash"),)

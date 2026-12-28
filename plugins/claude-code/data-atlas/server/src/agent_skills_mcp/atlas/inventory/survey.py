@@ -13,7 +13,7 @@ from agent_skills_mcp.atlas.tables.files import Content, File
 
 
 def survey_location(session: Session, settings: Settings, location: Path) -> InventorySurvey:
-    """Bring the inventory in line with the files at a location."""
+    """Make the inventory match the files at a location."""
     read = read_file_contents(list_unignored_files(location))
     store_file_contents(session, settings, location, read.contents)
     return InventorySurvey(
@@ -24,13 +24,7 @@ def survey_location(session: Session, settings: Settings, location: Path) -> Inv
 def store_file_contents(
     session: Session, settings: Settings, location: Path, contents: Mapping[Path, FileContent]
 ) -> None:
-    """
-    A file at the location that is not in `contents` leaves the list.
-    Each other file is listed and gets the hash of what it holds now.
-    A text that is new for its file is stored whole, one time, as a content of the file, and cut into ranges.
-    A file back at an earlier content gets no second content with that hash.
-    The file has the hash of the earlier content again, so the ranges of that content are current again.
-    """
+    """Record in the inventory what each file at a location holds now."""
     here = File.is_inside(location)
     known = {Path(file.path): file for file in session.scalars(select(File).where(here))}
     contents_stored = select(Content.file_id, Content.hash).join(Content.file).where(here)

@@ -17,10 +17,7 @@ sent_entities = CallArgument("entities")
 def get_known_entities(
     entities: Sequence[EntityId] = sent_entities, session: Session = SessionDep
 ) -> list[KnownEntity]:
-    """
-    The redirect target of each sent id, in the order of the ids.
-    The entity of a merged id has that id as the id it was redirected from.
-    """
+    """The redirect target of each sent id, in the order of the ids."""
     sent = {entity.id: entity for entity in session.scalars(select(Entity).where(Entity.id.in_(entities)))}
     if unknown := [each for each in entities if each not in sent]:
         raise ToolError(f"{', '.join(unknown)} is not an entity")

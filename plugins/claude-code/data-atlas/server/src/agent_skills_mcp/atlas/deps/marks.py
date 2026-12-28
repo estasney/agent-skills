@@ -13,10 +13,7 @@ sent_directives = CallArgument("directives")
 
 
 def parse_marks(directives: Sequence[Directive] = sent_directives, known: Range = RangeToMarkDep) -> list[Mark]:
-    """
-    The mark of each directive, in the text of the range.
-    A directive that matches no place or more than one place stops the call. The error names each such directive.
-    """
+    """The mark of each directive, in the text of the range."""
     marks: list[Mark] = []
     refused: list[str] = []
     for directive in directives:

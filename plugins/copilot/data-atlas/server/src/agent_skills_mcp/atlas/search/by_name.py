@@ -16,7 +16,7 @@ def select_entities_named(key: str) -> Select[Entity, str]:
 
 
 def search_entities_by_name(session: Session, settings: Settings, search: str) -> list[SearchHit]:
-    """The entities with this name. When no entity has it, the entities with a similar name, the most alike first."""
+    """The entities with this name, or the entities with a similar name when no entity has it."""
     key = normalize_name(search)
     exact = [
         SearchHit(id=entity.id, label=entity.label, description=entity.description, name=name)

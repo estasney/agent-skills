@@ -3,12 +3,7 @@ from agent_skills_mcp.atlas.tables.ranges import Range
 
 
 def cut_text_into_ranges(content: Content, size: int) -> list[Range]:
-    """
-    The ranges that cover the whole text of a content. This is the one function that makes ranges.
-    The first range starts at 0. Each next range starts where the range before it ends.
-    A range ends at its last line end within the size. A longer line is cut at the size.
-    A range stores only its start, so the function gives the starts. An empty text has no ranges.
-    """
+    """The ranges that cover the whole text of a content. A range has at most `size` code points."""
     text = content.text
     ranges: list[Range] = []
     start = 0

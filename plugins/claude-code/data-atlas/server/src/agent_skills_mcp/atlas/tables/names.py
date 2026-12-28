@@ -12,10 +12,7 @@ def normalized_name_key() -> ForeignKey:
 
 
 class NormalizedName(Base):
-    """
-    A normalized name that search knows, with the number of its trigrams.
-    The normalized form of each label and of each alias is here, and the database refuses a commit without it.
-    """
+    """A normalized name that search knows. `size` is the number of its trigrams."""
 
     __tablename__ = "normalized_name"
 

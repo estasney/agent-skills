@@ -9,10 +9,7 @@ from agent_skills_mcp.atlas.tables.ranges import Range
 
 @dataclass(frozen=True)
 class StageCommit:
-    """
-    A commit that closes the current stage of a range. `next_stage` is the stage that the range gets.
-    At the resolve stage, every mention of the range has a decision.
-    """
+    """A commit that closes the current stage of a range."""
 
     text_range: Range
     next_stage: Stage

@@ -19,7 +19,6 @@ from agent_skills_mcp.atlas.tools.ranges import commit, list_ranges, read_range
 
 
 def build_atlas_server() -> FastMCP:
-    """The server owns no state. Its start opens the database, so a database that cannot be opened stops it."""
 
     @lifespan
     async def run(server: object) -> AsyncGenerator[dict[str, object]]:

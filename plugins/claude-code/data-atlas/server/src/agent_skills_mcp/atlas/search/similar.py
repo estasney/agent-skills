@@ -13,10 +13,7 @@ from agent_skills_mcp.atlas.tables.names import NormalizedName, Trigram
 
 @dataclass(frozen=True)
 class SimilarEntity:
-    """
-    An entity with a name like a sought normalized name.
-    `key` is the sought name and `name` is the name of the entity.
-    """
+    """An entity with a name like a sought normalized name. `key` is the sought name."""
 
     key: str
     entity: Entity
@@ -26,8 +23,7 @@ class SimilarEntity:
 def select_similar_entities(keys: Collection[str], share: float, limit: int) -> Select[str, Entity, str]:
     """
     For each normalized name: the name, each entity with a name like it, and that name of the entity.
-    A name is like a normalized name when its own normalized name has at least a share of the trigrams of that one.
-    Each normalized name has at most `limit` entities, the most alike first. At least one normalized name has a trigram.
+    A name is like a normalized name when it has at least `share` of the trigrams of that one.
     """
     sought = (
         values(column("key", String), column("gram", String), column("size", Integer), name="sought")

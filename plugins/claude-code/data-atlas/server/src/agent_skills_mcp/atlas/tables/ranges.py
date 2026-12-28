@@ -16,15 +16,7 @@ from agent_skills_mcp.atlas.tables.quotes import Quote
 
 
 class Range(Base):
-    """
-    A part of the text of one content of a file. An agent marks its names and resolves them.
-    `start` counts code points from the start of the text. `line` is the line of the text where the range starts.
-    A range ends where the next range of its content starts. The last range ends at the end of the text.
-    So the ranges of a content do not overlap, and they leave no gap between them.
-    No two ranges of a content have the same start.
-    The database does not check that one range of a content starts at 0.
-    `cut_text_into_ranges` is the one function that makes ranges, and its first range starts at 0.
-    """
+    """A part of the text of one content of a file. `start` counts code points from the start of that text."""
 
     __tablename__ = "range"
     __table_args__ = (UniqueConstraint("content_id", "start"),)
@@ -36,11 +28,7 @@ class Range(Base):
     stage: Mapped[Stage] = mapped_column(default=Stage.mark)
 
     text: ClassVar[Mapped[str]]
-    """
-    The part of the text of its content from the start of the range to the start of the next range of that content,
-    or to the end of the text. The database cuts the part, and only when code asks for it.
-    The expression is at the end of this module, because it reads the table of the ranges a second time.
-    """
+    """The part of the text of its content from the start of the range to the next range or the end of the text."""
 
     content: Mapped[Content] = relationship(lazy="joined", innerjoin=True)
     mentions: Mapped[dict[str, Mention]] = relationship(
@@ -48,10 +36,7 @@ class Range(Base):
     )
 
     def add_quote(self, start: int, stop: int) -> Mention:
-        """
-        Record the text between two offsets of the range as a quote of the mention with that name.
-        A quote that the range has at that start stays as it is.
-        """
+        """Record the text between two offsets of the range as a quote of the mention with that name."""
         exact = self.text[start:stop]
         mention = self.mentions.setdefault(normalize_name(exact), Mention(key=normalize_name(exact)))
         mention.quoted_at.setdefault(
@@ -81,10 +66,7 @@ class Range(Base):
 
 
 class Mention(Base):
-    """
-    A name that a range mentions. Each place where the range has the name is a quote of the mention.
-    One decision covers the mention: every quote of the name in the range is the same entity.
-    """
+    """A name that a range mentions."""
 
     __tablename__ = "mention"
     __table_args__ = (UniqueConstraint("range_id", "key"),)
@@ -100,7 +82,7 @@ class Mention(Base):
 
     @property
     def quotes(self) -> list[str]:
-        """The exact text of each quote, as a set: each text one time. The order means nothing."""
+        """The exact text of each quote, each text one time."""
         return sorted({quote.text for quote in self.quoted_at.values()})
 
 
