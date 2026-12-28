@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.names import normalize_name, split_trigrams
 from agent_skills_mcp.atlas.tables.entities import Entity
-from agent_skills_mcp.atlas.tables.names import Alias, NormalizedName, Trigram
+from agent_skills_mcp.atlas.tables.names import Alias, Trigram, TrigramCount
 
 
 def select_names() -> CTE:
@@ -19,8 +19,8 @@ def select_names() -> CTE:
 def index_names(session: Session, entities: Iterable[Entity]) -> None:
     """Store the normalized name and the trigrams of each name of the entities for search."""
     grams = {key: split_trigrams(key) for entity in entities for key in map(normalize_name, entity.names)}
-    normalized_names = [{"key": key, "size": len(grams_of_key)} for key, grams_of_key in grams.items()]
+    trigram_counts = [{"key": key, "count": len(grams_of_key)} for key, grams_of_key in grams.items()]
     trigrams = [{"key": key, "gram": gram} for key, grams_of_key in grams.items() for gram in grams_of_key]
-    for table, rows in ((NormalizedName, normalized_names), (Trigram, trigrams)):
+    for table, rows in ((TrigramCount, trigram_counts), (Trigram, trigrams)):
         if rows:
             session.execute(sqlite_insert(table).on_conflict_do_nothing(), rows)

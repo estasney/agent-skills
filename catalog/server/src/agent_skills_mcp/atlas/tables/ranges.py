@@ -8,7 +8,7 @@ from sqlalchemy.orm import Mapped, aliased, attribute_keyed_dict, column_propert
 
 from agent_skills_mcp.atlas.models.ids import EntityId, MentionId, RangeId
 from agent_skills_mcp.atlas.models.ranges import Stage
-from agent_skills_mcp.atlas.names import normalize_name
+from agent_skills_mcp.atlas.names import NormalizedName, normalize_name
 from agent_skills_mcp.atlas.tables.base import Base, entity_id_column, mention_id_column, range_id_column
 from agent_skills_mcp.atlas.tables.entities import Entity
 from agent_skills_mcp.atlas.tables.files import Content
@@ -31,7 +31,7 @@ class Range(Base):
     """The part of the text of its content from the start of the range to the next range or the end of the text."""
 
     content: Mapped[Content] = relationship(lazy="joined", innerjoin=True)
-    mentions: Mapped[dict[str, Mention]] = relationship(
+    mentions: Mapped[dict[NormalizedName, Mention]] = relationship(
         collection_class=attribute_keyed_dict("key"), order_by="Mention.id", back_populates="range", lazy="selectin"
     )
 
@@ -73,7 +73,7 @@ class Mention(Base):
 
     id: Mapped[MentionId] = mapped_column(mention_id_column, primary_key=True)
     range_id: Mapped[RangeId] = mapped_column(range_id_column, ForeignKey("range.id"))
-    key: Mapped[str] = mapped_column()
+    key: Mapped[NormalizedName] = mapped_column()
     entity_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"), index=True)
 
     range: Mapped[Range] = relationship(back_populates="mentions")

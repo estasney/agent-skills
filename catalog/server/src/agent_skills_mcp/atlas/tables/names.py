@@ -2,22 +2,22 @@ from sqlalchemy import ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from agent_skills_mcp.atlas.models.ids import EntityId
-from agent_skills_mcp.atlas.names import normalize_name
+from agent_skills_mcp.atlas.names import NormalizedName, normalize_name
 from agent_skills_mcp.atlas.tables.base import Base, entity_id_column
 from agent_skills_mcp.atlas.tables.history import HasHistory
 
 
-def normalized_name_key() -> ForeignKey:
-    return ForeignKey("normalized_name.key", deferrable=True, initially="DEFERRED")
+def trigram_count_key() -> ForeignKey:
+    return ForeignKey("trigram_count.key", deferrable=True, initially="DEFERRED")
 
 
-class NormalizedName(Base):
-    """A normalized name that search knows. `size` is the number of its trigrams."""
+class TrigramCount(Base):
+    """The number of trigrams of a normalized name that search knows."""
 
-    __tablename__ = "normalized_name"
+    __tablename__ = "trigram_count"
 
-    key: Mapped[str] = mapped_column(primary_key=True)
-    size: Mapped[int] = mapped_column()
+    key: Mapped[NormalizedName] = mapped_column(primary_key=True)
+    count: Mapped[int] = mapped_column()
 
 
 class Trigram(Base):
@@ -26,9 +26,9 @@ class Trigram(Base):
     __tablename__ = "trigram"
 
     gram: Mapped[str] = mapped_column(primary_key=True)
-    key: Mapped[str] = mapped_column(ForeignKey("normalized_name.key"), primary_key=True)
+    key: Mapped[NormalizedName] = mapped_column(ForeignKey("trigram_count.key"), primary_key=True)
 
-    normalized_name: Mapped[NormalizedName] = relationship()
+    trigram_count: Mapped[TrigramCount] = relationship()
 
 
 class Alias(HasHistory):
@@ -38,7 +38,7 @@ class Alias(HasHistory):
 
     entity_id: Mapped[EntityId] = mapped_column(entity_id_column, ForeignKey("entity.id"), primary_key=True)
     text: Mapped[str] = mapped_column(primary_key=True)
-    key: Mapped[str] = mapped_column(normalized_name_key(), index=True)
+    key: Mapped[NormalizedName] = mapped_column(trigram_count_key(), index=True)
 
     def __init__(self, text: str) -> None:
         self.text = text

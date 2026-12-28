@@ -2,7 +2,7 @@
 
 Revision ID: 77989505f5e3
 Revises:
-Create Date: 2026-12-28 00:44:12.459928
+Create Date: 2026-12-28 20:47:03.463274
 
 """
 
@@ -31,12 +31,6 @@ def upgrade() -> None:
         sa.UniqueConstraint("path"),
     )
     op.create_table(
-        "normalized_name",
-        sa.Column("key", sa.String(), nullable=False),
-        sa.Column("size", sa.Integer(), nullable=False),
-        sa.PrimaryKeyConstraint("key"),
-    )
-    op.create_table(
         "revision",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("time", sa.DateTime(), server_default=sa.text("(CURRENT_TIMESTAMP)"), nullable=False),
@@ -44,6 +38,12 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["open"], ["revision.id"], initially="DEFERRED", deferrable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("open"),
+    )
+    op.create_table(
+        "trigram_count",
+        sa.Column("key", sa.String(), nullable=False),
+        sa.Column("count", sa.Integer(), nullable=False),
+        sa.PrimaryKeyConstraint("key"),
     )
     op.create_table(
         "alias_history",
@@ -84,7 +84,7 @@ def upgrade() -> None:
         sa.Column("description_key", sa.String(), nullable=False),
         sa.Column("merged_into_id", sa.Integer(), nullable=True),
         sa.Column("revision_id", sa.Integer(), server_default=sa.text("0"), nullable=False),
-        sa.ForeignKeyConstraint(["key"], ["normalized_name.key"], initially="DEFERRED", deferrable=True),
+        sa.ForeignKeyConstraint(["key"], ["trigram_count.key"], initially="DEFERRED", deferrable=True),
         sa.ForeignKeyConstraint(
             ["merged_into_id"],
             ["entity.id"],
@@ -142,7 +142,7 @@ def upgrade() -> None:
         sa.Column("key", sa.String(), nullable=False),
         sa.ForeignKeyConstraint(
             ["key"],
-            ["normalized_name.key"],
+            ["trigram_count.key"],
         ),
         sa.PrimaryKeyConstraint("gram", "key"),
     )
@@ -156,7 +156,7 @@ def upgrade() -> None:
             ["entity_id"],
             ["entity.id"],
         ),
-        sa.ForeignKeyConstraint(["key"], ["normalized_name.key"], initially="DEFERRED", deferrable=True),
+        sa.ForeignKeyConstraint(["key"], ["trigram_count.key"], initially="DEFERRED", deferrable=True),
         sa.ForeignKeyConstraint(
             ["revision_id"],
             ["revision.id"],
@@ -394,7 +394,7 @@ def downgrade() -> None:
     op.drop_table("entity")
     op.drop_table("content")
     op.drop_table("alias_history")
+    op.drop_table("trigram_count")
     op.drop_table("revision")
-    op.drop_table("normalized_name")
     op.drop_table("file")
     # ### end Alembic commands ###

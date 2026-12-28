@@ -1,14 +1,16 @@
-from typing import Annotated, override
+from typing import Annotated, ClassVar, override
 
 from pydantic import TypeAdapter
-from sqlalchemy import Dialect, Integer, TypeDecorator
+from sqlalchemy import Dialect, Integer, String, TypeDecorator
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.types import TypeEngine
 
 from agent_skills_mcp.atlas.models.ids import StartsWithLetter, starts_with_m, starts_with_q, starts_with_r
+from agent_skills_mcp.atlas.names import NormalizedName
 
 
 class Base(DeclarativeBase):
-    pass
+    type_annotation_map: ClassVar[dict[object, type[TypeEngine[str]]]] = {NormalizedName: String}
 
 
 class LetteredIdColumn(TypeDecorator[str]):

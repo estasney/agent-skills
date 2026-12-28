@@ -5,11 +5,11 @@ from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, attribute_keyed_dict, mapped_column, relationship
 
 from agent_skills_mcp.atlas.models.ids import EntityId
-from agent_skills_mcp.atlas.names import normalize_name
+from agent_skills_mcp.atlas.names import NormalizedName, normalize_name
 from agent_skills_mcp.atlas.tables.base import entity_id_column
 from agent_skills_mcp.atlas.tables.files import File
 from agent_skills_mcp.atlas.tables.history import HasHistory
-from agent_skills_mcp.atlas.tables.names import Alias, normalized_name_key
+from agent_skills_mcp.atlas.tables.names import Alias, trigram_count_key
 
 
 class Entity(HasHistory):
@@ -20,9 +20,9 @@ class Entity(HasHistory):
 
     id: Mapped[EntityId] = mapped_column(entity_id_column, primary_key=True)
     label: Mapped[str] = mapped_column()
-    key: Mapped[str] = mapped_column(normalized_name_key(), index=True)
+    key: Mapped[NormalizedName] = mapped_column(trigram_count_key(), index=True)
     description: Mapped[str] = mapped_column()
-    description_key: Mapped[str] = mapped_column()
+    description_key: Mapped[NormalizedName] = mapped_column()
     merged_into_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"), index=True)
 
     merged_into: Mapped[Entity | None] = relationship(remote_side="Entity.id", lazy="joined", join_depth=1)

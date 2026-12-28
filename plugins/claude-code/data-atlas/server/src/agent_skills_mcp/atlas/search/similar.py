@@ -4,11 +4,11 @@ from dataclasses import dataclass
 from sqlalchemy import Integer, Select, String, column, func, select, values
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.names import split_trigrams
+from agent_skills_mcp.atlas.names import NormalizedName, split_trigrams
 from agent_skills_mcp.atlas.search.index import select_names
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.entities import Entity
-from agent_skills_mcp.atlas.tables.names import NormalizedName, Trigram
+from agent_skills_mcp.atlas.tables.names import Trigram, TrigramCount
 
 
 @dataclass(frozen=True)
@@ -20,24 +20,24 @@ class SimilarEntity:
     name: str
 
 
-def select_similar_entities(keys: Collection[str], share: float, limit: int) -> Select[str, Entity, str]:
+def select_similar_entities(keys: Collection[NormalizedName], share: float, limit: int) -> Select[str, Entity, str]:
     """
     For each normalized name: the name, each entity with a name like it, and that name of the entity.
     A name is like a normalized name when it has at least `share` of the trigrams of that one.
     """
     sought = (
-        values(column("key", String), column("gram", String), column("size", Integer), name="sought")
+        values(column("key", String), column("gram", String), column("count", Integer), name="sought")
         .data([(key, gram, len(grams)) for key in keys for grams in [split_trigrams(key)] for gram in grams])
         .cte()
     )
     shared = func.count()
-    likeness = shared * 1.0 / (sought.c.size + NormalizedName.size - shared)
+    likeness = shared * 1.0 / (sought.c.count + TrigramCount.count - shared)
     alike = (
-        select(sought.c.key, NormalizedName.key.label("normalized_name"), likeness.label("likeness"))
+        select(sought.c.key, TrigramCount.key.label("normalized_name"), likeness.label("likeness"))
         .join_from(sought, Trigram, Trigram.gram == sought.c.gram)
-        .join(Trigram.normalized_name)
-        .group_by(sought.c.key, NormalizedName.key)
-        .having(shared >= share * sought.c.size)
+        .join(Trigram.trigram_count)
+        .group_by(sought.c.key, TrigramCount.key)
+        .having(shared >= share * sought.c.count)
         .cte("alike")
     )
     name = select_names()
@@ -63,7 +63,9 @@ def select_similar_entities(keys: Collection[str], share: float, limit: int) -> 
     )
 
 
-def find_similar_entities(session: Session, settings: Settings, keys: Collection[str]) -> list[SimilarEntity]:
+def find_similar_entities(
+    session: Session, settings: Settings, keys: Collection[NormalizedName]
+) -> list[SimilarEntity]:
     """The entities with a name like each normalized name, in the order of the names, the most alike first."""
     if not any(split_trigrams(key) for key in keys):
         return []
