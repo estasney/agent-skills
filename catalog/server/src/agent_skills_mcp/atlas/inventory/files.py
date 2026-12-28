@@ -10,7 +10,10 @@ from typing import assert_never
 
 @dataclass(frozen=True)
 class FileContent:
-    """What a file holds. `text` is None when the bytes are not UTF-8 text."""
+    """
+    What a file holds. `text` is None when the bytes are not UTF-8 text.
+    Bytes with a NUL byte are not text: SQLite ends a text at that byte, so the database cannot cut such a text.
+    """
 
     hash: str
     text: str | None
@@ -68,7 +71,7 @@ def read_file_content(path: Path) -> FileContent | UnreadFile:
     except OSError:
         return UnreadFile.unreadable
     try:
-        text = data.decode()
+        text = None if b"\0" in data else data.decode()
     except UnicodeDecodeError:
         text = None
     return FileContent(hash=hashlib.sha256(data).hexdigest(), text=text)

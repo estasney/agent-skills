@@ -15,7 +15,10 @@ sent_range = CallArgument("range")
 
 
 def get_known_range(sent: RangeId = sent_range, session: Session = SessionDep) -> Range:
-    """The range of the sent id, with its file, its mentions and their quotes. It is part of the work of the last survey."""
+    """
+    The range of the sent id, with its content, the file of that content, its mentions and their quotes.
+    It is part of the work of the last survey. The text of the range and of its content is not read here.
+    """
     match session.get(Range, sent):
         case Range(is_current=True) as known:
             return known

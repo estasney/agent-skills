@@ -1,32 +1,48 @@
 from __future__ import annotations
 
-from sqlalchemy import ColumnElement, ForeignKey, Index, UniqueConstraint, and_
+from typing import ClassVar
+
+from sqlalchemy import ColumnElement, ForeignKey, UniqueConstraint, func, select
 from sqlalchemy.ext.hybrid import hybrid_property
-from sqlalchemy.orm import Mapped, attribute_keyed_dict, mapped_column, relationship
+from sqlalchemy.orm import Mapped, aliased, attribute_keyed_dict, column_property, mapped_column, relationship
 
 from agent_skills_mcp.atlas.models.ids import EntityId, MentionId, RangeId
 from agent_skills_mcp.atlas.models.ranges import Stage
 from agent_skills_mcp.atlas.names import normalize_name
 from agent_skills_mcp.atlas.tables.base import Base, entity_id_column, mention_id_column, range_id_column
 from agent_skills_mcp.atlas.tables.entities import Entity
-from agent_skills_mcp.atlas.tables.files import File
+from agent_skills_mcp.atlas.tables.files import Content
+from agent_skills_mcp.atlas.tables.quotes import Quote
 
 
 class Range(Base):
-    """A part of the text of one content of a file. An agent marks its names and resolves them."""
+    """
+    A part of the text of one content of a file. An agent marks its names and resolves them.
+    `start` counts code points from the start of the text. `line` is the line of the text where the range starts.
+    A range ends where the next range of its content starts. The last range ends at the end of the text.
+    So the ranges of a content do not overlap, and they leave no gap between them.
+    No two ranges of a content have the same start.
+    The database does not check that one range of a content starts at 0.
+    `cut_text_into_ranges` is the one function that makes ranges, and its first range starts at 0.
+    """
 
     __tablename__ = "range"
-    __table_args__ = (Index("range_file", "file_id", "hash"),)
+    __table_args__ = (UniqueConstraint("content_id", "start"),)
 
     id: Mapped[RangeId] = mapped_column(range_id_column, primary_key=True)
-    file_id: Mapped[int] = mapped_column(ForeignKey("file.id"))
-    hash: Mapped[str] = mapped_column()
+    content_id: Mapped[int] = mapped_column(ForeignKey("content.id"))
     start: Mapped[int] = mapped_column()
     line: Mapped[int] = mapped_column()
-    text: Mapped[str] = mapped_column()
     stage: Mapped[Stage] = mapped_column(default=Stage.mark)
 
-    file: Mapped[File] = relationship(lazy="joined", innerjoin=True)
+    text: ClassVar[Mapped[str]]
+    """
+    The part of the text of its content from the start of the range to the start of the next range of that content,
+    or to the end of the text. The database cuts the part, and only when code asks for it.
+    The expression is at the end of this module, because it reads the table of the ranges a second time.
+    """
+
+    content: Mapped[Content] = relationship(lazy="joined", innerjoin=True)
     mentions: Mapped[dict[str, Mention]] = relationship(
         collection_class=attribute_keyed_dict("key"), order_by="Mention.id", back_populates="range", lazy="selectin"
     )
@@ -55,13 +71,13 @@ class Range(Base):
 
     @hybrid_property
     def is_current(self) -> bool:
-        """The range is part of the work: the last survey listed its file with the content that the range was cut from."""
-        return self.file.listed and self.file.hash == self.hash
+        """The range is part of the work: its content is the current content of a listed file."""
+        return self.content.is_current
 
     @is_current.inplace.expression
     @classmethod
     def is_current_in_sql(cls) -> ColumnElement[bool]:
-        return cls.file.has(and_(File.hash == cls.hash, File.listed))
+        return cls.content.has(Content.is_current)
 
 
 class Mention(Base):
@@ -88,16 +104,21 @@ class Mention(Base):
         return sorted({quote.text for quote in self.quoted_at.values()})
 
 
-class Quote(Base):
-    """
-    One place where the text has the name of a mention, with the exact text there.
-    `start` and `stop` count code points from the file start.
-    """
-
-    __tablename__ = "quote"
-
-    mention_id: Mapped[MentionId] = mapped_column(mention_id_column, ForeignKey("mention.id"), primary_key=True)
-    start: Mapped[int] = mapped_column(primary_key=True)
-    stop: Mapped[int] = mapped_column()
-    line: Mapped[int] = mapped_column()
-    text: Mapped[str] = mapped_column()
+following = aliased(Range)
+next_start = (
+    select(following.start)
+    .where(following.content_id == Range.content_id, following.start > Range.start)
+    .order_by(following.start)
+    .limit(1)
+    .correlate_except(following)
+    .scalar_subquery()
+)
+Range.text = column_property(
+    select(
+        func.substr(Content.text, Range.start + 1, func.coalesce(next_start, func.length(Content.text)) - Range.start)
+    )
+    .where(Content.id == Range.content_id)
+    .correlate_except(Content)
+    .scalar_subquery(),
+    deferred=True,
+)

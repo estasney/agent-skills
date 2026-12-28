@@ -32,6 +32,19 @@ def test_survey_cuts_each_text_file_that_is_not_ignored_into_ranges(atlas: Atlas
     assert list_paths_with_ranges(atlas, folder) == {".gitignore", "docs/orders.md"}
 
 
+def test_a_file_with_a_nul_byte_is_not_text(atlas: Atlas, folder: Path) -> None:
+    """
+    Arrange: a folder with a text file and a file whose bytes are UTF-8 and have a NUL byte.
+    Act: survey the folder.
+    Assert: the text file has ranges and the file with the NUL byte has none.
+    """
+    (folder / "table.dat").write_bytes(b"orders\x00customers\n")
+
+    atlas("list_inventory", location=str(folder))
+
+    assert list_paths_with_ranges(atlas, folder) == {"docs/orders.md"}
+
+
 def test_survey_of_a_repository_takes_tracked_and_new_files(atlas: Atlas, folder: Path) -> None:
     """
     Arrange: a git repository with a tracked file, a new file, an ignored file and a tracked file that is deleted.

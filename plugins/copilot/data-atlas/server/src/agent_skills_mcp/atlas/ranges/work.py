@@ -10,7 +10,7 @@ def read_range_work(session: Session, settings: Settings, text_range: Range) -> 
     return RangeWork(
         range=text_range.id,
         stage=text_range.stage,
-        path=text_range.file.path,
+        path=text_range.content.file.path,
         line=text_range.line,
         text=text_range.text,
         mentions=describe_mentions_with_candidates(session, settings, text_range.undecided),

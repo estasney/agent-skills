@@ -9,8 +9,7 @@ from agent_skills_mcp.atlas.inventory.files import FileContent, list_unignored_f
 from agent_skills_mcp.atlas.inventory.ranges import cut_text_into_ranges
 from agent_skills_mcp.atlas.models.inventory import InventorySurvey
 from agent_skills_mcp.atlas.settings import Settings
-from agent_skills_mcp.atlas.tables.files import File
-from agent_skills_mcp.atlas.tables.ranges import Range
+from agent_skills_mcp.atlas.tables.files import Content, File
 
 
 def survey_location(session: Session, settings: Settings, location: Path) -> InventorySurvey:
@@ -25,24 +24,29 @@ def survey_location(session: Session, settings: Settings, location: Path) -> Inv
 def store_file_contents(
     session: Session, settings: Settings, location: Path, contents: Mapping[Path, FileContent]
 ) -> None:
-    """A file at the location with no content leaves the list. Each content that is new is cut into ranges."""
+    """
+    A file at the location that is not in `contents` leaves the list.
+    Each other file is listed and gets the hash of what it holds now.
+    A text that is new for its file is stored whole, one time, as a content of the file, and cut into ranges.
+    A file back at an earlier content gets no second content with that hash.
+    The file has the hash of the earlier content again, so the ranges of that content are current again.
+    """
     here = File.is_inside(location)
     known = {Path(file.path): file for file in session.scalars(select(File).where(here))}
-    contents_cut = select(Range.file_id, Range.hash).distinct().join(Range.file).where(here)
-    cut = {(file_id, content_hash) for file_id, content_hash in session.execute(contents_cut)}
+    contents_stored = select(Content.file_id, Content.hash).join(Content.file).where(here)
+    stored = {(file_id, content_hash) for file_id, content_hash in session.execute(contents_stored)}
     for path in known.keys() - contents.keys():
         known[path].listed = False
-    for path, content in contents.items():
+    for path, found in contents.items():
         match known.get(path):
             case None:
-                new = File(path=str(path), hash=content.hash, listed=True)
-                session.add_all([new, *cut_text_into_ranges(new, content, settings.range_max)])
-            case File(hash=content.hash) as file:
-                file.listed = True
+                file = File(path=str(path), hash=found.hash, listed=True)
+                session.add(file)
             case File() as file:
-                if (file.id, content.hash) not in cut:
-                    session.add_all(cut_text_into_ranges(file, content, settings.range_max))
-                file.hash = content.hash
+                file.hash = found.hash
                 file.listed = True
             case _ as never:
                 assert_never(never)
+        if found.text is not None and (file.id, found.hash) not in stored:
+            content = Content(file=file, hash=found.hash, text=found.text)
+            session.add_all([content, *cut_text_into_ranges(content, settings.range_max)])

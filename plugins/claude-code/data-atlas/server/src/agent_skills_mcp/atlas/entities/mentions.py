@@ -5,8 +5,9 @@ from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.models.entities import EntityMention
 from agent_skills_mcp.atlas.tables.entities import Entity
-from agent_skills_mcp.atlas.tables.files import File
-from agent_skills_mcp.atlas.tables.ranges import Mention, Quote, Range
+from agent_skills_mcp.atlas.tables.files import Content, File
+from agent_skills_mcp.atlas.tables.quotes import Quote
+from agent_skills_mcp.atlas.tables.ranges import Mention, Range
 
 
 def read_entity_mentions(session: Session, entities: Sequence[Entity]) -> list[EntityMention]:
@@ -15,7 +16,8 @@ def read_entity_mentions(session: Session, entities: Sequence[Entity]) -> list[E
         .join_from(Mention, Mention.entity)
         .join(Mention.quoted_at)
         .join(Mention.range)
-        .join(Range.file)
+        .join(Range.content)
+        .join(Content.file)
         .where(Entity.id.in_([entity.id for entity in entities]))
         .order_by(Entity.id, File.path, Quote.line)
     )

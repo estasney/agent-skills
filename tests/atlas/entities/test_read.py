@@ -25,6 +25,47 @@ def test_a_place_of_a_mention_has_the_file_the_line_and_the_quote(
     }
 
 
+def test_a_place_in_the_second_range_of_a_file_has_the_line_of_the_file(
+    atlas: Atlas, data_dir: Path, tmp_path: Path
+) -> None:
+    """
+    Arrange: a file of two ranges. The first range has three lines with characters of more than one byte.
+    `journal` is on the second line of the second range, which is line 5 of the file.
+    Act: mark `journal` in the second range, decide it, and get the mentions of its entity.
+    Assert: the second range starts at line 4, and the one place has the path of the file, line 5 and the quote.
+    """
+    (data_dir / "settings.yaml").write_text("atlas_range_max: 40\n")
+    folder = tmp_path / "books"
+    folder.mkdir()
+    lines = [
+        "# Caf\u00e9 \U0001f600\n",
+        "e\u0301 \u4e2d\u6587\n",
+        "third line\n",
+        "The ledger table.\n",
+        "It joins the journal.\n",
+    ]
+    (folder / "books.md").write_bytes("".join(lines).encode())
+    atlas("list_inventory", location=str(folder))
+    second = atlas("read_range", range="R2")
+
+    atlas("mark", range="R2", directives=["text=journal"])
+    atlas("commit", range="R2")
+    create = {"kind": "create", "mention": "M1", "label": "journal", "description": "a table"}
+    [decided] = atlas("resolve", range="R2", decisions=[create])["decided"]
+    places = atlas("get_mentions", entities=[decided["entity"]])["result"]
+
+    assert (second["line"], second["text"]) == (4, "".join(lines[3:]))
+    assert places == [
+        {
+            "entity": decided["entity"],
+            "mention": "M1",
+            "file": str(folder / "books.md"),
+            "line": 5,
+            "quote": "journal",
+        }
+    ]
+
+
 def test_a_merged_id_is_a_redirect_to_the_kept_entity(atlas: Atlas, finished: dict[str, str]) -> None:
     """
     Arrange: `customer account` merged into `customer_account`.

@@ -10,8 +10,9 @@ from sqlalchemy.orm import Session
 from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep, run_command
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.entities import Entity, FileLink
-from agent_skills_mcp.atlas.tables.files import File
-from agent_skills_mcp.atlas.tables.ranges import Mention, Quote, Range
+from agent_skills_mcp.atlas.tables.files import Content, File
+from agent_skills_mcp.atlas.tables.quotes import Quote
+from agent_skills_mcp.atlas.tables.ranges import Mention, Range
 
 
 def build_rdf_graph(session: Session, settings: Settings) -> Graph:
@@ -46,7 +47,14 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
     for link in session.scalars(select(FileLink)):
         graph.add((URIRef(Path(link.file.path).as_uri()), SDO.about, atlas[link.entity_id]))
 
-    decided = select(Quote, Entity.id, File.path).join_from(Quote, Mention).join(Range).join(File).join(Mention.entity)
+    decided = (
+        select(Quote, Entity.id, File.path)
+        .join_from(Quote, Mention)
+        .join(Range)
+        .join(Content)
+        .join(File)
+        .join(Mention.entity)
+    )
     for quote, entity, path in session.execute(decided):
         annotation = atlas[f"mention/{quote.mention_id}/{quote.start}"]
         target = atlas[f"mention/{quote.mention_id}/{quote.start}/target"]

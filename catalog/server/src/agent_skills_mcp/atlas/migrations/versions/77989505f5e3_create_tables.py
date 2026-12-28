@@ -1,8 +1,8 @@
 """create tables
 
-Revision ID: 8f6f45ddb90b
+Revision ID: 77989505f5e3
 Revises:
-Create Date: 2026-12-28 00:14:57.532278
+Create Date: 2026-12-28 00:44:12.459928
 
 """
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "8f6f45ddb90b"
+revision: str = "77989505f5e3"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -61,6 +61,19 @@ def upgrade() -> None:
             ["revision.id"],
         ),
         sa.PrimaryKeyConstraint("entity_id", "text", "revision_id"),
+    )
+    op.create_table(
+        "content",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("file_id", sa.Integer(), nullable=False),
+        sa.Column("hash", sa.String(), nullable=False),
+        sa.Column("text", sa.String(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["file_id"],
+            ["file.id"],
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("file_id", "hash"),
     )
     op.create_table(
         "entity",
@@ -124,24 +137,6 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("file_id", "revision_id"),
     )
     op.create_table(
-        "range",
-        sa.Column("id", sa.Integer(), nullable=False),
-        sa.Column("file_id", sa.Integer(), nullable=False),
-        sa.Column("hash", sa.String(), nullable=False),
-        sa.Column("start", sa.Integer(), nullable=False),
-        sa.Column("line", sa.Integer(), nullable=False),
-        sa.Column("text", sa.String(), nullable=False),
-        sa.Column("stage", sa.Enum("mark", "resolve", "done", name="stage"), nullable=False),
-        sa.ForeignKeyConstraint(
-            ["file_id"],
-            ["file.id"],
-        ),
-        sa.PrimaryKeyConstraint("id"),
-    )
-    with op.batch_alter_table("range", schema=None) as batch_op:
-        batch_op.create_index("range_file", ["file_id", "hash"], unique=False)
-
-    op.create_table(
         "trigram",
         sa.Column("gram", sa.String(), nullable=False),
         sa.Column("key", sa.String(), nullable=False),
@@ -193,6 +188,20 @@ def upgrade() -> None:
     with op.batch_alter_table("file_link", schema=None) as batch_op:
         batch_op.create_index(batch_op.f("ix_file_link_entity_id"), ["entity_id"], unique=False)
 
+    op.create_table(
+        "range",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("content_id", sa.Integer(), nullable=False),
+        sa.Column("start", sa.Integer(), nullable=False),
+        sa.Column("line", sa.Integer(), nullable=False),
+        sa.Column("stage", sa.Enum("mark", "resolve", "done", name="stage"), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["content_id"],
+            ["content.id"],
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("content_id", "start"),
+    )
     op.create_table(
         "mention",
         sa.Column("id", sa.Integer(), nullable=False),
@@ -366,6 +375,7 @@ def downgrade() -> None:
         batch_op.drop_index(batch_op.f("ix_mention_entity_id"))
 
     op.drop_table("mention")
+    op.drop_table("range")
     with op.batch_alter_table("file_link", schema=None) as batch_op:
         batch_op.drop_index(batch_op.f("ix_file_link_entity_id"))
 
@@ -375,10 +385,6 @@ def downgrade() -> None:
 
     op.drop_table("alias")
     op.drop_table("trigram")
-    with op.batch_alter_table("range", schema=None) as batch_op:
-        batch_op.drop_index("range_file")
-
-    op.drop_table("range")
     op.drop_table("file_link_history")
     op.drop_table("entity_history")
     with op.batch_alter_table("entity", schema=None) as batch_op:
@@ -386,6 +392,7 @@ def downgrade() -> None:
         batch_op.drop_index(batch_op.f("ix_entity_key"))
 
     op.drop_table("entity")
+    op.drop_table("content")
     op.drop_table("alias_history")
     op.drop_table("revision")
     op.drop_table("normalized_name")

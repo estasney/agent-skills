@@ -25,15 +25,19 @@ def test_a_changed_file_gets_new_ranges_and_keeps_its_mentions(
     """
     Arrange: a file whose range is done.
     Act: change the file and survey again.
-    Assert: one new range waits, the done range no longer counts, and the old mentions stay.
+    Assert: one new range waits and the done range no longer counts.
+    The mention from the earlier content stays, with its file, its line and its quote.
     """
-    (folder / "docs" / "orders.md").write_text("A new text about invoices.\n")
+    path = folder / "docs" / "orders.md"
+    path.write_text("A new text about invoices.\n")
 
     atlas("list_inventory", location=str(folder))
 
     assert atlas("list_ranges") == {"unmarked": ["R2"], "unresolved": [], "done": 0}
     assert atlas("read_range", range="R2")["text"] == "A new text about invoices.\n"
-    assert len(atlas("get_mentions", entities=[finished["orders"]])["result"]) == 1
+    assert atlas("get_mentions", entities=[finished["orders"]])["result"] == [
+        {"entity": finished["orders"], "mention": "M4", "file": str(path), "line": 3, "quote": "orders"}
+    ]
 
 
 def test_a_file_back_at_an_earlier_content_gets_no_new_ranges(
@@ -42,7 +46,8 @@ def test_a_file_back_at_an_earlier_content_gets_no_new_ranges(
     """
     Arrange: a file whose range is done, changed and surveyed.
     Act: write the first content again and survey.
-    Assert: the done range counts again and nothing waits.
+    Assert: the done range counts again and nothing waits, so the first content is not cut a second time.
+    The done range has the text of the first content, and the range of the second content cannot be read.
     """
     (folder / "docs" / "orders.md").write_text("A new text about invoices.\n")
     atlas("list_inventory", location=str(folder))
@@ -51,6 +56,9 @@ def test_a_file_back_at_an_earlier_content_gets_no_new_ranges(
     atlas("list_inventory", location=str(folder))
 
     assert atlas("list_ranges") == {"unmarked": [], "unresolved": [], "done": 1}
+    assert atlas("read_range", range="R1")["text"] == TEXT
+    with pytest.raises(ToolError, match="R2 is not a range"):
+        atlas("read_range", range="R2")
 
 
 def test_a_file_that_is_gone_leaves_the_work_and_keeps_its_records(

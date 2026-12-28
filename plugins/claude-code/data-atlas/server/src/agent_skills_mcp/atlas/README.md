@@ -4,7 +4,7 @@ Data Atlas reads your files and stores what they name. Give an agent a folder. I
 
 ## How it works
 
-1. A survey adds the files at a location to the inventory. It cuts each text file into ranges.
+1. A survey adds the files at a location to the inventory. It stores the whole text of each text file and cuts it into ranges.
 2. An agent reads each range and marks the names that it finds in the text.
 3. The agent matches each marked name to an entity. It creates an entity when none fits.
 4. Search and lookup answer from what was recorded.
@@ -19,16 +19,20 @@ A survey lists the files that git does not ignore. A folder outside a repository
 
 A file in the inventory is not an entity. An agent links a file to an entity with `atlas_edit_entity`, and unlinks it the same way. `atlas_get_entities` returns the linked files. A file has at most one entity, as a Wikipedia page has at most one Wikidata item. A link to a file that another entity has is refused.
 
+A content of a file is the whole text that a survey found in the file. The database stores that text one time. A file whose bytes are not UTF-8, or have a NUL byte, is not text. It is in the inventory and has no content.
+
 The next survey of a location brings the inventory in line with the disk.
 
-- A changed file gets new ranges. The mentions from the old content stay.
-- A file back at an earlier content gets the ranges of that content again.
+- A changed file gets a new content with new ranges. The earlier content stays, with its ranges and their mentions.
+- A file back at an earlier content gets the ranges of that content again. That content is not stored or cut a second time.
 - A file that is gone or ignored keeps its records. Its ranges leave the work.
 - A file that the server cannot open is named in `unopened`. It is not in the inventory until a survey can read it.
 
 ## Ranges
 
-A range is a part of the text of one file, stored in the database. It ends at its last line end within the size limit. A line longer than the limit is cut at the limit.
+A range is a part of the text of one content of a file. The database stores the text of the content whole, and a range stores only where it starts in that text. The first range of a content starts at the start of the text. Each range ends where the next range of its content starts, and the last range ends at the end of the text. So the ranges of a content, one after the other, are the whole text. No two of them overlap, and no text is between two of them.
+
+A range ends at its last line end within the size limit. A line longer than the limit is cut at the limit.
 
 A range has three stages: `mark`, `resolve` and `done`. The `mark` stage is entity recognition. The `resolve` stage is entity resolution. `atlas_commit` closes the current stage of a range. A commit at the `resolve` stage fails when a mention has no decision, and the error names each such mention. A commit of a range that is done fails. The server does not hand ranges to agents. `atlas_list_ranges` gives the ranges with work, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its decisions.
 
@@ -57,7 +61,7 @@ Data Atlas keeps each earlier state of what it knows about an entity, as Wikidat
 The tables are of two kinds.
 
 - A knowledge table records what is known about an entity. These are the tables of the entities, the aliases and the links of files to entities. Each one has history.
-- An ingestion table records how the text was read and worked. These are the tables of the files, the ranges, the mentions and the quotes. They record work, so they have no history. A revised decision does not keep the earlier decision.
+- An ingestion table records how the text was read and worked. These are the tables of the files, the contents, the ranges, the mentions and the quotes. They record work, so they have no history. A revised decision does not keep the earlier decision.
 
 A revision is one tool call that changed a knowledge table, as one commit in Git. It has a number and a time. A call that changes no knowledge table makes no revision. So a survey, a mark and a commit of a stage make none. A decision makes a revision only when it creates an entity or adds an alias. A call that fails makes no revision.
 
@@ -118,13 +122,13 @@ Read [server.py](server.py) first. It adds the tools and the middleware. `get_se
 | --- | --- |
 | [tools/](tools) | the tools. Each one opens a transaction and calls one function. |
 | [models/](models) | what a tool takes and gives |
-| [inventory/](inventory) | the survey |
+| [inventory/](inventory) | the survey: it reads the files, stores each new content and cuts its text into ranges |
 | [recognition/](recognition) | entity recognition: the marks, and the Text Directive with the places it matches |
 | [resolution/](resolution) | entity resolution: the decisions |
 | [ranges/](ranges) | what recognition and resolution both use: the work of a range, its mentions with their candidates, and its stages |
 | [entities/](entities) | the mentions, the merge, the edit, and the redirect of a merged id |
 | [search/](search) | the search by name |
-| [tables/](tables) | the tables |
+| [tables/](tables) | the tables. A content has the whole text of a file. A range is a part of that text, and the database cuts the part when code reads it. |
 | [tables/history.py](tables/history.py) | the revision, and the history table of each table that keeps its earlier rows |
 | [names.py](names.py) | the normalized form of a name, its trigrams, and the normalized pair of a label and a description |
 | [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. Each commit on the engine closes its revision. |
