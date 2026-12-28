@@ -44,7 +44,7 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
     for link in session.scalars(select(FileLink)):
         graph.add((URIRef(Path(link.file.path).as_uri()), SDO.about, atlas[link.entity_id]))
 
-    decided = (
+    resolved = (
         select(Quote, Entity.id, File.path)
         .join_from(Quote, Mention)
         .join(Range)
@@ -52,7 +52,7 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
         .join(File)
         .join(Mention.entity)
     )
-    for quote, entity, path in session.execute(decided):
+    for quote, entity, path in session.execute(resolved):
         annotation = atlas[f"mention/{quote.mention_id}/{quote.start}"]
         target = atlas[f"mention/{quote.mention_id}/{quote.start}/target"]
         position = atlas[f"mention/{quote.mention_id}/{quote.start}/position"]

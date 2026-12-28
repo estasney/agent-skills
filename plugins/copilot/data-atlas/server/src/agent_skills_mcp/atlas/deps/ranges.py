@@ -34,20 +34,20 @@ def get_range_to_mark(known: Range = KnownRangeDep) -> Range:
 
 def get_range_to_resolve(known: Range = KnownRangeDep) -> Range:
     if known.stage is not Stage.resolve:
-        raise ToolError(f"{known.id} is at stage {known.stage}. It takes decisions at stage {Stage.resolve} only")
+        raise ToolError(f"{known.id} is at stage {known.stage}. It takes resolutions at stage {Stage.resolve} only")
     return known
 
 
 def get_stage_commit(known: Range = KnownRangeDep) -> StageCommit:
     """The commit that closes the current stage of the range."""
-    match known.stage, known.undecided:
+    match known.stage, known.unresolved:
         case Stage.mark, _:
             return StageCommit(text_range=known, next_stage=Stage.resolve)
         case Stage.resolve, []:
             return StageCommit(text_range=known, next_stage=Stage.done)
-        case Stage.resolve, undecided:
-            mentions = ", ".join(mention.id for mention in undecided)
-            raise ToolError(f"{known.id} has no decision for {mentions}. It stays at stage {Stage.resolve}")
+        case Stage.resolve, unresolved:
+            mentions = ", ".join(mention.id for mention in unresolved)
+            raise ToolError(f"{known.id} has no resolution for {mentions}. It stays at stage {Stage.resolve}")
         case Stage.done, _:
             raise ToolError(f"{known.id} is at stage {Stage.done}. It has no stage to close")
         case _ as never:

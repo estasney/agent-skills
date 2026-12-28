@@ -59,9 +59,9 @@ def test_a_second_mark_of_one_place_changes_nothing(atlas: Atlas, range_id: str)
     resolved = atlas(
         "resolve",
         range=range_id,
-        decisions=[{"kind": "create", "mention": "M1", "label": "header", "description": "a table"}],
+        resolutions=[{"kind": "create", "mention": "M1", "label": "header", "description": "a table"}],
     )
-    assert len(atlas("get_mentions", entities=[resolved["decided"][0]["entity"]])["result"]) == 1
+    assert len(atlas("get_mentions", entities=[resolved["resolved"][0]["entity"]])["result"]) == 1
 
 
 @pytest.mark.parametrize(

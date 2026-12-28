@@ -38,11 +38,11 @@ def test_an_unknown_range_fails(atlas: Atlas, range_id: str) -> None:
         atlas("read_range", range="R99")
 
 
-def test_a_read_at_the_resolve_stage_gives_the_undecided_mentions(atlas: Atlas, range_id: str) -> None:
+def test_a_read_at_the_resolve_stage_gives_the_unresolved_mentions(atlas: Atlas, range_id: str) -> None:
     """
     Arrange: a range at the resolve stage with one marked name.
     Act: read the range.
-    Assert: the reply has the resolve stage and the undecided mention.
+    Assert: the reply has the resolve stage and the unresolved mention.
     """
     atlas("mark", range=range_id, directives=["text=SalesOrderHeader"])
     atlas("commit", range=range_id)

@@ -51,7 +51,7 @@ class Range(Base):
         return mention
 
     @property
-    def undecided(self) -> list[Mention]:
+    def unresolved(self) -> list[Mention]:
         return [mention for mention in self.mentions.values() if mention.entity_id is None]
 
     @hybrid_property

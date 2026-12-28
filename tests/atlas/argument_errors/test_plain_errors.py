@@ -61,17 +61,17 @@ def test_a_tagged_union_gets_the_lines_of_its_kind_and_the_place_does_not_show_t
     match = {"kind": "match", "mention": "M1"}
     sent = [{**match, "entty": "Q1"}, {**match, "entity": "X1"}, {"kind": "create", "mention": "M2", "label": "a"}]
 
-    with pytest.raises(ToolError) as decisions:
-        atlas("resolve", range="R1", decisions=sent)
+    with pytest.raises(ToolError) as resolutions:
+        atlas("resolve", range="R1", resolutions=sent)
     with pytest.raises(ToolError) as change:
         atlas("edit_entity", entity="Q1", change={"kind": "relabel"})
 
-    assert str(decisions.value).splitlines() == [
-        "decisions[0].entity: Field required. Accepted: the Q id of the entity that the mention means",
-        'decisions[0].entty is "Q1". Extra inputs are not permitted',
-        'decisions[1].entity is "X1". It does not have the accepted form. '
+    assert str(resolutions.value).splitlines() == [
+        "resolutions[0].entity: Field required. Accepted: the Q id of the entity that the mention means",
+        'resolutions[0].entty is "Q1". Extra inputs are not permitted',
+        'resolutions[1].entity is "X1". It does not have the accepted form. '
         "Accepted: the Q id of the entity that the mention means",
-        "decisions[2].description: Field required. "
+        "resolutions[2].description: Field required. "
         "Accepted: what tells the new entity apart from others with the same name",
     ]
     assert str(change.value) == "change.label: Field required. Accepted: the new label"
@@ -80,22 +80,22 @@ def test_a_tagged_union_gets_the_lines_of_its_kind_and_the_place_does_not_show_t
 def test_a_missing_kind_and_an_unknown_kind_get_one_line_with_the_accepted_kinds(atlas: Atlas) -> None:
     """
     Arrange: a server.
-    Act: resolve with a decision that has no `kind`, one whose `kind` is `merge` and one whose `kind` is a list.
+    Act: resolve with a resolution that has no `kind`, one whose `kind` is `merge` and one whose `kind` is a list.
     Then edit an entity with an empty change.
-    Assert: each decision and the change get one line that names the kinds of the schema. A sent text is shown.
+    Assert: each resolution and the change get one line that names the kinds of the schema. A sent text is shown.
     """
     no_kind = {"mention": "M1", "entity": "Q1"}
     sent = [no_kind, {**no_kind, "kind": "merge"}, {**no_kind, "kind": ["match"]}]
 
-    with pytest.raises(ToolError) as decisions:
-        atlas("resolve", range="R1", decisions=sent)
+    with pytest.raises(ToolError) as resolutions:
+        atlas("resolve", range="R1", resolutions=sent)
     with pytest.raises(ToolError) as change:
         atlas("edit_entity", entity="Q1", change={})
 
-    assert str(decisions.value).splitlines() == [
-        'decisions[0].kind is missing. It must be "create" or "match"',
-        'decisions[1].kind is "merge". It must be "create" or "match"',
-        'decisions[2].kind: It must be "create" or "match"',
+    assert str(resolutions.value).splitlines() == [
+        'resolutions[0].kind is missing. It must be "create" or "match"',
+        'resolutions[1].kind is "merge". It must be "create" or "match"',
+        'resolutions[2].kind: It must be "create" or "match"',
     ]
     assert str(change.value) == (
         'change.kind is missing. It must be "add_aliases" or "describe" or "link_files" or "relabel" or "unlink_files"'

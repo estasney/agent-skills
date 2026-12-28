@@ -90,7 +90,7 @@ def test_a_mark_and_a_commit_of_a_stage_make_no_revision(atlas: Atlas, range_id:
     atlas("mark", range=range_id, directives=["text=SalesOrderHeader"])
     atlas("commit", range=range_id)
     create = {"kind": "create", "mention": "M1", "label": "header", "description": "a table"}
-    atlas("resolve", range=range_id, decisions=[create])
+    atlas("resolve", range=range_id, resolutions=[create])
     atlas("commit", range=range_id)
 
     entity = Base.metadata.tables["entity"]

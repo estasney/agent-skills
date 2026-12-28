@@ -13,5 +13,5 @@ def read_range_work(session: Session, settings: Settings, text_range: Range) -> 
         path=text_range.content.file.path,
         line=text_range.line,
         text=text_range.text,
-        mentions=describe_mentions_with_candidates(session, settings, text_range.undecided),
+        mentions=describe_mentions_with_candidates(session, settings, text_range.unresolved),
     )

@@ -31,7 +31,7 @@ def test_a_place_in_the_second_range_of_a_file_has_the_line_of_the_file(
     """
     Arrange: a file of two ranges. The first range has three lines with characters of more than one byte.
     `journal` is on the second line of the second range, which is line 5 of the file.
-    Act: mark `journal` in the second range, decide it, and get the mentions of its entity.
+    Act: mark `journal` in the second range, resolve it, and get the mentions of its entity.
     Assert: the second range starts at line 4, and the one place has the path of the file, line 5 and the quote.
     """
     (data_dir / "settings.yaml").write_text("atlas_range_max: 40\n")
@@ -51,13 +51,13 @@ def test_a_place_in_the_second_range_of_a_file_has_the_line_of_the_file(
     atlas("mark", range="R2", directives=["text=journal"])
     atlas("commit", range="R2")
     create = {"kind": "create", "mention": "M1", "label": "journal", "description": "a table"}
-    [decided] = atlas("resolve", range="R2", decisions=[create])["decided"]
-    places = atlas("get_mentions", entities=[decided["entity"]])["result"]
+    [resolved] = atlas("resolve", range="R2", resolutions=[create])["resolved"]
+    places = atlas("get_mentions", entities=[resolved["entity"]])["result"]
 
     assert (second["line"], second["text"]) == (4, "".join(lines[3:]))
     assert places == [
         {
-            "entity": decided["entity"],
+            "entity": resolved["entity"],
             "mention": "M1",
             "file": str(folder / "books.md"),
             "line": 5,

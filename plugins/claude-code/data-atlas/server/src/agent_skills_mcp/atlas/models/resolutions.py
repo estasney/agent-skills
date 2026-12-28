@@ -8,13 +8,13 @@ from agent_skills_mcp.atlas.models.ids import EntityId, MentionId
 from agent_skills_mcp.atlas.names import NormalizedPair, normalize_name
 
 
-class MatchDecision(ClosedModel):
+class MatchResolution(ClosedModel):
     kind: Literal["match"]
     mention: MentionId = Field(description="an M id of a mention")
     entity: EntityId = Field(description="the Q id of the entity that the mention means")
 
 
-class CreateDecision(ClosedModel):
+class CreateResolution(ClosedModel):
     kind: Literal["create"]
     mention: MentionId = Field(description="an M id of a mention")
     label: NonEmptyText = Field(description="the name of the new entity")
@@ -25,16 +25,16 @@ class CreateDecision(ClosedModel):
         return NormalizedPair(label=normalize_name(self.label), description=normalize_name(self.description))
 
 
-type Decision = Annotated[MatchDecision | CreateDecision, Field(discriminator="kind")]
+type Resolution = Annotated[MatchResolution | CreateResolution, Field(discriminator="kind")]
 
 
-def refuse_equal_creates(decisions: list[Decision]) -> list[Decision]:
+def refuse_equal_creates(resolutions: list[Resolution]) -> list[Resolution]:
     mentions: dict[NormalizedPair, list[MentionId]] = {}
-    for decision in decisions:
-        match decision:
-            case MatchDecision():
+    for resolution in resolutions:
+        match resolution:
+            case MatchResolution():
                 pass
-            case CreateDecision(mention=mention, normalized_pair=pair):
+            case CreateResolution(mention=mention, normalized_pair=pair):
                 mentions.setdefault(pair, []).append(mention)
             case _ as never:
                 assert_never(never)
@@ -45,17 +45,17 @@ def refuse_equal_creates(decisions: list[Decision]) -> list[Decision]:
     ]
     if equal:
         raise ValueError(". ".join(equal))
-    return decisions
+    return resolutions
 
 
-Decisions = Annotated[list[Decision], AfterValidator(refuse_equal_creates)]
+Resolutions = Annotated[list[Resolution], AfterValidator(refuse_equal_creates)]
 
 
-class MentionDecided(ClosedModel):
+class MentionResolved(ClosedModel):
     mention: MentionId
     entity: EntityId
 
 
 class MentionsResolved(ClosedModel):
-    decided: list[MentionDecided]
-    undecided: list[MentionId]
+    resolved: list[MentionResolved]
+    unresolved: list[MentionId]

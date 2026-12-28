@@ -20,7 +20,7 @@ def start_line(where: str, sent: object) -> str:
 
 
 def write_error_line(where: str, error: ErrorDetails, accepted: list[str]) -> str:
-    """The line for one error. `where` names the argument and the part of it, such as `decisions[1].entity`."""
+    """The line for one error. `where` names the argument and the part of it, such as `resolutions[1].entity`."""
     start = start_line(where, error["input"])
     if error["type"] == "value_error":
         return f"{start} {error['msg'].removeprefix('Value error, ')}"

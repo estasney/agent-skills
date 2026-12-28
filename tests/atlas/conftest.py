@@ -83,7 +83,7 @@ def finished(atlas: Atlas, range_id: str) -> dict[str, str]:
     names = ["customer_account", "SalesOrderHeader", "customer%20account", "has%20-,orders"]
     marked = atlas("mark", range=range_id, directives=[f"text={name}" for name in names])
     atlas("commit", range=range_id)
-    decisions = [
+    resolutions = [
         {
             "kind": "create",
             "mention": mention["id"],
@@ -92,7 +92,7 @@ def finished(atlas: Atlas, range_id: str) -> dict[str, str]:
         }
         for mention in marked["mentions"]
     ]
-    resolved = atlas("resolve", range=range_id, decisions=decisions)
+    resolved = atlas("resolve", range=range_id, resolutions=resolutions)
     atlas("commit", range=range_id)
-    entities = {str(decided["mention"]): str(decided["entity"]) for decided in resolved["decided"]}
+    entities = {str(each["mention"]): str(each["entity"]) for each in resolved["resolved"]}
     return {str(mention["quotes"][0]): entities[str(mention["id"])] for mention in marked["mentions"]}

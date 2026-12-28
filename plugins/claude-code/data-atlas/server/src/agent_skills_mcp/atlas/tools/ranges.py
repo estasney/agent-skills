@@ -15,7 +15,7 @@ def list_ranges(
 ) -> RangesListed:
     """
     List the ranges of the listed files that have work.
-    The reply has the R ids that wait for marks in `unmarked` and the R ids that wait for decisions in `unresolved`.
+    The reply has the R ids that wait for marks in `unmarked` and the R ids that wait for resolutions in `unresolved`.
     It has the number of ranges that are done.
     """
     return list_ranges_by_stage(session)
@@ -32,7 +32,7 @@ def read_range(
     The reply has the stage of the range.
     It also has the absolute path of the file, the line where the range starts, and the text.
     The text is the one that the last survey read.
-    The mentions are the ones that have no decision yet.
+    The mentions are the ones that have no resolution yet.
     """
     return read_range_work(session, settings, known)
 
@@ -46,9 +46,9 @@ def commit(
     Close the current stage of a range.
     At the mark stage its marks become the mentions to resolve.
     At the resolve stage the range is done.
-    A commit at the resolve stage fails when a mention has no decision, and then nothing changes.
+    A commit at the resolve stage fails when a mention has no resolution, and then nothing changes.
     The error names each such mention.
-    Decide them with resolve and commit again.
+    Call resolve for them and commit again.
     A commit of a range that is done fails.
     """
     committed = commit_range_stage(stage_commit)

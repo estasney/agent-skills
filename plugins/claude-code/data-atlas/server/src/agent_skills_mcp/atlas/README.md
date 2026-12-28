@@ -34,13 +34,13 @@ A range is a part of the text of one content of a file. The database stores the 
 
 A range ends at its last line end within the size limit. A line longer than the limit is cut at the limit.
 
-A range has three stages: `mark`, `resolve` and `done`. The `mark` stage is entity recognition. The `resolve` stage is entity resolution. `atlas_commit` closes the current stage of a range. A commit at the `resolve` stage fails when a mention has no decision, and the error names each such mention. A commit of a range that is done fails. The server does not hand ranges to agents. `atlas_list_ranges` gives the ranges with work, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its decisions.
+A range has three stages: `mark`, `resolve` and `done`. The `mark` stage is entity recognition. The `resolve` stage is entity resolution. `atlas_commit` closes the current stage of a range. A commit at the `resolve` stage fails when a mention has no resolution, and the error names each such mention. A commit of a range that is done fails. The server does not hand ranges to agents. `atlas_list_ranges` gives the ranges with work, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its resolutions.
 
-An agent marks each place where the text has a name. It sends each mark as a Text Directive in the form `text=[prefix-,]start[,end][,-suffix]`. It sends all the Text Directives of a range in one call. A directive must match exactly one place in the range. One directive that does not fails the whole call: the server stores no mark of that call, and the error names each such directive. All marks of one name in a range are one mention, and one decision covers the mention. A mention has an M id. The quotes of a mention are the exact texts of its marks. They are a set: each exact text is there one time, and their order means nothing.
+An agent marks each place where the text has a name. It sends each mark as a Text Directive in the form `text=[prefix-,]start[,end][,-suffix]`. It sends all the Text Directives of a range in one call. A directive must match exactly one place in the range. One directive that does not fails the whole call: the server stores no mark of that call, and the error names each such directive. All marks of one name in a range are one mention, and one resolution covers the mention. A mention has an M id. The quotes of a mention are the exact texts of its marks. They are a set: each exact text is there one time, and their order means nothing.
 
 ## Entities
 
-An entity has a label, a description and aliases. A decision on a mention has a `kind`. A `match` names an entity that exists, and a `create` makes an entity with a label and a description. Each quote that an agent matches to an entity becomes an alias.
+An entity has a label, a description and aliases. A resolution of a mention has a `kind`. A `match` names an entity that exists, and a `create` makes an entity with a label and a description. Each quote that an agent matches to an entity becomes an alias.
 
 No two entities have the same label and the same description. Case and extra white space do not count. A create with the label and the description of an entity fails the whole call, and the error names that entity. Two creates in one call with the same label and description fail the whole call too.
 
@@ -61,9 +61,9 @@ Data Atlas keeps each earlier state of what it knows about an entity, as Wikidat
 The tables are of two kinds.
 
 - A knowledge table records what is known about an entity. These are the tables of the entities, the aliases and the links of files to entities. Each one has history.
-- An ingestion table records how the text was read and worked. These are the tables of the files, the contents, the ranges, the mentions and the quotes. They record work, so they have no history. A revised decision does not keep the earlier decision.
+- An ingestion table records how the text was read and worked. These are the tables of the files, the contents, the ranges, the mentions and the quotes. They record work, so they have no history. A revised resolution does not keep the earlier resolution.
 
-A revision is one tool call that changed a knowledge table, as one commit in Git. It has a number and a time. A call that changes no knowledge table makes no revision. So a survey, a mark and a commit of a stage make none. A decision makes a revision only when it creates an entity or adds an alias. A call that fails makes no revision.
+A revision is one tool call that changed a knowledge table, as one commit in Git. It has a number and a time. A call that changes no knowledge table makes no revision. So a survey, a mark and a commit of a stage make none. A resolution makes a revision only when it creates an entity or adds an alias. A call that fails makes no revision.
 
 A knowledge table holds the current state. Each row has the revision that wrote it. Each knowledge table has a history table. When a call changes or deletes a row, the earlier row goes to the history table, with the revision that wrote it and the revision that ended it. A row that one call changes two times goes there one time. An unlink keeps the link that the file had, and a merge keeps the earlier link of each file that it moves. The normalized names and the trigrams have no history, because they are an index of the names.
 
@@ -73,11 +73,11 @@ Triggers in the database do this work. The code does one thing: each commit clos
 
 Pydantic checks the arguments of a tool call against the schema of the tool. When it refuses them, the agent gets one line for each error, in the order of Pydantic. The server has no text of its own for a tool, a model or a field.
 
-A line says where the error is, such as `decisions[1].entity`. It shows a sent text or number, and cuts a long text. It gives the sentence of Pydantic. It ends with the first line of the description that the schema has there, so a better description gives a better line.
+A line says where the error is, such as `resolutions[1].entity`. It shows a sent text or number, and cuts a long text. It gives the sentence of Pydantic. It ends with the first line of the description that the schema has there, so a better description gives a better line.
 
 - A text that does not match a pattern gets the description. It gets the regular expression only when the schema has no description there.
 - The sentence that a validator raised is the whole explanation.
-- Some arguments are a tagged union: one key holds a tag, and the tag says which keys the object has. A decision is one, and its key `kind` holds `match` or `create`. Pydantic reports the errors of the sent tag only. The place in a line does not show the tag: it is `decisions[0].entity`, and not `decisions[0].match.entity`. The description is the one that the schema of that tag has there.
+- Some arguments are a tagged union: one key holds a tag, and the tag says which keys the object has. A resolution is one, and its key `kind` holds `match` or `create`. Pydantic reports the errors of the sent tag only. The place in a line does not show the tag: it is `resolutions[0].entity`, and not `resolutions[0].match.entity`. The description is the one that the schema of that tag has there.
 - A tag that is missing or is not in the schema gets one line. The line names the key of the tag and each tag that the schema accepts.
 
 An error that the code raised passes as it is.
@@ -124,7 +124,7 @@ Read [server.py](server.py) first. It adds the tools and the middleware. `get_se
 | [models/](models) | what a tool takes and gives |
 | [inventory/](inventory) | the survey: it reads the files, stores each new content and cuts its text into ranges |
 | [recognition/](recognition) | entity recognition: the marks, and the Text Directive with the places it matches |
-| [resolution/](resolution) | entity resolution: the decisions |
+| [resolution/](resolution) | entity resolution: the resolutions of the mentions |
 | [ranges/](ranges) | what recognition and resolution both use: the reply of `read_range`, the candidates of each mention, and the stages |
 | [entities/](entities) | the mentions, the merge, the edit, and the redirect of a merged id |
 | [search/](search) | the search by name |
