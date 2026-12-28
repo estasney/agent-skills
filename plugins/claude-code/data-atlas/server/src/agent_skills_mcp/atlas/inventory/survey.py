@@ -5,8 +5,8 @@ from typing import assert_never
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from agent_skills_mcp.atlas.inventory.cut import cut_text_into_ranges
 from agent_skills_mcp.atlas.inventory.files import FileContent, list_unignored_files, read_file_contents
-from agent_skills_mcp.atlas.inventory.ranges import cut_text_into_ranges
 from agent_skills_mcp.atlas.models.inventory import InventorySurvey
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.files import Content, File

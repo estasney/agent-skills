@@ -2,7 +2,7 @@ from itertools import pairwise
 
 import pytest
 
-from agent_skills_mcp.atlas.inventory.ranges import cut_text_into_ranges
+from agent_skills_mcp.atlas.inventory.cut import cut_text_into_ranges
 from agent_skills_mcp.atlas.tables.files import Content
 
 

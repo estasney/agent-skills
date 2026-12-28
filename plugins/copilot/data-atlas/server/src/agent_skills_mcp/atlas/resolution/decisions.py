@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.models.decisions import MentionDecided, MentionsResolved
-from agent_skills_mcp.atlas.search.names import index_names
+from agent_skills_mcp.atlas.search.index import index_names
 from agent_skills_mcp.atlas.tables.entities import Entity
 from agent_skills_mcp.atlas.tables.ranges import Mention, Range
 

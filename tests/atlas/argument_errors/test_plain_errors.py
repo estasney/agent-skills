@@ -56,7 +56,7 @@ def test_a_tagged_union_gets_the_lines_of_its_kind_and_the_place_does_not_show_t
     Arrange: a server.
     Act: resolve with a match whose `entity` key is misspelled, a match to an id of another form, and a create with
     no description. Then edit an entity with a relabel that has no label.
-    Assert: each line is a problem of the sent kind, with the description of that kind and a place without the kind.
+    Assert: each line is a error of the sent kind, with the description of that kind and a place without the kind.
     """
     match = {"kind": "match", "mention": "M1"}
     sent = [{**match, "entty": "Q1"}, {**match, "entity": "X1"}, {"kind": "create", "mention": "M2", "label": "a"}]

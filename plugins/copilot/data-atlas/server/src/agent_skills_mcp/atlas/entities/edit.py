@@ -14,7 +14,7 @@ from agent_skills_mcp.atlas.models.entities import (
     RelabelChange,
     UnlinkFilesChange,
 )
-from agent_skills_mcp.atlas.search.names import index_names
+from agent_skills_mcp.atlas.search.index import index_names
 from agent_skills_mcp.atlas.tables.entities import Entity, FileLink
 from agent_skills_mcp.atlas.tables.files import File
 

@@ -71,13 +71,13 @@ Triggers in the database do this work. The code does one thing: each commit clos
 
 ## Refused arguments
 
-Pydantic checks the arguments of a tool call against the schema of the tool. When it refuses them, the agent gets one line for each problem, in the order of Pydantic. The server has no text of its own for a tool, a model or a field.
+Pydantic checks the arguments of a tool call against the schema of the tool. When it refuses them, the agent gets one line for each error, in the order of Pydantic. The server has no text of its own for a tool, a model or a field.
 
-A line says where the problem is, such as `decisions[1].entity`. It shows a sent text or number, and cuts a long text. It gives the sentence of Pydantic. It ends with the first line of the description that the schema has there, so a better description gives a better line.
+A line says where the error is, such as `decisions[1].entity`. It shows a sent text or number, and cuts a long text. It gives the sentence of Pydantic. It ends with the first line of the description that the schema has there, so a better description gives a better line.
 
 - A text that does not match a pattern gets the description. It gets the regular expression only when the schema has no description there.
 - The sentence that a validator raised is the whole explanation.
-- Some arguments are a tagged union: one key holds a tag, and the tag says which keys the object has. A decision is one, and its key `kind` holds `match` or `create`. Pydantic reports the problems of the sent tag only. The place in a line does not show the tag: it is `decisions[0].entity`, and not `decisions[0].match.entity`. The description is the one that the schema of that tag has there.
+- Some arguments are a tagged union: one key holds a tag, and the tag says which keys the object has. A decision is one, and its key `kind` holds `match` or `create`. Pydantic reports the errors of the sent tag only. The place in a line does not show the tag: it is `decisions[0].entity`, and not `decisions[0].match.entity`. The description is the one that the schema of that tag has there.
 - A tag that is missing or is not in the schema gets one line. The line names the key of the tag and each tag that the schema accepts.
 
 An error that the code raised passes as it is.
@@ -125,7 +125,7 @@ Read [server.py](server.py) first. It adds the tools and the middleware. `get_se
 | [inventory/](inventory) | the survey: it reads the files, stores each new content and cuts its text into ranges |
 | [recognition/](recognition) | entity recognition: the marks, and the Text Directive with the places it matches |
 | [resolution/](resolution) | entity resolution: the decisions |
-| [ranges/](ranges) | what recognition and resolution both use: the work of a range, its mentions with their candidates, and its stages |
+| [ranges/](ranges) | what recognition and resolution both use: the reply of `read_range`, the candidates of each mention, and the stages |
 | [entities/](entities) | the mentions, the merge, the edit, and the redirect of a merged id |
 | [search/](search) | the search by name |
 | [tables/](tables) | the tables. A content has the whole text of a file. A range is a part of that text, and the database cuts the part when code reads it. |
@@ -134,7 +134,7 @@ Read [server.py](server.py) first. It adds the tools and the middleware. `get_se
 | [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. Each commit on the engine closes its revision. |
 | [sessions.py](sessions.py) | the sessions of the process |
 | [deps/](deps) | what a tool or a command receives |
-| [arguments/](arguments) | the plain lines for arguments that Pydantic refuses, and the middleware that sends them |
+| [argument_errors/](argument_errors) | the plain lines for arguments that Pydantic refuses, and the middleware that sends them |
 | [export.py](export.py) | the RDF graph and its command |
 | [migrations/](migrations) | the migrations that make the tables and their triggers |
 
