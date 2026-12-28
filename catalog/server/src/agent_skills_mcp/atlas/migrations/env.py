@@ -7,14 +7,14 @@ from sqlalchemy import Connection, create_engine
 from agent_skills_mcp.atlas.tables.base import Base, LetteredIdColumn
 
 
-def render_item(kind: str, item: object, autogen: AutogenContext) -> str | Literal[False]:
+def render_id_column(kind: str, value: object, autogen: AutogenContext) -> str | Literal[False]:
     """A migration has an id column as the integer that the database stores."""
-    return "sa.Integer()" if isinstance(item, LetteredIdColumn) else False
+    return "sa.Integer()" if isinstance(value, LetteredIdColumn) else False
 
 
 def run_migrations(connection: Connection) -> None:
     context.configure(
-        connection=connection, target_metadata=Base.metadata, render_as_batch=True, render_item=render_item
+        connection=connection, target_metadata=Base.metadata, render_as_batch=True, render_item=render_id_column
     )
     with context.begin_transaction():
         context.run_migrations()

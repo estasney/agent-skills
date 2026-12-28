@@ -32,7 +32,7 @@ def read_range(
     The reply has the stage of the range.
     It also has the absolute path of the file, the line where the range starts, and the text.
     The text is the one that the last survey read.
-    The items are the ones that have no decision yet.
+    The mentions are the ones that have no decision yet.
     """
     return read_range_work(session, settings, known)
 
@@ -44,10 +44,10 @@ def commit(
 ) -> StageCommitted:
     """
     Close the current stage of a range.
-    At the mark stage its marks become the items to resolve.
+    At the mark stage its marks become the mentions to resolve.
     At the resolve stage the range is done.
-    A commit at the resolve stage fails when an item has no decision, and then nothing changes.
-    The error names each such item.
+    A commit at the resolve stage fails when a mention has no decision, and then nothing changes.
+    The error names each such mention.
     Decide them with resolve and commit again.
     A commit of a range that is done fails.
     """

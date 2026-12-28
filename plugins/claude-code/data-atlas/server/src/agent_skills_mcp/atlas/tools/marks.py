@@ -35,10 +35,11 @@ def mark(
     session: Session = SessionDep,
 ) -> NamesMarked:
     """
-    Mark names in the text of a range at the mark stage.
+    Mark each place where the text of a range at the mark stage has a name.
     Send all the Text Directives of the range in one call.
-    The reply has one M item per name with its quotes and its candidate entities.
-    The quotes of an item are the exact texts of its marks.
+    All marks of one name in the range are one mention.
+    The reply has one mention per name with its M id, its quotes and its candidate entities.
+    The quotes of a mention are the exact texts of its marks.
     They are a set: each exact text is there one time.
     Their order means nothing.
     One directive that matches no place or more than one place fails the whole call, and the call marks nothing.

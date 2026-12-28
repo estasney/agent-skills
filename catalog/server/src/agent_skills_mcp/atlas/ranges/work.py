@@ -1,7 +1,7 @@
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.models.ranges import RangeWork
-from agent_skills_mcp.atlas.ranges.items import describe_items_with_candidates
+from agent_skills_mcp.atlas.ranges.mentions import describe_mentions_with_candidates
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.ranges import Range
 
@@ -13,5 +13,5 @@ def read_range_work(session: Session, settings: Settings, text_range: Range) -> 
         path=text_range.file.path,
         line=text_range.line,
         text=text_range.text,
-        items=describe_items_with_candidates(session, settings, text_range.undecided),
+        mentions=describe_mentions_with_candidates(session, settings, text_range.undecided),
     )

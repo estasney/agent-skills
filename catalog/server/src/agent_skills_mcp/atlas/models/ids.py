@@ -28,6 +28,6 @@ starts_with_m = StartsWithLetter("M")
 starts_with_r = StartsWithLetter("R")
 
 EntityId = Annotated[str, starts_with_q]
-ItemId = Annotated[str, starts_with_m]
+MentionId = Annotated[str, starts_with_m]
 RangeId = Annotated[str, starts_with_r]
 ListedRangeId = Annotated[RangeId, Field(description="an R id that list_ranges listed")]

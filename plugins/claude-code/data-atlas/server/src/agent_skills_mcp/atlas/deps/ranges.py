@@ -15,7 +15,7 @@ sent_range = CallArgument("range")
 
 
 def get_known_range(sent: RangeId = sent_range, session: Session = SessionDep) -> Range:
-    """The range of the sent id, with its file, its items and their mentions. It is part of the work of the last survey."""
+    """The range of the sent id, with its file, its mentions and their quotes. It is part of the work of the last survey."""
     match session.get(Range, sent):
         case Range(is_current=True) as known:
             return known
@@ -41,7 +41,7 @@ def get_range_to_resolve(known: Range = KnownRangeDep) -> Range:
 def get_stage_commit(known: Range = KnownRangeDep) -> StageCommit:
     """
     The commit that closes the current stage of the range. A range at the done stage stops the call.
-    A range at the resolve stage with an item that has no decision stops the call. The error names each such item.
+    A range at the resolve stage with a mention that has no decision stops the call. The error names each such mention.
     """
     match known.stage, known.undecided:
         case Stage.mark, _:
@@ -49,8 +49,8 @@ def get_stage_commit(known: Range = KnownRangeDep) -> StageCommit:
         case Stage.resolve, []:
             return StageCommit(text_range=known, next_stage=Stage.done)
         case Stage.resolve, undecided:
-            items = ", ".join(item.id for item in undecided)
-            raise ToolError(f"{known.id} has no decision for {items}. It stays at stage {Stage.resolve}")
+            mentions = ", ".join(mention.id for mention in undecided)
+            raise ToolError(f"{known.id} has no decision for {mentions}. It stays at stage {Stage.resolve}")
         case Stage.done, _:
             raise ToolError(f"{known.id} is at stage {Stage.done}. It has no stage to close")
         case _ as never:

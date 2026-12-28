@@ -30,13 +30,13 @@ The next survey of a location brings the inventory in line with the disk.
 
 A range is a part of the text of one file, stored in the database. It ends at its last line end within the size limit. A line longer than the limit is cut at the limit.
 
-A range has three stages: `mark`, `resolve` and `done`. The `mark` stage is entity recognition. The `resolve` stage is entity resolution. `atlas_commit` closes the current stage of a range. A commit at the `resolve` stage fails when an item has no decision, and the error names each such item. A commit of a range that is done fails. The server does not hand ranges to agents. `atlas_list_ranges` gives the ranges with work, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its decisions.
+A range has three stages: `mark`, `resolve` and `done`. The `mark` stage is entity recognition. The `resolve` stage is entity resolution. `atlas_commit` closes the current stage of a range. A commit at the `resolve` stage fails when a mention has no decision, and the error names each such mention. A commit of a range that is done fails. The server does not hand ranges to agents. `atlas_list_ranges` gives the ranges with work, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its decisions.
 
-An agent sends each mark as a Text Directive in the form `text=[prefix-,]start[,end][,-suffix]`. It sends all the Text Directives of a range in one call. A directive must match exactly one place in the range. One directive that does not fails the whole call: the server stores no mark of that call, and the error names each such directive. All marks of one name in a range are one item, and one decision covers the item. The quotes of an item are the exact texts of its marks. They are a set: each exact text is there one time, and their order means nothing.
+An agent marks each place where the text has a name. It sends each mark as a Text Directive in the form `text=[prefix-,]start[,end][,-suffix]`. It sends all the Text Directives of a range in one call. A directive must match exactly one place in the range. One directive that does not fails the whole call: the server stores no mark of that call, and the error names each such directive. All marks of one name in a range are one mention, and one decision covers the mention. A mention has an M id. The quotes of a mention are the exact texts of its marks. They are a set: each exact text is there one time, and their order means nothing.
 
 ## Entities
 
-An entity has a label, a description and aliases. A decision on an item has a `kind`. A `match` names an entity that exists, and a `create` makes an entity with a label and a description. Each quote that an agent matches to an entity becomes an alias.
+An entity has a label, a description and aliases. A decision on a mention has a `kind`. A `match` names an entity that exists, and a `create` makes an entity with a label and a description. Each quote that an agent matches to an entity becomes an alias.
 
 No two entities have the same label and the same description. Case and extra white space do not count. A create with the label and the description of an entity fails the whole call, and the error names that entity. Two creates in one call with the same label and description fail the whole call too.
 
@@ -52,11 +52,16 @@ When there is none, it gives the names that have at least half of the trigrams o
 
 ## History
 
-Data Atlas keeps each earlier state of what a tool changes, as Wikidata does. No tool reads the history yet.
+Data Atlas keeps each earlier state of what it knows about an entity, as Wikidata keeps the revisions of an entity. No tool reads the history yet.
 
-A revision is one tool call that changed the database, as one commit in Git. It has a number and a time. A call that changes nothing makes no revision. A call that fails makes no revision.
+The tables are of two kinds.
 
-The tables of the entities, the aliases, the files, the ranges, the items and the mentions hold the current state. Each row has the revision that wrote it. Each of these tables has a history table. When a call changes or deletes a row, the earlier row goes to the history table, with the revision that wrote it and the revision that ended it. A row that one call changes two times goes there one time. The normalized names and the trigrams have no history, because they are an index of the names.
+- A knowledge table records what is known about an entity. These are the tables of the entities, the aliases and the links of files to entities. Each one has history.
+- An ingestion table records how the text was read and worked. These are the tables of the files, the ranges, the mentions and the quotes. They record work, so they have no history. A revised decision does not keep the earlier decision.
+
+A revision is one tool call that changed a knowledge table, as one commit in Git. It has a number and a time. A call that changes no knowledge table makes no revision. So a survey, a mark and a commit of a stage make none. A decision makes a revision only when it creates an entity or adds an alias. A call that fails makes no revision.
+
+A knowledge table holds the current state. Each row has the revision that wrote it. Each knowledge table has a history table. When a call changes or deletes a row, the earlier row goes to the history table, with the revision that wrote it and the revision that ended it. A row that one call changes two times goes there one time. An unlink keeps the link that the file had, and a merge keeps the earlier link of each file that it moves. The normalized names and the trigrams have no history, because they are an index of the names.
 
 Triggers in the database do this work. The code does one thing: each commit closes its revision. The database refuses a commit that leaves a revision open, when the connection checks foreign keys.
 
@@ -90,7 +95,7 @@ uv run --frozen --no-dev python -m agent_skills_mcp.atlas.export > atlas.ttl
 | merged id | `owl:sameAs` |
 | file | `schema:DigitalDocument` at the file URI of its path, with `schema:sha256` |
 | link of a file to an entity | `schema:about` |
-| mention | `oa:Annotation` with a position selector and a quote selector |
+| quote of a mention | `oa:Annotation` with a position selector and a quote selector |
 
 A merged id has only `owl:sameAs`.
 
@@ -116,7 +121,7 @@ Read [server.py](server.py) first. It adds the tools and the middleware. `get_se
 | [inventory/](inventory) | the survey |
 | [recognition/](recognition) | entity recognition: the marks, and the Text Directive with the places it matches |
 | [resolution/](resolution) | entity resolution: the decisions |
-| [ranges/](ranges) | what recognition and resolution both use: the work of a range, its items with their candidates, and its stages |
+| [ranges/](ranges) | what recognition and resolution both use: the work of a range, its mentions with their candidates, and its stages |
 | [entities/](entities) | the mentions, the merge, the edit, and the redirect of a merged id |
 | [search/](search) | the search by name |
 | [tables/](tables) | the tables |

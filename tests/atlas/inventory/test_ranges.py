@@ -2,7 +2,7 @@ import pytest
 
 from agent_skills_mcp.atlas.inventory.files import FileContent
 from agent_skills_mcp.atlas.inventory.ranges import cut_text_into_ranges
-from agent_skills_mcp.atlas.tables.entities import File
+from agent_skills_mcp.atlas.tables.files import File
 
 
 @pytest.mark.parametrize(

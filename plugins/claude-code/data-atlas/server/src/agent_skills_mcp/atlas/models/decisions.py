@@ -4,19 +4,19 @@ from typing import Annotated, Literal, assert_never
 from pydantic import AfterValidator, Field
 
 from agent_skills_mcp.atlas.models.base import ClosedModel, NonEmptyText
-from agent_skills_mcp.atlas.models.ids import EntityId, ItemId
+from agent_skills_mcp.atlas.models.ids import EntityId, MentionId
 from agent_skills_mcp.atlas.names import NormalizedPair, normalize_name
 
 
 class MatchDecision(ClosedModel):
     kind: Literal["match"]
-    item: ItemId = Field(description="an M id of an item")
-    entity: EntityId = Field(description="the Q id of the entity that the item is")
+    mention: MentionId = Field(description="an M id of a mention")
+    entity: EntityId = Field(description="the Q id of the entity that the mention means")
 
 
 class CreateDecision(ClosedModel):
     kind: Literal["create"]
-    item: ItemId = Field(description="an M id of an item")
+    mention: MentionId = Field(description="an M id of a mention")
     label: NonEmptyText = Field(description="the name of the new entity")
     description: NonEmptyText = Field(description="what tells the new entity apart from others with the same name")
 
@@ -31,20 +31,20 @@ type Decision = Annotated[MatchDecision | CreateDecision, Field(discriminator="k
 def refuse_equal_creates(decisions: list[Decision]) -> list[Decision]:
     """
     Two creates of one call with the same normalized pair stop the call.
-    The error names the items of each such pair.
+    The error names the mentions of each such pair.
     """
-    items: dict[NormalizedPair, list[ItemId]] = {}
+    mentions: dict[NormalizedPair, list[MentionId]] = {}
     for decision in decisions:
         match decision:
             case MatchDecision():
                 pass
-            case CreateDecision(item=item, normalized_pair=pair):
-                items.setdefault(pair, []).append(item)
+            case CreateDecision(mention=mention, normalized_pair=pair):
+                mentions.setdefault(pair, []).append(mention)
             case _ as never:
                 assert_never(never)
     equal = [
         f"The creates for {', '.join(alike)} have the same label and description"
-        for alike in items.values()
+        for alike in mentions.values()
         if len(alike) > 1
     ]
     if equal:
@@ -55,11 +55,11 @@ def refuse_equal_creates(decisions: list[Decision]) -> list[Decision]:
 Decisions = Annotated[list[Decision], AfterValidator(refuse_equal_creates)]
 
 
-class ItemDecided(ClosedModel):
-    item: ItemId
+class MentionDecided(ClosedModel):
+    mention: MentionId
     entity: EntityId
 
 
-class ItemsResolved(ClosedModel):
-    decided: list[ItemDecided]
-    undecided: list[ItemId]
+class MentionsResolved(ClosedModel):
+    decided: list[MentionDecided]
+    undecided: list[MentionId]

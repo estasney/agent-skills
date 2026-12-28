@@ -9,12 +9,16 @@ from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep, run_command
 from agent_skills_mcp.atlas.settings import Settings
-from agent_skills_mcp.atlas.tables.entities import Entity, File
-from agent_skills_mcp.atlas.tables.ranges import Item, Mention, Range
+from agent_skills_mcp.atlas.tables.entities import Entity, FileLink
+from agent_skills_mcp.atlas.tables.files import File
+from agent_skills_mcp.atlas.tables.ranges import Mention, Quote, Range
 
 
 def build_rdf_graph(session: Session, settings: Settings) -> Graph:
-    """The database as RDF: each entity with its names, each file with its content hash, each mention as an annotation."""
+    """
+    The database as RDF: each entity with its names, each file with its content hash and its link to an entity,
+    and each quote of a mention as an annotation.
+    """
     atlas = Namespace(settings.rdf_base)
     oa = Namespace("http://www.w3.org/ns/oa#")
     graph = Graph()
@@ -38,15 +42,16 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
         node = URIRef(Path(file.path).as_uri())
         graph.add((node, RDF.type, SDO.DigitalDocument))
         graph.add((node, SDO.sha256, Literal(file.hash)))
-        if file.entity_id is not None:
-            graph.add((node, SDO.about, atlas[file.entity_id]))
 
-    decided = select(Mention, Entity.id, File.path).join_from(Mention, Item).join(Range).join(File).join(Item.entity)
-    for mention, entity, path in session.execute(decided):
-        annotation = atlas[f"mention/{mention.item_id}/{mention.start}"]
-        target = atlas[f"mention/{mention.item_id}/{mention.start}/target"]
-        position = atlas[f"mention/{mention.item_id}/{mention.start}/position"]
-        quote = atlas[f"mention/{mention.item_id}/{mention.start}/quote"]
+    for link in session.scalars(select(FileLink)):
+        graph.add((URIRef(Path(link.file.path).as_uri()), SDO.about, atlas[link.entity_id]))
+
+    decided = select(Quote, Entity.id, File.path).join_from(Quote, Mention).join(Range).join(File).join(Mention.entity)
+    for quote, entity, path in session.execute(decided):
+        annotation = atlas[f"mention/{quote.mention_id}/{quote.start}"]
+        target = atlas[f"mention/{quote.mention_id}/{quote.start}/target"]
+        position = atlas[f"mention/{quote.mention_id}/{quote.start}/position"]
+        exact = atlas[f"mention/{quote.mention_id}/{quote.start}/quote"]
         graph.add((annotation, RDF.type, oa.Annotation))
         graph.add((annotation, oa.motivatedBy, oa.identifying))
         graph.add((annotation, oa.hasBody, atlas[entity]))
@@ -54,12 +59,12 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
         graph.add((target, RDF.type, oa.SpecificResource))
         graph.add((target, oa.hasSource, URIRef(Path(path).as_uri())))
         graph.add((target, oa.hasSelector, position))
-        graph.add((target, oa.hasSelector, quote))
+        graph.add((target, oa.hasSelector, exact))
         graph.add((position, RDF.type, oa.TextPositionSelector))
-        graph.add((position, oa.start, Literal(mention.start, datatype=XSD.nonNegativeInteger)))
-        graph.add((position, oa.end, Literal(mention.stop, datatype=XSD.nonNegativeInteger)))
-        graph.add((quote, RDF.type, oa.TextQuoteSelector))
-        graph.add((quote, oa.exact, Literal(mention.quote)))
+        graph.add((position, oa.start, Literal(quote.start, datatype=XSD.nonNegativeInteger)))
+        graph.add((position, oa.end, Literal(quote.stop, datatype=XSD.nonNegativeInteger)))
+        graph.add((exact, RDF.type, oa.TextQuoteSelector))
+        graph.add((exact, oa.exact, Literal(quote.text)))
     return graph
 
 

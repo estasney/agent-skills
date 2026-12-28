@@ -9,8 +9,9 @@ from agent_skills_mcp.atlas.tables.base import Base
 
 class Revision(Base):
     """
-    One tool call that changed the database, as one commit in Git. A call that changes nothing has no revision.
-    A trigger adds the revision at the first change of a transaction. Each change of the transaction gets its id.
+    One tool call that changed a table with history, as one commit in Git. A call that changes no such table has none.
+    A trigger adds the revision at the first change of such a table in a transaction.
+    Each change of such a table in the transaction gets its id.
     `time` is the time of that first change, in UTC.
     `open` is 0 from then until the commit, which sets it to NULL. It is unique, so at most one revision is open.
     No revision has the id 0, and the foreign key waits for the commit.
@@ -29,6 +30,8 @@ class Revision(Base):
 class HasHistory(Base):
     """
     A table that keeps each earlier state of its rows, as a system-versioned table of SQL:2011.
+    Only a table of knowledge about an entity has history, as Wikidata keeps the revisions of an entity.
+    These are the entities, the aliases and the links of files. A table that records how the text was read has none.
     The table holds the current rows. `revision_id` is the revision that wrote the row.
     A second table has the same name with `_history` at the end. It holds each earlier row.
     Three triggers on the table do the work in the database, so no other code writes a revision or a history row.

@@ -6,33 +6,33 @@ from fastmcp.exceptions import ToolError
 from tests.atlas.conftest import Atlas
 
 
-def test_a_mark_gives_one_item_per_name(atlas: Atlas, range_id: str) -> None:
+def test_a_mark_gives_one_mention_per_name(atlas: Atlas, range_id: str) -> None:
     """
     Arrange: a range with `Orders` and `orders` in its text.
     Act: mark both places.
-    Assert: the reply has one item with both quotes.
+    Assert: the reply has one mention with both quotes.
     """
     marked = atlas("mark", range=range_id, directives=["text=Orders", "text=has%20-,orders"])
 
-    assert [(item["id"], item["quotes"]) for item in marked["items"]] == [("M1", ["Orders", "orders"])]
+    assert [(mention["id"], mention["quotes"]) for mention in marked["mentions"]] == [("M1", ["Orders", "orders"])]
 
 
-def test_the_quotes_of_an_item_are_a_set(atlas: Atlas, range_id: str) -> None:
+def test_the_quotes_of_a_mention_are_a_set(atlas: Atlas, range_id: str) -> None:
     """
     Arrange: a range with `customer` in two places.
     Act: mark both places.
-    Assert: the reply has one item, and the item has the quote one time.
+    Assert: the reply has one mention, and the mention has the quote one time.
     """
     marked = atlas("mark", range=range_id, directives=["text=The%20-,customer", "text=Each%20-,customer"])
 
-    assert [item["quotes"] for item in marked["items"]] == [["customer"]]
+    assert [mention["quotes"] for mention in marked["mentions"]] == [["customer"]]
 
 
 def test_one_directive_that_does_not_match_one_place_fails_the_whole_mark(atlas: Atlas, range_id: str) -> None:
     """
     Arrange: a range where `customer` is in two places and `invoice` is in none.
     Act: mark both and one name that matches one place.
-    Assert: the call fails, the error names both directives and not the third, and the range has no item.
+    Assert: the call fails, the error names both directives and not the third, and the range has no mention.
     """
     with pytest.raises(ToolError) as refused:
         atlas("mark", range=range_id, directives=["text=customer", "text=invoice", "text=SalesOrderHeader"])
@@ -41,14 +41,14 @@ def test_one_directive_that_does_not_match_one_place_fails_the_whole_mark(atlas:
         "text=customer is ambiguous. Add a prefix or a suffix so that it matches one place",
         "text=invoice is not found in the range. A directive must match exactly one place",
     ]
-    assert atlas("read_range", range=range_id)["items"] == []
+    assert atlas("read_range", range=range_id)["mentions"] == []
 
 
 def test_a_second_mark_of_one_place_changes_nothing(atlas: Atlas, range_id: str) -> None:
     """
     Arrange: a range with one marked name.
     Act: mark the same place again and finish the range.
-    Assert: the item is the same and the entity has one mention.
+    Assert: the mention is the same and the entity is mentioned in one place.
     """
     first = atlas("mark", range=range_id, directives=["text=SalesOrderHeader"])
 
@@ -59,7 +59,7 @@ def test_a_second_mark_of_one_place_changes_nothing(atlas: Atlas, range_id: str)
     resolved = atlas(
         "resolve",
         range=range_id,
-        decisions=[{"kind": "create", "item": "M1", "label": "header", "description": "a table"}],
+        decisions=[{"kind": "create", "mention": "M1", "label": "header", "description": "a table"}],
     )
     assert len(atlas("get_mentions", entities=[resolved["decided"][0]["entity"]])["result"]) == 1
 
@@ -89,13 +89,13 @@ def test_the_resolve_stage_takes_no_marks(atlas: Atlas, range_id: str) -> None:
         atlas("mark", range=range_id, directives=["text=SalesOrderHeader"])
 
 
-def test_an_item_gets_the_entities_with_a_similar_name_as_candidates(
+def test_a_mention_gets_the_entities_with_a_similar_name_as_candidates(
     atlas: Atlas, folder: Path, finished: dict[str, str]
 ) -> None:
     """
     Arrange: an entity `customer_account`, and a new file that says `CustomerAccounts`.
     Act: mark that name.
-    Assert: the entity is a candidate of the item.
+    Assert: the entity is a candidate of the mention.
     """
     (folder / "new.md").write_text("CustomerAccounts are synced nightly.\n")
     atlas("list_inventory", location=str(folder))
@@ -103,4 +103,4 @@ def test_an_item_gets_the_entities_with_a_similar_name_as_candidates(
 
     marked = atlas("mark", range=new, directives=["text=CustomerAccounts"])
 
-    assert finished["customer_account"] in [candidate["id"] for candidate in marked["items"][0]["candidates"]]
+    assert finished["customer_account"] in [candidate["id"] for candidate in marked["mentions"][0]["candidates"]]

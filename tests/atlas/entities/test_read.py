@@ -6,15 +6,23 @@ from fastmcp.exceptions import ToolError
 from tests.atlas.conftest import Atlas
 
 
-def test_mentions_have_the_file_the_line_and_the_quote(atlas: Atlas, folder: Path, finished: dict[str, str]) -> None:
+def test_a_place_of_a_mention_has_the_file_the_line_and_the_quote(
+    atlas: Atlas, folder: Path, finished: dict[str, str]
+) -> None:
     """
-    Arrange: a finished range where `orders` is on line 3.
+    Arrange: a finished range where `orders` is on line 3. It is the fourth mention of the range.
     Act: get the mentions of its entity.
-    Assert: the mention has the path, the line and the quote.
+    Assert: the one place has the entity, the M id of its mention, the path, the line and the quote.
     """
-    [mention] = atlas("get_mentions", entities=[finished["orders"]])["result"]
+    [place] = atlas("get_mentions", entities=[finished["orders"]])["result"]
 
-    assert (mention["file"], mention["line"], mention["quote"]) == (str(folder / "docs" / "orders.md"), 3, "orders")
+    assert place == {
+        "entity": finished["orders"],
+        "mention": "M4",
+        "file": str(folder / "docs" / "orders.md"),
+        "line": 3,
+        "quote": "orders",
+    }
 
 
 def test_a_merged_id_is_a_redirect_to_the_kept_entity(atlas: Atlas, finished: dict[str, str]) -> None:
@@ -50,7 +58,7 @@ def test_an_unknown_entity_fails(atlas: Atlas, finished: dict[str, str]) -> None
 
 def test_an_id_with_another_letter_is_refused(atlas: Atlas, finished: dict[str, str]) -> None:
     """
-    Arrange: a database with an item M1.
+    Arrange: a database with a mention M1.
     Act: get the entity `M1`.
     Assert: the call fails at the id.
     """

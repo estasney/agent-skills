@@ -15,7 +15,7 @@ def test_a_merge_keeps_the_lowest_id(atlas: Atlas, finished: dict[str, str]) -> 
 
     assert (merged["id"], merged["aliases"]) == (kept, ["customer account"])
     assert [found["id"] for found in atlas("get_entities", entities=[other])["result"]] == [kept]
-    assert [mention["entity"] for mention in atlas("get_mentions", entities=[other])["result"]] == [kept, kept]
+    assert [place["entity"] for place in atlas("get_mentions", entities=[other])["result"]] == [kept, kept]
     assert [hit["id"] for hit in atlas("search_entities", search="customer account")["result"]] == [kept]
 
 

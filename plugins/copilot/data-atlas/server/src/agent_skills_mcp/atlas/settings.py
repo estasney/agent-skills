@@ -24,7 +24,8 @@ def set_sqlite_pragmas(connection: DBAPIConnection, record: ConnectionPoolEntry)
 def close_revision(connection: Connection) -> None:
     """
     A commit closes the revision that the triggers opened for the changes of its transaction.
-    A transaction that changed nothing has no open revision. It writes nothing here, so it takes no write lock.
+    A transaction that changed no table with history has no open revision, and this function writes nothing.
+    So a transaction that changed nothing takes no write lock.
     """
     is_open = Revision.open == 0
     if connection.scalars(select(Revision.id).where(is_open)).first() is not None:

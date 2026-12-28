@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from agent_skills_mcp.atlas.models.base import ClosedModel, NonEmptyText
-from agent_skills_mcp.atlas.models.ids import EntityId, ItemId
+from agent_skills_mcp.atlas.models.ids import EntityId, MentionId
 
 
 class LinkedFile(ClosedModel):
@@ -38,7 +38,7 @@ class SearchHit(ClosedModel):
 
 class EntityMention(ClosedModel):
     entity: EntityId
-    item: ItemId
+    mention: MentionId
     file: str
     line: int
     quote: str

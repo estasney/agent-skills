@@ -24,7 +24,7 @@ def test_a_read_gives_the_text_of_a_range(atlas: Atlas, folder: Path) -> None:
         "path": str(folder / "docs" / "orders.md"),
         "line": 1,
         "text": TEXT,
-        "items": [],
+        "mentions": [],
     }
 
 
@@ -38,11 +38,11 @@ def test_an_unknown_range_fails(atlas: Atlas, range_id: str) -> None:
         atlas("read_range", range="R99")
 
 
-def test_a_read_at_the_resolve_stage_gives_the_undecided_items(atlas: Atlas, range_id: str) -> None:
+def test_a_read_at_the_resolve_stage_gives_the_undecided_mentions(atlas: Atlas, range_id: str) -> None:
     """
     Arrange: a range at the resolve stage with one marked name.
     Act: read the range.
-    Assert: the reply has the resolve stage and the undecided item.
+    Assert: the reply has the resolve stage and the undecided mention.
     """
     atlas("mark", range=range_id, directives=["text=SalesOrderHeader"])
     atlas("commit", range=range_id)
@@ -50,4 +50,4 @@ def test_a_read_at_the_resolve_stage_gives_the_undecided_items(atlas: Atlas, ran
     read = atlas("read_range", range=range_id)
 
     assert read["stage"] == "resolve"
-    assert [item["quotes"] for item in read["items"]] == [["SalesOrderHeader"]]
+    assert [mention["quotes"] for mention in read["mentions"]] == [["SalesOrderHeader"]]

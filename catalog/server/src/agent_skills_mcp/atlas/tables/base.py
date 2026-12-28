@@ -43,5 +43,5 @@ class LetteredIdColumn(TypeDecorator[str]):
 
 
 entity_id_column = LetteredIdColumn(starts_with_q)
-item_id_column = LetteredIdColumn(starts_with_m)
+mention_id_column = LetteredIdColumn(starts_with_m)
 range_id_column = LetteredIdColumn(starts_with_r)

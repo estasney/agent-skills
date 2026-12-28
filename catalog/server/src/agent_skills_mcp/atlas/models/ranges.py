@@ -2,7 +2,7 @@ from enum import StrEnum
 
 from agent_skills_mcp.atlas.models.base import ClosedModel
 from agent_skills_mcp.atlas.models.ids import RangeId
-from agent_skills_mcp.atlas.models.items import ItemWithCandidates
+from agent_skills_mcp.atlas.models.mentions import MentionWithCandidates
 
 
 class Stage(StrEnum):
@@ -17,7 +17,7 @@ class RangeWork(ClosedModel):
     path: str
     line: int
     text: str
-    items: list[ItemWithCandidates]
+    mentions: list[MentionWithCandidates]
 
 
 class StageCommitted(ClosedModel):

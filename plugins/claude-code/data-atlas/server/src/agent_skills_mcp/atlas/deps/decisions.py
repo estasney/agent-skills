@@ -11,25 +11,25 @@ from uncalled_for import CallArgument
 from agent_skills_mcp.atlas.deps.base import SessionDep
 from agent_skills_mcp.atlas.deps.ranges import RangeToResolveDep
 from agent_skills_mcp.atlas.models.decisions import CreateDecision, Decision, MatchDecision
-from agent_skills_mcp.atlas.models.ids import EntityId, ItemId
+from agent_skills_mcp.atlas.models.ids import EntityId, MentionId
 from agent_skills_mcp.atlas.models.ranges import Stage
 from agent_skills_mcp.atlas.names import NormalizedPair
-from agent_skills_mcp.atlas.resolution.decisions import ItemDecision
+from agent_skills_mcp.atlas.resolution.decisions import MentionDecision
 from agent_skills_mcp.atlas.tables.entities import Entity
-from agent_skills_mcp.atlas.tables.ranges import Item, Range
+from agent_skills_mcp.atlas.tables.ranges import Mention, Range
 
 sent_decisions = CallArgument("decisions")
 
 
 def parse_decisions(
-    session: Session, decisions: Sequence[Decision], items: Mapping[ItemId, Item], place: str
-) -> list[ItemDecision]:
+    session: Session, decisions: Sequence[Decision], mentions: Mapping[MentionId, Mention], place: str
+) -> list[MentionDecision]:
     """
-    Each decision with its item and its entity. An item outside `items` or an id of no entity stops the call.
+    Each decision with its mention and its entity. A mention outside `mentions` or an id of no entity stops the call.
     A create with the normalized pair of an entity stops the call. The error names the redirect target of that entity.
     """
-    if unknown := [decision.item for decision in decisions if decision.item not in items]:
-        raise ToolError(f"{', '.join(unknown)} is not an item of {place}")
+    if unknown := [decision.mention for decision in decisions if decision.mention not in mentions]:
+        raise ToolError(f"{', '.join(unknown)} is not a mention of {place}")
     matches: list[EntityId] = []
     creates: list[CreateDecision] = []
     for decision in decisions:
@@ -48,7 +48,7 @@ def parse_decisions(
     same = session.scalars(select(Entity).where(tuple_(Entity.key, Entity.description_key).in_(pairs)))
     taken = {NormalizedPair(entity.key, entity.description_key): entity.redirect_target.id for entity in same}
     refused = [
-        f"The create for {create.item} has the label and the description of {taken[create.normalized_pair]}"
+        f"The create for {create.mention} has the label and the description of {taken[create.normalized_pair]}"
         for create in creates
         if create.normalized_pair in taken
     ]
@@ -64,22 +64,25 @@ def parse_decisions(
             case _ as never:
                 assert_never(never)
 
-    return [ItemDecision(item=items[decision.item], entity=choose_entity(decision)) for decision in decisions]
+    return [
+        MentionDecision(mention=mentions[decision.mention], entity=choose_entity(decision)) for decision in decisions
+    ]
 
 
 def get_decisions_on_range(
     decisions: Sequence[Decision] = sent_decisions, known: Range = RangeToResolveDep, session: Session = SessionDep
-) -> list[ItemDecision]:
-    return parse_decisions(session, decisions, {item.id: item for item in known.items.values()}, "this range")
+) -> list[MentionDecision]:
+    mentions = {mention.id: mention for mention in known.mentions.values()}
+    return parse_decisions(session, decisions, mentions, "this range")
 
 
-def get_decisions_on_done_items(
+def get_decisions_on_done_mentions(
     decisions: Sequence[Decision] = sent_decisions, session: Session = SessionDep
-) -> list[ItemDecision]:
-    sent = [decision.item for decision in decisions]
-    done = session.scalars(select(Item).join(Item.range).where(Item.id.in_(sent), Range.stage == Stage.done))
-    return parse_decisions(session, decisions, {item.id: item for item in done}, "a finished range")
+) -> list[MentionDecision]:
+    sent = [decision.mention for decision in decisions]
+    done = session.scalars(select(Mention).join(Mention.range).where(Mention.id.in_(sent), Range.stage == Stage.done))
+    return parse_decisions(session, decisions, {mention.id: mention for mention in done}, "a finished range")
 
 
 RangeDecisionsDep = Depends(get_decisions_on_range)
-DoneItemDecisionsDep = Depends(get_decisions_on_done_items)
+DoneMentionDecisionsDep = Depends(get_decisions_on_done_mentions)

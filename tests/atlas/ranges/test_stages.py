@@ -4,15 +4,15 @@ from fastmcp.exceptions import ToolError
 from tests.atlas.conftest import Atlas
 
 
-def test_a_commit_fails_when_an_item_has_no_decision(atlas: Atlas, range_id: str) -> None:
+def test_a_commit_fails_when_a_mention_has_no_decision(atlas: Atlas, range_id: str) -> None:
     """
-    Arrange: a range at the resolve stage with three items, one of them decided.
+    Arrange: a range at the resolve stage with three mentions, one of them decided.
     Act: commit.
-    Assert: the call fails, the error names the two undecided items, and the range stays at the resolve stage.
+    Assert: the call fails, the error names the two undecided mentions, and the range stays at the resolve stage.
     """
     atlas("mark", range=range_id, directives=["text=SalesOrderHeader", "text=customer_account", "text=joins"])
     atlas("commit", range=range_id)
-    create = {"kind": "create", "item": "M1", "label": "header", "description": "a table"}
+    create = {"kind": "create", "mention": "M1", "label": "header", "description": "a table"}
     resolved = atlas("resolve", range=range_id, decisions=[create])
 
     with pytest.raises(ToolError) as refused:
@@ -23,16 +23,16 @@ def test_a_commit_fails_when_an_item_has_no_decision(atlas: Atlas, range_id: str
     assert atlas("list_ranges") == {"unmarked": [], "unresolved": [range_id], "done": 0}
 
 
-def test_a_commit_closes_each_stage_when_every_item_has_a_decision(atlas: Atlas, range_id: str) -> None:
+def test_a_commit_closes_each_stage_when_every_mention_has_a_decision(atlas: Atlas, range_id: str) -> None:
     """
     Arrange: a range at the mark stage with one marked name.
-    Act: commit, decide the item, and commit again.
+    Act: commit, decide the mention, and commit again.
     Assert: the first reply has the resolve stage and the second reply has the done stage.
     """
     atlas("mark", range=range_id, directives=["text=SalesOrderHeader"])
 
     marked = atlas("commit", range=range_id)
-    create = {"kind": "create", "item": "M1", "label": "header", "description": "a table"}
+    create = {"kind": "create", "mention": "M1", "label": "header", "description": "a table"}
     atlas("resolve", range=range_id, decisions=[create])
     resolved = atlas("commit", range=range_id)
 
@@ -42,7 +42,7 @@ def test_a_commit_closes_each_stage_when_every_item_has_a_decision(atlas: Atlas,
 
 def test_a_finished_range_is_done(atlas: Atlas, finished: dict[str, str]) -> None:
     """
-    Arrange: a range with every item decided and both stages committed.
+    Arrange: a range with every mention decided and both stages committed.
     Act: list the ranges and commit the range again.
     Assert: the range is done, no range has work, and the commit is refused with the id and the stage of the range.
     """

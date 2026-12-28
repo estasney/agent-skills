@@ -79,3 +79,20 @@ def test_a_call_that_fails_after_a_change_leaves_no_revision_and_no_history(
     assert session.scalars(select(earlier.c.description).where(earlier.c.id == finished["orders"])).all() == [
         "the orders of the shop"
     ]
+
+
+def test_a_mark_and_a_commit_of_a_stage_make_no_revision(atlas: Atlas, range_id: str, session: Session) -> None:
+    """
+    Arrange: a surveyed folder with one range at the mark stage.
+    Act: mark a name, commit the mark stage, create an entity for the name, and commit the resolve stage.
+    Assert: the database has one revision, and it wrote the entity.
+    """
+    atlas("mark", range=range_id, directives=["text=SalesOrderHeader"])
+    atlas("commit", range=range_id)
+    create = {"kind": "create", "mention": "M1", "label": "header", "description": "a table"}
+    atlas("resolve", range=range_id, decisions=[create])
+    atlas("commit", range=range_id)
+
+    entity = Base.metadata.tables["entity"]
+    assert session.scalars(select(Revision.id)).all() == [1]
+    assert session.scalars(select(entity.c.revision_id)).all() == [1]

@@ -86,13 +86,13 @@ def finished(atlas: Atlas, range_id: str) -> dict[str, str]:
     decisions = [
         {
             "kind": "create",
-            "item": item["id"],
-            "label": item["quotes"][0],
-            "description": f"the {item['quotes'][0]} of the shop",
+            "mention": mention["id"],
+            "label": mention["quotes"][0],
+            "description": f"the {mention['quotes'][0]} of the shop",
         }
-        for item in marked["items"]
+        for mention in marked["mentions"]
     ]
     resolved = atlas("resolve", range=range_id, decisions=decisions)
     atlas("commit", range=range_id)
-    entities = {str(decided["item"]): str(decided["entity"]) for decided in resolved["decided"]}
-    return {str(item["quotes"][0]): entities[str(item["id"])] for item in marked["items"]}
+    entities = {str(decided["mention"]): str(decided["entity"]) for decided in resolved["decided"]}
+    return {str(mention["quotes"][0]): entities[str(mention["id"])] for mention in marked["mentions"]}

@@ -18,7 +18,7 @@ def test_the_graph_has_the_entities_their_names_and_their_mentions(
     """
     Arrange: a finished range, with `customer account` merged into `customer_account` and the file linked to `orders`.
     Act: build the graph of the database.
-    Assert: the kept entity has its label and its alias, the other id is only the same as it, the file is about its entity, and each mention is an annotation.
+    Assert: the kept entity has its label and its alias, the other id is only the same as it, the file is about its entity, and each quote of a mention is an annotation.
     """
     atlas("merge_entities", entities=[finished["customer_account"], finished["customer account"]])
     path = folder / "docs" / "orders.md"

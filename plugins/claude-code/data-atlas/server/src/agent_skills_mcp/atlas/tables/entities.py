@@ -1,15 +1,13 @@
 from __future__ import annotations
 
-import os
-from pathlib import Path
-
 from sqlalchemy import ColumnElement, ForeignKey, UniqueConstraint
-from sqlalchemy.ext.hybrid import hybrid_method, hybrid_property
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, attribute_keyed_dict, mapped_column, relationship
 
 from agent_skills_mcp.atlas.models.ids import EntityId
 from agent_skills_mcp.atlas.names import normalize_name
 from agent_skills_mcp.atlas.tables.base import entity_id_column
+from agent_skills_mcp.atlas.tables.files import File
 from agent_skills_mcp.atlas.tables.history import HasHistory
 from agent_skills_mcp.atlas.tables.names import Alias, normalized_name_key
 
@@ -36,7 +34,9 @@ class Entity(HasHistory):
     also_known_as: Mapped[dict[str, Alias]] = relationship(
         collection_class=attribute_keyed_dict("text"), cascade="all, delete-orphan", lazy="selectin"
     )
-    files: Mapped[list[File]] = relationship(back_populates="entity", lazy="selectin")
+    file_links: Mapped[list[FileLink]] = relationship(
+        back_populates="entity", cascade="all, delete-orphan", lazy="selectin"
+    )
 
     def __init__(self, label: str, description: str) -> None:
         self.label = label
@@ -51,6 +51,10 @@ class Entity(HasHistory):
     @property
     def names(self) -> list[str]:
         return [self.label, *self.aliases]
+
+    @property
+    def files(self) -> list[File]:
+        return [link.file for link in self.file_links]
 
     @hybrid_property
     def is_merged(self) -> bool:
@@ -88,29 +92,21 @@ class Entity(HasHistory):
         for name in self.names:
             kept.add_alias(name)
         self.also_known_as.clear()
-        for file in list(self.files):
-            file.entity = kept
+        for link in list(self.file_links):
+            link.entity = kept
         self.merged_into = kept
 
 
-class File(HasHistory):
-    """A file in the inventory, as the last survey of its location found it. An entity can have it as a linked file."""
+class FileLink(HasHistory):
+    """
+    The link of a file of the inventory to an entity. A file has at most one entity, so the file is the primary key.
+    The link is knowledge about the entity, so it has history. The file has none.
+    """
 
-    __tablename__ = "file"
+    __tablename__ = "file_link"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
-    path: Mapped[str] = mapped_column(unique=True)
-    hash: Mapped[str] = mapped_column()
-    listed: Mapped[bool] = mapped_column()
-    entity_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"), index=True)
+    file_id: Mapped[int] = mapped_column(ForeignKey("file.id"), primary_key=True)
+    entity_id: Mapped[EntityId] = mapped_column(entity_id_column, ForeignKey("entity.id"), index=True)
 
-    entity: Mapped[Entity | None] = relationship(back_populates="files")
-
-    @hybrid_method
-    def is_inside(self, folder: Path) -> bool:
-        return folder in Path(self.path).parents
-
-    @is_inside.inplace.expression
-    @classmethod
-    def is_inside_in_sql(cls, folder: Path) -> ColumnElement[bool]:
-        return cls.path.startswith(f"{folder}{os.sep}", autoescape=True)
+    file: Mapped[File] = relationship(lazy="joined", innerjoin=True)
+    entity: Mapped[Entity] = relationship(back_populates="file_links")

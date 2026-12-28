@@ -45,3 +45,16 @@ def test_the_triggers_of_a_migrated_database_are_the_ones_that_the_tables_need(s
         if f"{current.name}_history" in Base.metadata.tables
         for name, trigger in write_history_triggers(current).items()
     }
+
+
+def test_only_the_tables_of_knowledge_about_an_entity_have_a_history_table(session: Session) -> None:
+    """
+    Arrange: a new database, which ran every migration.
+    Act: read the names of its history tables.
+    Assert: the entities, the aliases and the links of files have one. No other table has one.
+    """
+    schema = table("sqlite_schema", column("type"), column("name"))
+
+    stored = session.scalars(select(schema.c.name).where(schema.c.type == "table", schema.c.name.endswith("_history")))
+
+    assert sorted(stored) == ["alias_history", "entity_history", "file_link_history"]

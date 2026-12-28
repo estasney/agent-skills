@@ -58,8 +58,8 @@ def get_mentions(
 ) -> Results[EntityMention]:
     """
     List each place where the entities are mentioned.
-    A mention has the file, the line and the exact quote.
-    Its item is the id that revise takes.
+    A place has the file, the line and the exact quote.
+    Its `mention` is the M id of its mention, which is the id that revise takes.
     A merged id returns the mentions of the entity it was merged into.
     """
     return Results(result=read_entity_mentions(session, [each.entity for each in known]))

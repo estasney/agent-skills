@@ -58,8 +58,8 @@ def test_a_tagged_union_gets_the_lines_of_its_kind_and_the_place_does_not_show_t
     no description. Then edit an entity with a relabel that has no label.
     Assert: each line is a problem of the sent kind, with the description of that kind and a place without the kind.
     """
-    match = {"kind": "match", "item": "M1"}
-    sent = [{**match, "entty": "Q1"}, {**match, "entity": "X1"}, {"kind": "create", "item": "M2", "label": "a"}]
+    match = {"kind": "match", "mention": "M1"}
+    sent = [{**match, "entty": "Q1"}, {**match, "entity": "X1"}, {"kind": "create", "mention": "M2", "label": "a"}]
 
     with pytest.raises(ToolError) as decisions:
         atlas("resolve", range="R1", decisions=sent)
@@ -67,10 +67,10 @@ def test_a_tagged_union_gets_the_lines_of_its_kind_and_the_place_does_not_show_t
         atlas("edit_entity", entity="Q1", change={"kind": "relabel"})
 
     assert str(decisions.value).splitlines() == [
-        "decisions[0].entity: Field required. Accepted: the Q id of the entity that the item is",
+        "decisions[0].entity: Field required. Accepted: the Q id of the entity that the mention means",
         'decisions[0].entty is "Q1". Extra inputs are not permitted',
         'decisions[1].entity is "X1". It does not have the accepted form. '
-        "Accepted: the Q id of the entity that the item is",
+        "Accepted: the Q id of the entity that the mention means",
         "decisions[2].description: Field required. "
         "Accepted: what tells the new entity apart from others with the same name",
     ]
@@ -84,7 +84,7 @@ def test_a_missing_kind_and_an_unknown_kind_get_one_line_with_the_accepted_kinds
     Then edit an entity with an empty change.
     Assert: each decision and the change get one line that names the kinds of the schema. A sent text is shown.
     """
-    no_kind = {"item": "M1", "entity": "Q1"}
+    no_kind = {"mention": "M1", "entity": "Q1"}
     sent = [no_kind, {**no_kind, "kind": "merge"}, {**no_kind, "kind": ["match"]}]
 
     with pytest.raises(ToolError) as decisions:

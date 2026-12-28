@@ -15,7 +15,8 @@ from agent_skills_mcp.atlas.models.entities import (
     UnlinkFilesChange,
 )
 from agent_skills_mcp.atlas.search.names import index_names
-from agent_skills_mcp.atlas.tables.entities import Entity, File
+from agent_skills_mcp.atlas.tables.entities import Entity, FileLink
+from agent_skills_mcp.atlas.tables.files import File
 
 
 def change_entity(session: Session, edited: Entity, change: Change) -> FoundEntity:
@@ -44,14 +45,18 @@ def change_entity(session: Session, edited: Entity, change: Change) -> FoundEnti
 def link_files(session: Session, entity: Entity, paths: Sequence[str]) -> None:
     """Link each file to the entity. A file of another entity, or a path outside the inventory, stops the call."""
     found = {file.path: file for file in session.scalars(select(File).where(File.path.in_(paths)))}
+    links = session.scalars(select(FileLink).where(FileLink.file_id.in_([file.id for file in found.values()])))
+    owners = {link.file.path: link.entity_id for link in links}
     refused: list[str] = []
     for path in paths:
-        match found.get(path):
-            case None:
+        match found.get(path), owners.get(path):
+            case None, _:
                 refused.append(f"{path} is not a file in the inventory")
-            case File(entity_id=None | entity.id) as free:
-                free.entity = entity
-            case File(entity_id=owner):
+            case File() as free, None:
+                entity.file_links.append(FileLink(file=free))
+            case File(), entity.id:
+                pass
+            case File(), owner:
                 refused.append(f"{path} is linked to {owner}. Unlink it there first")
             case _ as never:
                 assert_never(never)
@@ -61,8 +66,8 @@ def link_files(session: Session, entity: Entity, paths: Sequence[str]) -> None:
 
 def unlink_files(entity: Entity, paths: Sequence[str]) -> None:
     """Unlink each file from the entity. A path that the entity does not have stops the call."""
-    linked = {file.path: file for file in entity.files}
+    linked = {link.file.path: link for link in entity.file_links}
     if missing := [path for path in paths if path not in linked]:
         raise ValueError(f"{', '.join(missing)} is not linked to this entity")
     for path in paths:
-        entity.files.remove(linked[path])
+        entity.file_links.remove(linked[path])
