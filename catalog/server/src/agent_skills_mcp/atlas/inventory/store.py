@@ -1,12 +1,12 @@
-import os
 from collections.abc import Iterable
 from pathlib import Path
 
-from sqlalchemy import Engine, insert, text
+from sqlalchemy import Engine, String, column, insert, select, table, text, update
 
 from agent_skills_mcp.atlas.inventory.cut import cut_text_into_ranges
-from agent_skills_mcp.atlas.models.inventory import LocationIngested
+from agent_skills_mcp.atlas.models.inventory import LocationIngested, get_folder_prefix
 from agent_skills_mcp.atlas.source_reader.protocol import SourceFile
+from agent_skills_mcp.atlas.tables.files import File
 from agent_skills_mcp.atlas.tables.ranges import Range
 
 
@@ -27,13 +27,11 @@ def store_source_files(
                 ON CONFLICT (path) DO UPDATE SET hash = excluded.hash, listed = TRUE
             """)
         )
+        found_paths = select(column("path", String)).select_from(table("found"))
         conn.execute(
-            text("""
-                UPDATE file SET listed = FALSE
-                WHERE substr(path, 1, length(:folder)) = :folder
-                AND path NOT IN (SELECT path FROM found)
-            """),
-            {"folder": f"{root_folder}{os.sep}"},
+            update(File)
+            .where(File.is_inside(get_folder_prefix(root_folder)), File.path.not_in(found_paths))
+            .values(listed=False)
         )
         new_contents = conn.execute(
             text("""

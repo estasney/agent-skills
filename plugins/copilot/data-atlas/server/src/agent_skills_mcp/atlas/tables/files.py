@@ -1,7 +1,8 @@
 from sqlalchemy import ColumnElement, ForeignKey, UniqueConstraint, and_
-from sqlalchemy.ext.hybrid import hybrid_property
+from sqlalchemy.ext.hybrid import hybrid_method, hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from agent_skills_mcp.atlas.models.inventory import FolderPrefix
 from agent_skills_mcp.atlas.tables.base import Base
 
 
@@ -14,6 +15,15 @@ class File(Base):
     path: Mapped[str] = mapped_column(unique=True)
     hash: Mapped[str] = mapped_column()
     listed: Mapped[bool] = mapped_column()
+
+    @hybrid_method
+    def is_inside(self, prefix: FolderPrefix) -> bool:
+        return self.path.startswith(prefix)
+
+    @is_inside.inplace.expression
+    @classmethod
+    def is_inside_in_sql(cls, prefix: FolderPrefix) -> ColumnElement[bool]:
+        return cls.path.startswith(prefix, autoescape=True)
 
 
 class Content(Base):

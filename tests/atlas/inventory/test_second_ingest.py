@@ -81,3 +81,21 @@ def test_a_file_that_is_gone_leaves_the_work_and_keeps_its_records(
         atlas("read_range", range="R1")
     [found] = atlas("get_entities", entities=[finished["orders"]])["result"]
     assert [file["path"] for file in found["files"]] == [str(path)]
+
+
+def test_an_ingest_leaves_the_files_of_a_folder_with_a_longer_name(atlas: Atlas, folder: Path) -> None:
+    """
+    Arrange: two ingested root folders, where the name of one starts with the name of the other.
+    Act: delete the file of the folder with the shorter name and ingest that folder again.
+    Assert: the range of the other folder still waits, and the range of the deleted file does not.
+    """
+    longer = folder.with_name(f"{folder.name}2")
+    longer.mkdir()
+    (longer / "invoices.md").write_text("Each invoice has lines.\n")
+    atlas("ingest_location", root_folder=str(folder))
+    atlas("ingest_location", root_folder=str(longer))
+    (folder / "docs" / "orders.md").unlink()
+
+    atlas("ingest_location", root_folder=str(folder))
+
+    assert atlas("list_ranges") == {"unmarked": ["R2"], "unresolved": [], "done": 0}

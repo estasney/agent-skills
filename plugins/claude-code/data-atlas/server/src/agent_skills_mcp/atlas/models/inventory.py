@@ -1,5 +1,6 @@
+import os
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NewType
 
 from pydantic import AfterValidator, Field
 
@@ -10,6 +11,13 @@ RootFolder = Annotated[
     AfterValidator(lambda path: path.expanduser().resolve(strict=True)),
     Field(description="the path of an existing folder"),
 ]
+
+FolderPrefix = NewType("FolderPrefix", str)
+
+
+def get_folder_prefix(root_folder: Path) -> FolderPrefix:
+    """The start of the path of each file below a root folder."""
+    return FolderPrefix(f"{root_folder}{os.sep}")
 
 
 class LocationIngested(ClosedModel):
