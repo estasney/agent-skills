@@ -12,7 +12,8 @@ def test_the_list_has_each_mention_without_an_entity_with_its_quotes(atlas: Atla
     atlas(
         "mark_range",
         range=range_id,
-        marks={"directives": ["text=Orders", "text=has%20-,orders", "text=SalesOrderHeader"], "complete": True},
+        directives=["text=Orders", "text=has%20-,orders", "text=SalesOrderHeader"],
+        marks_complete=True,
     )
     [created] = atlas("create_entities", entities=[{"label": "orders", "description": "what a customer buys"}])[
         "entities_created"
@@ -41,7 +42,7 @@ def test_a_mention_gets_the_entities_with_a_similar_name_as_candidates(
     (folder / "new.md").write_text("CustomerAccounts are synced nightly with Invoices.\n")
     atlas("ingest_location", root_folder=str(folder))
     (new,) = atlas("list_pending_ranges", root_folder=str(folder))["unmarked"]
-    atlas("mark_range", range=new, marks={"directives": ["text=CustomerAccounts", "text=Invoices"], "complete": True})
+    atlas("mark_range", range=new, directives=["text=CustomerAccounts", "text=Invoices"], marks_complete=True)
 
     accounts, invoices = atlas("list_unresolved_mentions", range=new)["result"]
 

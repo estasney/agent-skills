@@ -14,10 +14,10 @@ def test_a_range_takes_marks_until_a_call_says_that_they_are_complete(
     Act: mark one name with partial marks, then a second name with complete marks.
     Assert: the range waits for marks after the first call and for resolutions after the second call.
     """
-    atlas("mark_range", range=range_id, marks={"directives": ["text=SalesOrderHeader"], "complete": False})
+    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"], marks_complete=False)
     partial = atlas("list_pending_ranges", root_folder=str(folder))
 
-    atlas("mark_range", range=range_id, marks={"directives": ["text=customer_account"], "complete": True})
+    atlas("mark_range", range=range_id, directives=["text=customer_account"], marks_complete=True)
 
     assert partial == {"unmarked": [range_id], "unresolved": [], "done": 0}
     assert atlas("list_pending_ranges", root_folder=str(folder)) == {
@@ -35,9 +35,7 @@ def test_a_range_is_done_when_its_last_mention_gets_an_entity(atlas: Atlas, fold
     The second reply has no M id and the range is done.
     """
     atlas(
-        "mark_range",
-        range=range_id,
-        marks={"directives": ["text=SalesOrderHeader", "text=customer_account"], "complete": True},
+        "mark_range", range=range_id, directives=["text=SalesOrderHeader", "text=customer_account"], marks_complete=True
     )
     [header] = atlas("create_entities", entities=[{"label": "header", "description": "a table"}])["entities_created"]
 
@@ -59,10 +57,10 @@ def test_a_range_with_no_name_is_done_when_its_marks_are_complete(atlas: Atlas, 
     The last call stores no mark and the range is done.
     """
     for sent_range in (range_id, "R99"):
-        with pytest.raises(ToolError, match="`complete` must be true"):
-            atlas("mark_range", range=sent_range, marks={"directives": None, "complete": False})
+        with pytest.raises(ToolError, match="`marks_complete` must be true"):
+            atlas("mark_range", range=sent_range, directives=None, marks_complete=False)
 
-    marked = atlas("mark_range", range=range_id, marks={"directives": None, "complete": True})
+    marked = atlas("mark_range", range=range_id, directives=None, marks_complete=True)
 
     assert marked == {"marks_stored": 0}
     assert atlas("list_pending_ranges", root_folder=str(folder)) == {"unmarked": [], "unresolved": [], "done": 1}
@@ -75,7 +73,7 @@ def test_a_range_that_is_done_takes_no_mark_and_no_resolution(atlas: Atlas, fini
     Assert: each call fails with the id and the stage of the range.
     """
     with pytest.raises(ToolError) as mark:
-        atlas("mark_range", range="R1", marks={"directives": ["text=joins"], "complete": True})
+        atlas("mark_range", range="R1", directives=["text=joins"], marks_complete=True)
     with pytest.raises(ToolError) as resolve:
         atlas("resolve_mentions", range="R1", resolutions=[{"mention": "M1", "entity": finished["orders"]}])
 

@@ -86,7 +86,7 @@ def test_marks_and_resolutions_make_no_revision_of_their_own(atlas: Atlas, range
     Act: mark a name, create an entity with that name as its label, and resolve the mention to the entity.
     Assert: the database has one revision, and it wrote the entity.
     """
-    atlas("mark_range", range=range_id, marks={"directives": ["text=SalesOrderHeader"], "complete": True})
+    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"], marks_complete=True)
     [header] = atlas("create_entities", entities=[{"label": "SalesOrderHeader", "description": "a table"}])[
         "entities_created"
     ]

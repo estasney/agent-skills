@@ -28,10 +28,10 @@ def test_the_sentence_of_a_validator_is_the_whole_explanation(atlas: Atlas) -> N
     Assert: the line has the place, the sent text and the sentence that the validator raised.
     """
     with pytest.raises(ToolError) as refused:
-        atlas("mark_range", range="R1", marks={"directives": ["text=%20name"], "complete": True})
+        atlas("mark_range", range="R1", directives=["text=%20name"], marks_complete=True)
 
     assert str(refused.value) == (
-        'marks.directives[0] is "text=%20name". '
+        'directives[0] is "text=%20name". '
         "The marked text begins or ends with white space. Put that space in the prefix or the suffix"
     )
 

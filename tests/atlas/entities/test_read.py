@@ -48,7 +48,7 @@ def test_a_place_in_the_second_range_of_a_file_has_the_line_of_the_file(
     atlas("ingest_location", root_folder=str(folder))
     second = atlas("read_range", range="R2")
 
-    atlas("mark_range", range="R2", marks={"directives": ["text=journal"], "complete": True})
+    atlas("mark_range", range="R2", directives=["text=journal"], marks_complete=True)
     [journal] = atlas("create_entities", entities=[{"label": "journal", "description": "a table"}])["entities_created"]
     atlas("resolve_mentions", range="R2", resolutions=[{"mention": "M1", "entity": journal["id"]}])
     places = atlas("get_mentions", entities=[journal["id"]])["result"]
