@@ -10,7 +10,9 @@ def test_the_reply_counts_the_marks_and_two_marks_of_one_name_are_one_mention(at
     Act: mark both places.
     Assert: the reply counts two marks, and the range has one mention with both quotes.
     """
-    marked = atlas("mark_range", range=range_id, directives=["text=Orders", "text=has%20-,orders"], marks_complete=True)
+    marked = atlas(
+        "mark_range", range=range_id, marks={"directives": ["text=Orders", "text=has%20-,orders"], "complete": True}
+    )
 
     assert marked == {"marks_stored": 2}
     assert [
@@ -27,8 +29,7 @@ def test_the_quotes_of_a_mention_are_a_set(atlas: Atlas, range_id: str) -> None:
     atlas(
         "mark_range",
         range=range_id,
-        directives=["text=The%20-,customer", "text=Each%20-,customer"],
-        marks_complete=True,
+        marks={"directives": ["text=The%20-,customer", "text=Each%20-,customer"], "complete": True},
     )
 
     assert [mention["quotes"] for mention in atlas("list_unresolved_mentions", range=range_id)["result"]] == [
@@ -46,8 +47,7 @@ def test_one_directive_that_does_not_match_one_place_fails_the_whole_mark(atlas:
         atlas(
             "mark_range",
             range=range_id,
-            directives=["text=customer", "text=invoice", "text=SalesOrderHeader"],
-            marks_complete=False,
+            marks={"directives": ["text=customer", "text=invoice", "text=SalesOrderHeader"], "complete": False},
         )
 
     assert str(refused.value).splitlines() == [
@@ -63,9 +63,9 @@ def test_a_second_mark_of_one_place_changes_nothing(atlas: Atlas, range_id: str)
     Act: mark the same place again, and resolve the mention.
     Assert: the range has one mention, and its entity is mentioned in one place.
     """
-    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"], marks_complete=False)
+    atlas("mark_range", range=range_id, marks={"directives": ["text=SalesOrderHeader"], "complete": False})
 
-    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"], marks_complete=True)
+    atlas("mark_range", range=range_id, marks={"directives": ["text=SalesOrderHeader"], "complete": True})
 
     [header] = atlas("create_entities", entities=[{"label": "header", "description": "a table"}])["entities_created"]
     resolved = atlas("resolve_mentions", range=range_id, resolutions=[{"mention": "M1", "entity": header["id"]}])
@@ -82,8 +82,8 @@ def test_a_directive_of_another_form_is_refused(atlas: Atlas, range_id: str, dir
     Act: mark with a directive that is not in the form, or whose text begins with white space.
     Assert: the call fails at that directive.
     """
-    with pytest.raises(ToolError, match=r"^directives\[0\] is "):
-        atlas("mark_range", range=range_id, directives=[directive], marks_complete=False)
+    with pytest.raises(ToolError, match=r"^marks\.directives\[0\] is "):
+        atlas("mark_range", range=range_id, marks={"directives": [directive], "complete": False})
 
 
 def test_a_call_with_an_empty_list_of_directives_is_refused(atlas: Atlas, range_id: str) -> None:
@@ -92,8 +92,8 @@ def test_a_call_with_an_empty_list_of_directives_is_refused(atlas: Atlas, range_
     Act: mark with an empty list of directives.
     Assert: the call fails at the argument. A range with no name takes null.
     """
-    with pytest.raises(ToolError, match=r"^directives"):
-        atlas("mark_range", range=range_id, directives=[], marks_complete=True)
+    with pytest.raises(ToolError, match=r"^marks\.directives"):
+        atlas("mark_range", range=range_id, marks={"directives": [], "complete": True})
 
 
 def test_the_resolve_stage_takes_no_marks(atlas: Atlas, range_id: str) -> None:
@@ -102,7 +102,7 @@ def test_the_resolve_stage_takes_no_marks(atlas: Atlas, range_id: str) -> None:
     Act: mark a name.
     Assert: the call fails and names the stage.
     """
-    atlas("mark_range", range=range_id, directives=["text=customer_account"], marks_complete=True)
+    atlas("mark_range", range=range_id, marks={"directives": ["text=customer_account"], "complete": True})
 
     with pytest.raises(ToolError, match="stage resolve"):
-        atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"], marks_complete=True)
+        atlas("mark_range", range=range_id, marks={"directives": ["text=SalesOrderHeader"], "complete": True})
