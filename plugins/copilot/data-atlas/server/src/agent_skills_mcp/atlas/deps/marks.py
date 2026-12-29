@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from typing import Annotated
 
 from fastmcp.dependencies import Depends
@@ -40,41 +39,43 @@ sent_directives = CallArgument("directives")
 sent_marks_complete = CallArgument("marks_complete")
 
 
-@dataclass(frozen=True)
-class VerifiedMarks:
-    """The marks of one call, each at exactly one place of the range. `complete`: the range has all its marks."""
-
-    marks: list[Mark]
-    complete: bool
-
-
-def get_verified_marks(
-    directives: SentDirectives = sent_directives,
-    marks_complete: SentMarksComplete = sent_marks_complete,
-    known_range: Range = RangeToMarkDep,
-    session: Session = SessionDep,
-) -> VerifiedMarks:
+def get_sent_directives(
+    directives: SentDirectives = sent_directives, marks_complete: SentMarksComplete = sent_marks_complete
+) -> list[Directive]:
+    """The directives of the call. It reads no database. Null gives no directive: the range has no name."""
     match directives:
         case None if marks_complete:
-            return VerifiedMarks(marks=[], complete=True)
+            return []
         case None:
             raise ToolError("`directives` is null, so the range has no name. Then `marks_complete` must be true")
         case _:
-            range_text = session.scalars(select(Range.text).where(Range.id == known_range.id)).one()
-            found = [(directive, find_marks(range_text, known_range.start, directive)) for directive in directives]
-            not_found = [
-                f"{directive.root} is not found in the range. A directive must match exactly one place"
-                for directive, marks in found
-                if not marks
-            ]
-            ambiguous = [
-                f"{directive.root} is ambiguous. Add a prefix or a suffix so that it matches one place"
-                for directive, marks in found
-                if len(marks) > 1
-            ]
-            if refused := not_found + ambiguous:
-                raise ToolError("\n".join(refused))
-            return VerifiedMarks(marks=[mark for _, marks in found for mark in marks], complete=marks_complete)
+            return directives
 
 
-VerifiedMarksDep = Depends(get_verified_marks)
+SentDirectivesDep = Depends(get_sent_directives)
+
+
+def parse_marks(
+    directives: list[Directive] = SentDirectivesDep,
+    known_range: Range = RangeToMarkDep,
+    session: Session = SessionDep,
+) -> list[Mark]:
+    """The mark of each directive. Each directive matches exactly one place of the range."""
+    range_text = session.scalars(select(Range.text).where(Range.id == known_range.id)).one()
+    found = [(directive, find_marks(range_text, known_range.start, directive)) for directive in directives]
+    not_found = [
+        f"{directive.root} is not found in the range. A directive must match exactly one place"
+        for directive, marks in found
+        if not marks
+    ]
+    ambiguous = [
+        f"{directive.root} is ambiguous. Add a prefix or a suffix so that it matches one place"
+        for directive, marks in found
+        if len(marks) > 1
+    ]
+    if not_found or ambiguous:
+        raise ToolError("\n".join(not_found + ambiguous))
+    return [mark for _, marks in found for mark in marks]
+
+
+RangeMarksDep = Depends(parse_marks)

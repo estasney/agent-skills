@@ -51,11 +51,14 @@ def test_a_range_is_done_when_its_last_mention_gets_an_entity(atlas: Atlas, fold
 def test_a_range_with_no_name_is_done_when_its_marks_are_complete(atlas: Atlas, folder: Path, range_id: str) -> None:
     """
     Arrange: a range at the mark stage.
-    Act: send null for the directives with partial marks, then with complete marks.
-    Assert: the first call fails. The second call stores no mark and the range is done.
+    Act: send null for the directives with partial marks, for this range and for an id of no range.
+    Then send null with complete marks.
+    Assert: both calls with partial marks fail at the arguments, before the server reads the range.
+    The last call stores no mark and the range is done.
     """
-    with pytest.raises(ToolError, match="`marks_complete` must be true"):
-        atlas("mark_range", range=range_id, directives=None, marks_complete=False)
+    for sent_range in (range_id, "R99"):
+        with pytest.raises(ToolError, match="`marks_complete` must be true"):
+            atlas("mark_range", range=sent_range, directives=None, marks_complete=False)
 
     marked = atlas("mark_range", range=range_id, directives=None, marks_complete=True)
 

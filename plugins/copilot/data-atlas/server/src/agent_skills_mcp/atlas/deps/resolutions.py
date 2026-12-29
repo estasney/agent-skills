@@ -59,7 +59,7 @@ MentionsOfDoneRangesDep = Depends(get_mentions_of_done_ranges)
 EntitiesOfResolutionsDep = Depends(get_entities_of_resolutions)
 
 
-def get_resolutions_of_range(
+def get_verified_resolutions(
     mentions: list[MentionIdOfRange] = MentionsOfRangeDep,
     entities: list[KnownEntityId] = EntitiesOfResolutionsDep,
 ) -> list[VerifiedResolution]:
@@ -73,5 +73,5 @@ def get_resolutions_of_done_ranges(
     return [VerifiedResolution(mention, entity) for mention, entity in zip(mentions, entities, strict=True)]
 
 
-RangeResolutionsDep = Depends(get_resolutions_of_range)
+RangeResolutionsDep = Depends(get_verified_resolutions)
 DoneRangeResolutionsDep = Depends(get_resolutions_of_done_ranges)

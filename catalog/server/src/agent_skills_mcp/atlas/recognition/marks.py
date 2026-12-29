@@ -5,10 +5,10 @@ from dataclasses import asdict, dataclass
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.models.ids import RangeId
 from agent_skills_mcp.atlas.names import NormalizedName, normalize_name
 from agent_skills_mcp.atlas.recognition.directives import Directive
 from agent_skills_mcp.atlas.tables.base import range_id_column
+from agent_skills_mcp.atlas.tables.ranges import Range
 
 
 @dataclass(frozen=True)
@@ -36,12 +36,12 @@ def find_marks(range_text: str, range_start: int, directive: Directive) -> list[
     ]
 
 
-def store_marks(session: Session, range_id: RangeId, marks: Sequence[Mark]) -> None:
+def store_marks(session: Session, known_range: Range, verified_marks: Sequence[Mark]) -> None:
     """
     Store each mark as a quote of the mention of its name.
     All marks of one name in a range are one mention. A mark that the range already has changes nothing.
     """
-    rows = [{"range_id": range_id, **asdict(mark)} for mark in marks]
+    rows = [{"range_id": known_range.id, **asdict(mark)} for mark in verified_marks]
     of_range = bindparam("range_id", type_=range_id_column)
     # SQLAlchemy refuses an empty list of rows.
     if rows:
