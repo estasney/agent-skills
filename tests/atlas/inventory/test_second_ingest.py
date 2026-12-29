@@ -17,7 +17,7 @@ def test_a_second_ingest_of_an_unchanged_folder_changes_nothing(atlas: Atlas, fo
     second = atlas("ingest_location", root_folder=str(folder))
 
     assert second == {"files": 1, "new_ranges": 0}
-    assert atlas("list_ranges") == {"unmarked": ["R1"], "unresolved": [], "done": 0}
+    assert atlas("list_pending_ranges", root_folder=str(folder)) == {"unmarked": ["R1"], "unresolved": [], "done": 0}
 
 
 def test_a_changed_file_gets_new_ranges_and_keeps_its_mentions(
@@ -34,7 +34,7 @@ def test_a_changed_file_gets_new_ranges_and_keeps_its_mentions(
 
     atlas("ingest_location", root_folder=str(folder))
 
-    assert atlas("list_ranges") == {"unmarked": ["R2"], "unresolved": [], "done": 0}
+    assert atlas("list_pending_ranges", root_folder=str(folder)) == {"unmarked": ["R2"], "unresolved": [], "done": 0}
     assert atlas("read_range", range="R2")["text"] == "A new text about invoices.\n"
     assert atlas("get_mentions", entities=[finished["orders"]])["result"] == [
         {"entity": finished["orders"], "mention": "M4", "file": str(path), "line": 3, "quote": "orders"}
@@ -56,7 +56,7 @@ def test_a_file_back_at_an_earlier_content_gets_no_new_ranges(
 
     atlas("ingest_location", root_folder=str(folder))
 
-    assert atlas("list_ranges") == {"unmarked": [], "unresolved": [], "done": 1}
+    assert atlas("list_pending_ranges", root_folder=str(folder)) == {"unmarked": [], "unresolved": [], "done": 1}
     assert atlas("read_range", range="R1")["text"] == TEXT
     with pytest.raises(ToolError, match="R2 is not a range"):
         atlas("read_range", range="R2")
@@ -76,7 +76,7 @@ def test_a_file_that_is_gone_leaves_the_work_and_keeps_its_records(
 
     atlas("ingest_location", root_folder=str(folder))
 
-    assert atlas("list_ranges") == {"unmarked": [], "unresolved": [], "done": 0}
+    assert atlas("list_pending_ranges", root_folder=str(folder)) == {"unmarked": [], "unresolved": [], "done": 0}
     with pytest.raises(ToolError, match="R1 is not a range"):
         atlas("read_range", range="R1")
     [found] = atlas("get_entities", entities=[finished["orders"]])["result"]
@@ -98,4 +98,5 @@ def test_an_ingest_leaves_the_files_of_a_folder_with_a_longer_name(atlas: Atlas,
 
     atlas("ingest_location", root_folder=str(folder))
 
-    assert atlas("list_ranges") == {"unmarked": ["R2"], "unresolved": [], "done": 0}
+    assert atlas("list_pending_ranges", root_folder=str(longer)) == {"unmarked": ["R2"], "unresolved": [], "done": 0}
+    assert atlas("list_pending_ranges", root_folder=str(folder)) == {"unmarked": [], "unresolved": [], "done": 0}

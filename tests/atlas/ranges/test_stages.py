@@ -1,53 +1,78 @@
+from pathlib import Path
+
 import pytest
 from fastmcp.exceptions import ToolError
 
 from tests.atlas.conftest import Atlas
 
 
-def test_a_commit_fails_when_a_mention_has_no_resolution(atlas: Atlas, range_id: str) -> None:
+def test_a_range_takes_marks_until_a_call_says_that_they_are_complete(
+    atlas: Atlas, folder: Path, range_id: str
+) -> None:
     """
-    Arrange: a range at the resolve stage with three mentions, one of them resolved.
-    Act: commit.
-    Assert: the call fails, the error names the two unresolved mentions, and the range stays at the resolve stage.
+    Arrange: a range at the mark stage.
+    Act: mark one name with partial marks, then a second name with complete marks.
+    Assert: the range waits for marks after the first call and for resolutions after the second call.
     """
-    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader", "text=customer_account", "text=joins"])
-    atlas("commit", range=range_id)
-    create = {"kind": "create", "mention": "M1", "label": "header", "description": "a table"}
-    resolved = atlas("resolve", range=range_id, resolutions=[create])
+    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"], marks_complete=False)
+    partial = atlas("list_pending_ranges", root_folder=str(folder))
 
-    with pytest.raises(ToolError) as refused:
-        atlas("commit", range=range_id)
+    atlas("mark_range", range=range_id, directives=["text=customer_account"], marks_complete=True)
 
-    assert resolved["unresolved"] == ["M2", "M3"]
-    assert str(refused.value) == f"{range_id} has no resolution for M2, M3. It stays at stage resolve"
-    assert atlas("list_ranges") == {"unmarked": [], "unresolved": [range_id], "done": 0}
+    assert partial == {"unmarked": [range_id], "unresolved": [], "done": 0}
+    assert atlas("list_pending_ranges", root_folder=str(folder)) == {
+        "unmarked": [],
+        "unresolved": [range_id],
+        "done": 0,
+    }
 
 
-def test_a_commit_closes_each_stage_when_every_mention_has_a_resolution(atlas: Atlas, range_id: str) -> None:
+def test_a_range_is_done_when_its_last_mention_gets_an_entity(atlas: Atlas, folder: Path, range_id: str) -> None:
     """
-    Arrange: a range at the mark stage with one marked name.
-    Act: commit, resolve the mention, and commit again.
-    Assert: the first reply has the resolve stage and the second reply has the done stage.
+    Arrange: a range at the resolve stage with two mentions, and one entity.
+    Act: resolve one mention, then the other.
+    Assert: the first reply has the M id that is still unresolved and the range stays at the resolve stage.
+    The second reply has no M id and the range is done.
     """
-    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"])
+    atlas(
+        "mark_range", range=range_id, directives=["text=SalesOrderHeader", "text=customer_account"], marks_complete=True
+    )
+    [header] = atlas("create_entities", entities=[{"label": "header", "description": "a table"}])["entities_created"]
 
-    marked = atlas("commit", range=range_id)
-    create = {"kind": "create", "mention": "M1", "label": "header", "description": "a table"}
-    atlas("resolve", range=range_id, resolutions=[create])
-    resolved = atlas("commit", range=range_id)
+    first = atlas("resolve_mentions", range=range_id, resolutions=[{"mention": "M1", "entity": header["id"]}])
+    between = atlas("list_pending_ranges", root_folder=str(folder))
+    second = atlas("resolve_mentions", range=range_id, resolutions=[{"mention": "M2", "entity": header["id"]}])
 
-    assert marked == {"range": range_id, "stage": "resolve"}
-    assert resolved == {"range": range_id, "stage": "done"}
+    assert (first, between) == ({"unresolved_mentions": ["M2"]}, {"unmarked": [], "unresolved": [range_id], "done": 0})
+    assert second == {"unresolved_mentions": []}
+    assert atlas("list_pending_ranges", root_folder=str(folder)) == {"unmarked": [], "unresolved": [], "done": 1}
 
 
-def test_a_finished_range_is_done(atlas: Atlas, finished: dict[str, str]) -> None:
+def test_a_range_with_no_name_is_done_when_its_marks_are_complete(atlas: Atlas, folder: Path, range_id: str) -> None:
     """
-    Arrange: a range with every mention resolved and both stages committed.
-    Act: list the ranges and commit the range again.
-    Assert: the range is done, no range has work, and the commit is refused with the id and the stage of the range.
+    Arrange: a range at the mark stage.
+    Act: send null for the directives with partial marks, then with complete marks.
+    Assert: the first call fails. The second call stores no mark and the range is done.
     """
-    assert atlas("list_ranges") == {"unmarked": [], "unresolved": [], "done": 1}
-    with pytest.raises(ToolError) as refused:
-        atlas("commit", range="R1")
+    with pytest.raises(ToolError, match="`marks_complete` must be true"):
+        atlas("mark_range", range=range_id, directives=None, marks_complete=False)
 
-    assert str(refused.value) == "R1 is at stage done. It has no stage to close"
+    marked = atlas("mark_range", range=range_id, directives=None, marks_complete=True)
+
+    assert marked == {"marks_stored": 0}
+    assert atlas("list_pending_ranges", root_folder=str(folder)) == {"unmarked": [], "unresolved": [], "done": 1}
+
+
+def test_a_range_that_is_done_takes_no_mark_and_no_resolution(atlas: Atlas, finished: dict[str, str]) -> None:
+    """
+    Arrange: a range that is done.
+    Act: mark a name, then resolve a mention.
+    Assert: each call fails with the id and the stage of the range.
+    """
+    with pytest.raises(ToolError) as mark:
+        atlas("mark_range", range="R1", directives=["text=joins"], marks_complete=True)
+    with pytest.raises(ToolError) as resolve:
+        atlas("resolve_mentions", range="R1", resolutions=[{"mention": "M1", "entity": finished["orders"]}])
+
+    assert str(mark.value) == "R1 is at stage done. It takes marks at stage mark only"
+    assert str(resolve.value) == "R1 is at stage done. It takes resolutions at stage resolve only"

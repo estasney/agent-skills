@@ -1,3 +1,4 @@
+import json
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -19,6 +20,11 @@ def split_trigrams(name: NormalizedName) -> set[str]:
         for padded in [f"  {word} "]
         for at in range(len(padded) - 2)
     }
+
+
+def split_trigrams_as_json(name: NormalizedName) -> str:
+    """The trigrams of a normalized name as a JSON array. The triggers of the database call it for each new name."""
+    return json.dumps(sorted(split_trigrams(name)))
 
 
 @dataclass(frozen=True)

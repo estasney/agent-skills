@@ -1,4 +1,3 @@
-from collections.abc import Iterable
 from datetime import datetime
 
 import pytest
@@ -6,10 +5,10 @@ from fastmcp.exceptions import ToolError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.entities import edit
+from agent_skills_mcp.atlas.models.ids import EntityId
 from agent_skills_mcp.atlas.tables.base import Base
-from agent_skills_mcp.atlas.tables.entities import Entity
 from agent_skills_mcp.atlas.tables.history import Revision
+from agent_skills_mcp.atlas.tools import edits as entity_tools
 from tests.atlas.conftest import Atlas
 
 
@@ -61,13 +60,13 @@ def test_a_call_that_fails_after_a_change_leaves_no_revision_and_no_history(
     Assert: the call fails. The last revision is still the one of the description, and the history has no new row.
     """
 
-    def fail(session: Session, entities: Iterable[Entity]) -> None:
-        raise RuntimeError("no index")
+    def fail(session: Session, entity_id: EntityId) -> None:
+        raise RuntimeError("no read")
 
     atlas("edit_entity", entity=finished["orders"], change={"kind": "describe", "description": "what a customer buys"})
-    monkeypatch.setattr(edit, "index_names", fail)
+    monkeypatch.setattr(entity_tools, "read_found_entity", fail)
 
-    with pytest.raises(ToolError, match="no index"):
+    with pytest.raises(ToolError, match="no read"):
         atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "sales order"})
 
     entity, earlier = Base.metadata.tables["entity"], Base.metadata.tables["entity_history"]
@@ -81,17 +80,17 @@ def test_a_call_that_fails_after_a_change_leaves_no_revision_and_no_history(
     ]
 
 
-def test_a_mark_and_a_commit_of_a_stage_make_no_revision(atlas: Atlas, range_id: str, session: Session) -> None:
+def test_marks_and_resolutions_make_no_revision_of_their_own(atlas: Atlas, range_id: str, session: Session) -> None:
     """
     Arrange: an ingested folder with one range at the mark stage.
-    Act: mark a name, commit the mark stage, create an entity for the name, and commit the resolve stage.
+    Act: mark a name, create an entity with that name as its label, and resolve the mention to the entity.
     Assert: the database has one revision, and it wrote the entity.
     """
-    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"])
-    atlas("commit", range=range_id)
-    create = {"kind": "create", "mention": "M1", "label": "header", "description": "a table"}
-    atlas("resolve", range=range_id, resolutions=[create])
-    atlas("commit", range=range_id)
+    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"], marks_complete=True)
+    [header] = atlas("create_entities", entities=[{"label": "SalesOrderHeader", "description": "a table"}])[
+        "entities_created"
+    ]
+    atlas("resolve_mentions", range=range_id, resolutions=[{"mention": "M1", "entity": header["id"]}])
 
     entity = Base.metadata.tables["entity"]
     assert session.scalars(select(Revision.id)).all() == [1]

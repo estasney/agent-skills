@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from sqlalchemy import Integer, Select, String, column, func, select, values
 from sqlalchemy.orm import Session
 
+from agent_skills_mcp.atlas.models.ids import EntityId
 from agent_skills_mcp.atlas.names import NormalizedName, split_trigrams
-from agent_skills_mcp.atlas.search.index import select_names
+from agent_skills_mcp.atlas.search.names import select_names
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.entities import Entity
 from agent_skills_mcp.atlas.tables.names import Trigram, TrigramCount
@@ -13,14 +14,18 @@ from agent_skills_mcp.atlas.tables.names import Trigram, TrigramCount
 
 @dataclass(frozen=True)
 class SimilarEntity:
-    """An entity with a name like a sought normalized name. `key` is the sought name."""
+    """An entity with a name like a sought normalized name. `key` is the sought name. `name` is the name alike."""
 
-    key: str
-    entity: Entity
+    key: NormalizedName
+    id: EntityId
+    label: str
+    description: str
     name: str
 
 
-def select_similar_entities(keys: Collection[NormalizedName], share: float, limit: int) -> Select[str, Entity, str]:
+def select_similar_entities(
+    keys: Collection[NormalizedName], share: float, limit: int
+) -> Select[NormalizedName, EntityId, str, str, str]:
     """
     For each normalized name: the name, each entity with a name like it, and that name of the entity.
     A name is like a normalized name when it has at least `share` of the trigrams of that one.
@@ -56,7 +61,7 @@ def select_similar_entities(keys: Collection[NormalizedName], share: float, limi
         .cte("closest")
     )
     return (
-        select(closest.c.key, Entity, closest.c.text)
+        select(closest.c.key, Entity.id, Entity.label, Entity.description, closest.c.text)
         .join(Entity, Entity.id == closest.c.entity_id)
         .where(closest.c.place <= limit)
         .order_by(closest.c.key, closest.c.place)

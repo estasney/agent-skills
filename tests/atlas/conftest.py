@@ -74,7 +74,7 @@ def folder(tmp_path: Path) -> Path:
 def range_id(atlas: Atlas, folder: Path) -> str:
     """The R id of the one range of the folder, at the mark stage."""
     atlas("ingest_location", root_folder=str(folder))
-    (only,) = atlas("list_ranges")["unmarked"]
+    (only,) = atlas("list_pending_ranges", root_folder=str(folder))["unmarked"]
     return str(only)
 
 
@@ -82,18 +82,19 @@ def range_id(atlas: Atlas, folder: Path) -> str:
 def finished(atlas: Atlas, range_id: str) -> dict[str, str]:
     """The Q id of each name of the one range, which is done. Every name is an entity of its own."""
     names = ["customer_account", "SalesOrderHeader", "customer%20account", "has%20-,orders"]
-    marked = atlas("mark_range", range=range_id, directives=[f"text={name}" for name in names])
-    atlas("commit", range=range_id)
-    resolutions = [
-        {
-            "kind": "create",
-            "mention": mention["id"],
-            "label": mention["quotes"][0],
-            "description": f"the {mention['quotes'][0]} of the shop",
-        }
-        for mention in marked["mentions"]
-    ]
-    resolved = atlas("resolve", range=range_id, resolutions=resolutions)
-    atlas("commit", range=range_id)
-    entities = {str(each["mention"]): str(each["entity"]) for each in resolved["resolved"]}
-    return {str(mention["quotes"][0]): entities[str(mention["id"])] for mention in marked["mentions"]}
+    atlas("mark_range", range=range_id, directives=[f"text={name}" for name in names], marks_complete=True)
+    mentions = atlas("list_unresolved_mentions", range=range_id)["result"]
+    labels = [str(mention["quotes"][0]) for mention in mentions]
+    created = atlas(
+        "create_entities",
+        entities=[{"label": label, "description": f"the {label} of the shop"} for label in labels],
+    )["entities_created"]
+    atlas(
+        "resolve_mentions",
+        range=range_id,
+        resolutions=[
+            {"mention": mention["id"], "entity": entity["id"]}
+            for mention, entity in zip(mentions, created, strict=True)
+        ],
+    )
+    return {str(entity["label"]): str(entity["id"]) for entity in created}

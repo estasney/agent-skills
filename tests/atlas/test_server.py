@@ -15,7 +15,7 @@ def test_the_atlas_group_serves_the_tools_with_their_prefix(data_dir: Path) -> N
     """
     Arrange: server settings that turn on the atlas group only.
     Act: list the tools.
-    Assert: the server has the 12 Data Atlas tools and the two settings tools.
+    Assert: the server has the 13 Data Atlas tools and the two settings tools.
     """
 
     async def list_names() -> list[str]:
@@ -24,17 +24,18 @@ def test_the_atlas_group_serves_the_tools_with_their_prefix(data_dir: Path) -> N
             return sorted(tool.name for tool in await client.list_tools())
 
     assert run(list_names()) == [
-        "atlas_commit",
+        "atlas_create_entities",
         "atlas_edit_entity",
         "atlas_get_entities",
         "atlas_get_mentions",
         "atlas_ingest_location",
-        "atlas_list_ranges",
+        "atlas_list_pending_ranges",
+        "atlas_list_unresolved_mentions",
         "atlas_mark_range",
         "atlas_merge_entities",
         "atlas_read_range",
-        "atlas_resolve",
-        "atlas_revise",
+        "atlas_resolve_mentions",
+        "atlas_revise_resolutions",
         "atlas_search_entities",
         "get_settings",
         "update_settings",
@@ -65,4 +66,4 @@ def test_a_database_of_an_unknown_version_stops_the_server(data_dir: Path, atlas
         database.execute("INSERT INTO alembic_version VALUES ('e816790ad858')")
 
     with pytest.raises(Exception, match="e816790ad858"):
-        atlas("list_ranges")
+        atlas("list_pending_ranges", root_folder=str(data_dir))

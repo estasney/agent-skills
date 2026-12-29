@@ -32,7 +32,7 @@ def test_the_ranges_of_a_file_in_order_are_its_whole_text(
     folder.mkdir()
     (folder / "notes.md").write_bytes(text.encode())
     atlas("ingest_location", root_folder=str(folder))
-    listed = sorted((str(each) for each in atlas("list_ranges")["unmarked"]), key=lambda each: int(each[1:]))
+    listed = atlas("list_pending_ranges", root_folder=str(folder))["unmarked"]
 
     read = [atlas("read_range", range=each) for each in listed]
 

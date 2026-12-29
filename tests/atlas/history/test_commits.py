@@ -50,12 +50,12 @@ def test_a_commit_that_changed_nothing_passes_after_another_call_wrote(
 def test_a_commit_that_leaves_a_revision_open_is_refused(data_dir: Path, finished: dict[str, str]) -> None:
     """
     Arrange: a connection of another program, which checks foreign keys and does not close a revision.
-    Act: change a label and commit.
+    Act: change a description and commit.
     Assert: the database refuses the commit.
     """
     database = sqlite3.connect(data_dir / "data-atlas.sqlite3")
     database.execute("PRAGMA foreign_keys=ON")
-    database.execute("UPDATE entity SET label = 'sales order' WHERE label = 'orders'")
+    database.execute("UPDATE entity SET description = 'what a customer buys' WHERE label = 'orders'")
 
     with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"):
         database.commit()

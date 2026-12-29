@@ -9,11 +9,11 @@ from tests.atlas.conftest import TEXT, Atlas
 def test_a_read_gives_the_text_of_a_range(atlas: Atlas, folder: Path) -> None:
     """
     Arrange: an ingested folder with one text file.
-    Act: list the ranges and read the one that waits for marks.
+    Act: list the pending ranges and read the one that waits for marks.
     Assert: the reply has the R id, the mark stage, the path, the first line and the text.
     """
     atlas("ingest_location", root_folder=str(folder))
-    listed = atlas("list_ranges")
+    listed = atlas("list_pending_ranges", root_folder=str(folder))
 
     read = atlas("read_range", range="R1")
 
@@ -24,7 +24,6 @@ def test_a_read_gives_the_text_of_a_range(atlas: Atlas, folder: Path) -> None:
         "path": str(folder / "docs" / "orders.md"),
         "line": 1,
         "text": TEXT,
-        "mentions": [],
     }
 
 
@@ -38,16 +37,20 @@ def test_an_unknown_range_fails(atlas: Atlas, range_id: str) -> None:
         atlas("read_range", range="R99")
 
 
-def test_a_read_at_the_resolve_stage_gives_the_unresolved_mentions(atlas: Atlas, range_id: str) -> None:
+def test_the_list_has_only_the_ranges_below_the_root_folder(atlas: Atlas, folder: Path, tmp_path: Path) -> None:
     """
-    Arrange: a range at the resolve stage with one marked name.
-    Act: read the range.
-    Assert: the reply has the resolve stage and the unresolved mention.
+    Arrange: two ingested folders. The name of the second one starts with the name of the first one.
+    Act: list the pending ranges of each folder, and of the folder `docs` inside the first one.
+    Assert: each list has only the ranges of the files below its folder.
     """
-    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"])
-    atlas("commit", range=range_id)
+    other = tmp_path / f"{folder.name}-more"
+    other.mkdir()
+    (other / "notes.md").write_text("Notes about invoices.\n")
+    atlas("ingest_location", root_folder=str(folder))
+    atlas("ingest_location", root_folder=str(other))
 
-    read = atlas("read_range", range=range_id)
+    listed = [
+        atlas("list_pending_ranges", root_folder=str(each))["unmarked"] for each in (folder, other, folder / "docs")
+    ]
 
-    assert read["stage"] == "resolve"
-    assert [mention["quotes"] for mention in read["mentions"]] == [["SalesOrderHeader"]]
+    assert listed == [["R1"], ["R2"], ["R1"]]

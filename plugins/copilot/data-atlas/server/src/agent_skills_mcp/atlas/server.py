@@ -5,17 +5,17 @@ from fastmcp.server.lifespan import lifespan
 
 from agent_skills_mcp.atlas.argument_errors.middleware import RewritePydanticErrors
 from agent_skills_mcp.atlas.sessions import get_sessionmaker
+from agent_skills_mcp.atlas.tools.edits import edit_entity, merge_entities
 from agent_skills_mcp.atlas.tools.entities import (
-    edit_entity,
+    create_entities,
     get_entities,
     get_mentions,
-    merge_entities,
     search_entities,
 )
 from agent_skills_mcp.atlas.tools.inventory import ingest_location
 from agent_skills_mcp.atlas.tools.marks import mark_range
-from agent_skills_mcp.atlas.tools.ranges import commit, list_ranges, read_range
-from agent_skills_mcp.atlas.tools.resolutions import resolve, revise
+from agent_skills_mcp.atlas.tools.ranges import list_pending_ranges, read_range
+from agent_skills_mcp.atlas.tools.resolutions import list_unresolved_mentions, resolve_mentions, revise_resolutions
 
 
 def build_atlas_server() -> FastMCP:
@@ -28,12 +28,13 @@ def build_atlas_server() -> FastMCP:
     mcp = FastMCP("data-atlas", lifespan=run)
     for tool in (
         ingest_location,
-        list_ranges,
+        list_pending_ranges,
         read_range,
         mark_range,
-        commit,
-        resolve,
-        revise,
+        list_unresolved_mentions,
+        create_entities,
+        resolve_mentions,
+        revise_resolutions,
         search_entities,
         get_entities,
         get_mentions,

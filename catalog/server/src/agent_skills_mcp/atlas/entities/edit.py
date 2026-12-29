@@ -1,71 +1,80 @@
-from collections.abc import Sequence
+from dataclasses import asdict, dataclass
 from typing import assert_never
 
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, insert, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.models.entities import (
-    AddAliasesChange,
-    Change,
-    DescribeChange,
-    FoundEntity,
-    LinkFilesChange,
-    RelabelChange,
-    UnlinkFilesChange,
-)
-from agent_skills_mcp.atlas.search.index import index_names
+from agent_skills_mcp.atlas.models.ids import EntityId
+from agent_skills_mcp.atlas.names import NormalizedName
 from agent_skills_mcp.atlas.tables.entities import Entity, FileLink
-from agent_skills_mcp.atlas.tables.files import File
+from agent_skills_mcp.atlas.tables.names import Alias
 
 
-def change_entity(session: Session, edited: Entity, change: Change) -> FoundEntity:
+@dataclass(frozen=True)
+class Relabel:
+    """A new label. No other entity has it with the description of this entity."""
+
+    label: str
+    key: NormalizedName
+
+
+@dataclass(frozen=True)
+class Describe:
+    """A new description. No other entity has it with the label of this entity."""
+
+    description: str
+    description_key: NormalizedName
+
+
+@dataclass(frozen=True)
+class NewAlias:
+    text: str
+    key: NormalizedName
+
+
+@dataclass(frozen=True)
+class AddAliases:
+    """Names that are not the label of the entity."""
+
+    aliases: list[NewAlias]
+
+
+@dataclass(frozen=True)
+class LinkFiles:
+    """Files of the inventory that no entity has."""
+
+    file_ids: list[int]
+
+
+@dataclass(frozen=True)
+class UnlinkFiles:
+    """Files that the entity has."""
+
+    file_ids: list[int]
+
+
+type VerifiedChange = Relabel | Describe | AddAliases | LinkFiles | UnlinkFiles
+
+
+def store_change(session: Session, entity_id: EntityId, change: VerifiedChange) -> None:
+    """
+    Write one change of an entity.
+    The triggers of the database make the earlier label an alias and index each new name.
+    """
     match change:
-        case AddAliasesChange(aliases=aliases):
-            for alias in aliases:
-                edited.add_alias(alias)
-        case RelabelChange(label=label):
-            edited.relabel(label)
-        case DescribeChange(description=description):
-            edited.describe(description)
-        case LinkFilesChange(files=paths):
-            link_files(session, edited, paths)
-        case UnlinkFilesChange(files=paths):
-            unlink_files(edited, paths)
+        case Relabel() | Describe():
+            session.execute(update(Entity).where(Entity.id == entity_id).values(asdict(change)))
+        case AddAliases(aliases=[]) | LinkFiles(file_ids=[]):
+            pass  # The entity has each of them already. SQLAlchemy refuses an empty list of rows.
+        case AddAliases(aliases=aliases):
+            session.execute(
+                sqlite_insert(Alias).on_conflict_do_nothing(),
+                [{"entity_id": entity_id, **asdict(alias)} for alias in aliases],
+            )
+        case LinkFiles(file_ids=file_ids):
+            session.execute(insert(FileLink), [{"entity_id": entity_id, "file_id": file_id} for file_id in file_ids])
+        case UnlinkFiles(file_ids=file_ids):
+            session.execute(delete(FileLink).where(FileLink.file_id.in_(file_ids)))
         case _ as never:
             assert_never(never)
-    try:
-        session.flush()
-    except IntegrityError as two_alike:
-        raise ValueError("Another entity has this label and this description") from two_alike
-    index_names(session, [edited])
-    return FoundEntity.model_validate(edited, from_attributes=True)
-
-
-def link_files(session: Session, entity: Entity, paths: Sequence[str]) -> None:
-    found = {file.path: file for file in session.scalars(select(File).where(File.path.in_(paths)))}
-    links = session.scalars(select(FileLink).where(FileLink.file_id.in_([file.id for file in found.values()])))
-    owners = {link.file.path: link.entity_id for link in links}
-    refused: list[str] = []
-    for path in paths:
-        match found.get(path), owners.get(path):
-            case None, _:
-                refused.append(f"{path} is not a file in the inventory")
-            case File() as free, None:
-                entity.file_links.append(FileLink(file=free))
-            case File(), entity.id:
-                pass
-            case File(), owner:
-                refused.append(f"{path} is linked to {owner}. Unlink it there first")
-            case _ as never:
-                assert_never(never)
-    if refused:
-        raise ValueError(". ".join(refused))
-
-
-def unlink_files(entity: Entity, paths: Sequence[str]) -> None:
-    linked = {link.file.path: link for link in entity.file_links}
-    if missing := [path for path in paths if path not in linked]:
-        raise ValueError(f"{', '.join(missing)} is not linked to this entity")
-    for path in paths:
-        entity.file_links.remove(linked[path])

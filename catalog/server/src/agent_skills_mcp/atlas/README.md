@@ -6,7 +6,7 @@ Data Atlas reads your files and stores what they name. Give an agent a folder. I
 
 1. An ingest adds the files below a root folder to the inventory. It stores the whole text of each text file and cuts it into ranges.
 2. An agent reads each range and marks the names that it finds in the text.
-3. The agent matches each marked name to an entity. It creates an entity when none fits.
+3. The agent says which entity each marked name means. It creates the entity when Data Atlas does not have it.
 4. Search and lookup answer from what was recorded.
 
 Steps 2 and 3 are entity recognition and resolution. Recognition is step 2. Resolution is step 3.
@@ -34,15 +34,21 @@ A range is a part of the text of one content of a file. The database stores the 
 
 A range ends at its last line end within the size limit. A line longer than the limit is cut at the limit.
 
-A range has three stages: `mark`, `resolve` and `done`. The `mark` stage is entity recognition. The `resolve` stage is entity resolution. `atlas_commit` closes the current stage of a range. A commit at the `resolve` stage fails when a mention has no resolution, and the error names each such mention. A commit of a range that is done fails. The server does not hand ranges to agents. `atlas_list_ranges` gives the ranges with work, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its resolutions.
+A range has three stages: `mark`, `resolve` and `done`. The `mark` stage is entity recognition. The `resolve` stage is entity resolution. The server does not hand ranges to agents. `atlas_list_pending_ranges` gives the ranges below a root folder that are not done, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its resolutions.
 
-An agent marks each place where the text has a name. It sends each mark as a Text Directive in the form `text=[prefix-,]start[,end][,-suffix]`. It sends all the Text Directives of a range in one call. A directive must match exactly one place in the range. One directive that does not fails the whole call: the server stores no mark of that call, and the error names each such directive. All marks of one name in a range are one mention, and one resolution covers the mention. A mention has an M id. The quotes of a mention are the exact texts of its marks. They are a set: each exact text is there one time, and their order means nothing.
+An agent marks each place where the text has a name with `atlas_mark_range`. It sends each mark as a Text Directive in the form `text=[prefix-,]start[,end][,-suffix]`. A directive must match exactly one place in the range. One directive that does not fails the whole call: the server stores no mark of that call, and the error names each such directive. The reply has the number of marks that the call stored.
+
+Each call says in `marks_complete` whether the range has all its marks. A call with `marks_complete` false leaves the range at the `mark` stage, so a later call can bring more marks. A call with `marks_complete` true moves the range to the `resolve` stage. A range with no name gets null for the directives, and `marks_complete` is then true.
+
+All marks of one name in a range are one mention, and one resolution covers the mention. A mention has an M id. The quotes of a mention are the exact texts of its marks. They are a set: each exact text is there one time. `atlas_list_unresolved_mentions` gives the mentions of a range that have no entity yet. Each one has its quotes and its candidates, which are the entities with a name like the name of the mention.
+
+A resolution is a mention and the entity that it means. `atlas_resolve_mentions` stores the resolutions of a range at the `resolve` stage. One mention or one entity that the database does not have fails the whole call. The reply lists the mentions of the range that are still unresolved. A range at the `resolve` stage with no unresolved mention is done. So the last resolution of a range finishes it, and a range with no mention is done when its marks are complete. `atlas_revise_resolutions` changes the entity of mentions of ranges that are done.
 
 ## Entities
 
-An entity has a label, a description and aliases. A resolution of a mention has a `kind`. A `match` names an entity that exists, and a `create` makes an entity with a label and a description. Each quote that an agent matches to an entity becomes an alias.
+An entity has a label, a description and aliases. `atlas_create_entities` creates entities, and the reply has the Q id of each one. A resolution names an entity that exists, as a statement in Wikidata names an item that exists. Each exact text of a mention becomes an alias of the entity that the mention gets.
 
-No two entities have the same label and the same description. Case and extra white space do not count. A create with the label and the description of an entity fails the whole call, and the error names that entity. Two creates in one call with the same label and description fail the whole call too.
+No two entities have the same label and the same description. Case and extra white space do not count. A new entity with the label and the description of an entity fails the whole call, and the error names that entity. Two new entities in one call with the same label and description fail the whole call too.
 
 A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the mentions of the others. Their labels and their aliases become its aliases. Each other id redirects to the kept entity. `atlas_get_entities` answers a merged id with the kept entity, as a Wikidata redirect does. That result names the merged id in `redirected_from`.
 
@@ -63,11 +69,25 @@ The tables are of two kinds.
 - A knowledge table records what is known about an entity. These are the tables of the entities, the aliases and the links of files to entities. Each one has history.
 - An ingestion table records how the text was read and worked. These are the tables of the files, the contents, the ranges, the mentions and the quotes. They record work, so they have no history. A revised resolution does not keep the earlier resolution.
 
-A revision is one tool call that changed a knowledge table, as one commit in Git. It has a number and a time. A call that changes no knowledge table makes no revision. So an ingest, a mark and a commit of a stage make none. A resolution makes a revision only when it creates an entity or adds an alias. A call that fails makes no revision.
+A revision is one tool call that changed a knowledge table, as one commit in Git. It has a number and a time. A call that changes no knowledge table makes no revision. So an ingest and a mark make none. A resolution makes a revision only when it adds an alias. A call that fails makes no revision.
 
 A knowledge table holds the current state. Each row has the revision that wrote it. Each knowledge table has a history table. When a call changes or deletes a row, the earlier row goes to the history table, with the revision that wrote it and the revision that ended it. A row that one call changes two times goes there one time. An unlink keeps the link that the file had, and a merge keeps the earlier link of each file that it moves. The trigrams and the trigram counts have no history, because they are an index of the names.
 
 Triggers in the database do this work. The code does one thing: each commit closes its revision. The database refuses a commit that leaves a revision open, when the connection checks foreign keys.
+
+## What follows from a fact
+
+A tool writes one fact. Triggers in the database write what follows from it. So no tool can write a fact and forget what follows.
+
+| Fact | What follows |
+| --- | --- |
+| an entity or an alias has a new name | the search index gets the trigrams of the normalized name |
+| an entity has a new label | the earlier label becomes an alias, and the new label is no alias |
+| an entity was merged into another one | that one gets its names, its linked files, its mentions and its redirects |
+| a mention has an entity | each exact text of the mention becomes an alias of the entity |
+| a range is at the `resolve` stage and has no unresolved mention | the range is done |
+
+The trigger of the search index calls `split_trigrams`, a function of the server. `get_engine` in [sessions.py](sessions.py) gives it to each connection. A connection of another program does not have it, so that connection cannot write a name.
 
 ## Refused arguments
 
@@ -77,7 +97,7 @@ A line says where the error is, such as `resolutions[1].entity`. It shows a sent
 
 - A text that does not match a pattern gets the description. It gets the regular expression only when the schema has no description there.
 - The sentence that a validator raised is the whole explanation.
-- Some arguments are a tagged union: one key holds a tag, and the tag says which keys the object has. A resolution is one, and its key `kind` holds `match` or `create`. Pydantic reports the errors of the sent tag only. The place in a line does not show the tag: it is `resolutions[0].entity`, and not `resolutions[0].match.entity`. The description is the one that the schema of that tag has there.
+- Some arguments are a tagged union: one key holds a tag, and the tag says which keys the object has. The change of `atlas_edit_entity` is one, and its key `kind` holds the kind of the change, such as `relabel`. Pydantic reports the errors of the sent tag only. The place in a line does not show the tag: it is `change.label`, and not `change.relabel.label`. The description is the one that the schema of that tag has there.
 - A tag that is missing or is not in the schema gets one line. The line names the key of the tag and each tag that the schema accepts.
 
 An error that the code raised passes as it is.
@@ -120,24 +140,23 @@ Read [server.py](server.py) first. It adds the tools and the middleware. `get_se
 
 | Part | Holds |
 | --- | --- |
-| [tools/](tools) | the tools. Each one opens a transaction and calls one function. |
+| [tools/](tools) | the tools. Each one receives what its dependencies verified, writes or reads one thing, and commits what it wrote. |
 | [models/](models) | what a tool takes and gives |
 | [source_reader/](source_reader) | the `SourceReader` protocol, and the reader of the files that git does not ignore |
 | [inventory/](inventory) | the ingest: it stores the files that a source reader read, stores each new content and cuts its text into ranges |
-| [recognition/](recognition) | entity recognition: the marks, and the Text Directive with the places it matches |
-| [resolution/](resolution) | entity resolution: the resolutions of the mentions |
-| [ranges/](ranges) | what recognition and resolution both use: the reply of `read_range`, the candidates of each mention, and the stages |
-| [entities/](entities) | the mentions, the merge, the edit, and the redirect of a merged id |
+| [recognition/](recognition) | entity recognition: the Text Directive, the marks that it matches in a range, and the store of the marks |
+| [resolution/](resolution) | entity resolution: the unresolved mentions with their candidates, and the store of the resolutions |
+| [entities/](entities) | the mentions of an entity, the changes of an edit, and the redirect of a merged id |
 | [search/](search) | the search by name |
 | [tables/](tables) | the tables. A content has the whole text of a file. A range is a part of that text, and the database cuts the part when code reads it. |
 | [tables/history.py](tables/history.py) | the revision, and the history table of each table that keeps its earlier rows |
 | [names.py](names.py) | the normalized form of a name, its trigrams, and the normalized pair of a label and a description |
 | [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. Each commit on the engine closes its revision. |
-| [sessions.py](sessions.py) | the engine and the sessions of the process |
-| [deps/](deps) | what a tool or a command receives |
+| [sessions.py](sessions.py) | the engine and the sessions of the process. Each connection gets the function that the triggers call. |
+| [deps/](deps) | what a tool or a command receives. A dependency checks an argument against the database and returns a type that records the check. |
 | [argument_errors/](argument_errors) | the plain lines for arguments that Pydantic refuses, and the middleware that sends them |
 | [export.py](export.py) | the RDF graph and its command |
-| [migrations/](migrations) | the migrations that make the tables and their triggers |
+| [migrations/](migrations) | the migrations that make the tables and their triggers. Alembic does not see a trigger, so a migration writes each one by hand. |
 
 ## Migrations
 

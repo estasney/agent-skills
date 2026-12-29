@@ -4,11 +4,11 @@ from typing import ClassVar
 
 from sqlalchemy import ColumnElement, ForeignKey, UniqueConstraint, func, select
 from sqlalchemy.ext.hybrid import hybrid_property
-from sqlalchemy.orm import Mapped, aliased, attribute_keyed_dict, column_property, mapped_column, relationship
+from sqlalchemy.orm import Mapped, aliased, column_property, mapped_column, relationship
 
 from agent_skills_mcp.atlas.models.ids import EntityId, MentionId, RangeId
 from agent_skills_mcp.atlas.models.ranges import Stage
-from agent_skills_mcp.atlas.names import NormalizedName, normalize_name
+from agent_skills_mcp.atlas.names import NormalizedName
 from agent_skills_mcp.atlas.tables.base import Base, entity_id_column, mention_id_column, range_id_column
 from agent_skills_mcp.atlas.tables.entities import Entity
 from agent_skills_mcp.atlas.tables.files import Content
@@ -24,35 +24,14 @@ class Range(Base):
     id: Mapped[RangeId] = mapped_column(range_id_column, primary_key=True)
     content_id: Mapped[int] = mapped_column(ForeignKey("content.id"))
     start: Mapped[int] = mapped_column()
-    line: Mapped[int] = mapped_column()
     stage: Mapped[Stage] = mapped_column(default=Stage.mark)
 
     text: ClassVar[Mapped[str]]
     """The part of the text of its content from the start of the range to the next range or the end of the text."""
+    line: ClassVar[Mapped[int]]
+    """The number of the line of its content where the range starts."""
 
     content: Mapped[Content] = relationship(lazy="joined", innerjoin=True)
-    mentions: Mapped[dict[NormalizedName, Mention]] = relationship(
-        collection_class=attribute_keyed_dict("key"), order_by="Mention.id", back_populates="range", lazy="selectin"
-    )
-
-    def add_quote(self, start: int, stop: int) -> Mention:
-        """Record the text between two offsets of the range as a quote of the mention with that name."""
-        exact = self.text[start:stop]
-        mention = self.mentions.setdefault(normalize_name(exact), Mention(key=normalize_name(exact)))
-        mention.quoted_at.setdefault(
-            self.start + start,
-            Quote(
-                start=self.start + start,
-                stop=self.start + stop,
-                line=self.line + self.text.count("\n", 0, start),
-                text=exact,
-            ),
-        )
-        return mention
-
-    @property
-    def unresolved(self) -> list[Mention]:
-        return [mention for mention in self.mentions.values() if mention.entity_id is None]
 
     @hybrid_property
     def is_current(self) -> bool:
@@ -66,7 +45,7 @@ class Range(Base):
 
 
 class Mention(Base):
-    """A name that a range mentions."""
+    """A name that a range mentions. It is unresolved until it has an entity."""
 
     __tablename__ = "mention"
     __table_args__ = (UniqueConstraint("range_id", "key"),)
@@ -76,16 +55,21 @@ class Mention(Base):
     key: Mapped[NormalizedName] = mapped_column()
     entity_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"), index=True)
 
-    range: Mapped[Range] = relationship(back_populates="mentions")
+    range: Mapped[Range] = relationship()
     entity: Mapped[Entity | None] = relationship()
-    quoted_at: Mapped[dict[int, Quote]] = relationship(collection_class=attribute_keyed_dict("start"), lazy="selectin")
+    quotes: Mapped[list[Quote]] = relationship()
 
-    @property
-    def quotes(self) -> list[str]:
-        """The exact text of each quote, each text one time."""
-        return sorted({quote.text for quote in self.quoted_at.values()})
+    @hybrid_property
+    def is_unresolved(self) -> bool:
+        return self.entity_id is None
+
+    @is_unresolved.inplace.expression
+    @classmethod
+    def is_unresolved_in_sql(cls) -> ColumnElement[bool]:
+        return cls.entity_id.is_(None)
 
 
+# The two computed columns of a range are read from its content. A read of one names it in its SELECT.
 following = aliased(Range)
 next_start = (
     select(following.start)
@@ -96,11 +80,18 @@ next_start = (
     .scalar_subquery()
 )
 Range.text = column_property(
-    select(
-        func.substr(Content.text, Range.start + 1, func.coalesce(next_start, func.length(Content.text)) - Range.start)
-    )
+    select(Content.text_between(Range.start, func.coalesce(next_start, func.length(Content.text))))
     .where(Content.id == Range.content_id)
     .correlate_except(Content)
     .scalar_subquery(),
     deferred=True,
+    raiseload=True,
+)
+Range.line = column_property(
+    select(Content.line_at(Range.start))
+    .where(Content.id == Range.content_id)
+    .correlate_except(Content)
+    .scalar_subquery(),
+    deferred=True,
+    raiseload=True,
 )

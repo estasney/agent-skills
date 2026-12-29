@@ -2,7 +2,7 @@
 name: data-atlas
 description: Extract RDF data from documents into Data Atlas. Use when the user asks to ingest a folder or repository for Data Atlas or to find which things its files mention.
 {% if harness == "claude-code" %}
-allowed-tools: {{ tool_prefix }}atlas_ingest_location, {{ tool_prefix }}atlas_list_ranges, {{ tool_prefix }}atlas_read_range, {{ tool_prefix }}atlas_mark_range, {{ tool_prefix }}atlas_resolve, {{ tool_prefix }}atlas_commit, {{ tool_prefix }}atlas_revise, {{ tool_prefix }}atlas_get_entities, {{ tool_prefix }}atlas_merge_entities, {{ tool_prefix }}atlas_edit_entity
+allowed-tools: {{ tool_prefix }}atlas_ingest_location, {{ tool_prefix }}atlas_list_pending_ranges, {{ tool_prefix }}atlas_read_range, {{ tool_prefix }}atlas_mark_range, {{ tool_prefix }}atlas_list_unresolved_mentions, {{ tool_prefix }}atlas_search_entities, {{ tool_prefix }}atlas_create_entities, {{ tool_prefix }}atlas_resolve_mentions, {{ tool_prefix }}atlas_revise_resolutions, {{ tool_prefix }}atlas_get_entities, {{ tool_prefix }}atlas_get_mentions, {{ tool_prefix }}atlas_merge_entities, {{ tool_prefix }}atlas_edit_entity
 {% endif %}
 ---
 
@@ -14,7 +14,7 @@ Ingest the root folder with `atlas_ingest_location`. When `new_ranges` is 0, the
 
 You may start `{{ subagent | replace("{name}", "atlas-worker") }}` subagents with {{ subagent_tool }}. Each one marks and resolves the names in the ranges that you give it.
 
-Call `atlas_list_ranges` before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
+Call `atlas_list_pending_ranges` with the root folder before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
 
 The person chooses how many workers run at one time. Ask the person for that number when the person has not given one.
 
@@ -22,10 +22,10 @@ Give each worker its ranges as R ids in the message that starts it. You choose h
 
 Tell the person what failed when a worker cannot start or ends with an error. Use one line for each worker. Then continue.
 
-Call `atlas_list_ranges` again after the workers end. Tell the person how much work is left. Give the ranges that a worker left behind to a new worker.
+Call `atlas_list_pending_ranges` again after the workers end. Tell the person how much work is left. Give the ranges that a worker left behind to a new worker.
 
 ## Mark and resolve names
 
-Without workers, your ranges are the ones that `atlas_list_ranges` lists.
+Without workers, your ranges are the ones that `atlas_list_pending_ranges` lists.
 
 {% include "partials/atlas-loop.md.j2" %}

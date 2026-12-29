@@ -2,7 +2,7 @@ from sqlalchemy import ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from agent_skills_mcp.atlas.models.ids import EntityId
-from agent_skills_mcp.atlas.names import NormalizedName, normalize_name
+from agent_skills_mcp.atlas.names import NormalizedName
 from agent_skills_mcp.atlas.tables.base import Base, entity_id_column
 from agent_skills_mcp.atlas.tables.history import HasHistory
 
@@ -39,7 +39,3 @@ class Alias(HasHistory):
     entity_id: Mapped[EntityId] = mapped_column(entity_id_column, ForeignKey("entity.id"), primary_key=True)
     text: Mapped[str] = mapped_column(primary_key=True)
     key: Mapped[NormalizedName] = mapped_column(trigram_count_key(), index=True)
-
-    def __init__(self, text: str) -> None:
-        self.text = text
-        self.key = normalize_name(text)

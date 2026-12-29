@@ -1,56 +1,50 @@
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep
-from agent_skills_mcp.atlas.deps.ranges import KnownRangeDep, StageCommitDep
-from agent_skills_mcp.atlas.models.ids import ListedRangeId
-from agent_skills_mcp.atlas.models.ranges import RangesListed, RangeWork, StageCommitted
-from agent_skills_mcp.atlas.ranges.read import read_range_work
-from agent_skills_mcp.atlas.ranges.stages import StageCommit, commit_range_stage, list_ranges_by_stage
-from agent_skills_mcp.atlas.settings import Settings
+from agent_skills_mcp.atlas.deps.base import SessionDep
+from agent_skills_mcp.atlas.deps.ranges import KnownRangeDep
+from agent_skills_mcp.atlas.models.inventory import RootFolder, get_folder_prefix
+from agent_skills_mcp.atlas.models.ranges import RangesListed, Stage, TextRange
+from agent_skills_mcp.atlas.tables.files import Content, File
 from agent_skills_mcp.atlas.tables.ranges import Range
 
 
-def list_ranges(
+def list_pending_ranges(
+    root_folder: RootFolder,
     session: Session = SessionDep,
 ) -> RangesListed:
     """
-    List the ranges of the listed files that have work.
+    List the ranges of the listed files below a root folder that are not done.
     The reply has the R ids that wait for marks in `unmarked` and the R ids that wait for resolutions in `unresolved`.
     It has the number of ranges that are done.
     """
-    return list_ranges_by_stage(session)
+    stages = session.execute(
+        select(Range.id, Range.stage)
+        .join(Range.content)
+        .join(Content.file)
+        .where(Range.is_current, File.is_inside(get_folder_prefix(root_folder)))
+        .order_by(Range.id)
+    ).all()
+    return RangesListed(
+        unmarked=[range_id for range_id, stage in stages if stage is Stage.mark],
+        unresolved=[range_id for range_id, stage in stages if stage is Stage.resolve],
+        done=sum(stage is Stage.done for _, stage in stages),
+    )
 
 
 def read_range(
-    range: ListedRangeId,
-    known: Range = KnownRangeDep,
-    settings: Settings = GetSettingsDep,
+    known_range: Range = KnownRangeDep,
     session: Session = SessionDep,
-) -> RangeWork:
+) -> TextRange:
     """
-    Read one range of text and its work.
-    The reply has the stage of the range.
-    It also has the absolute path of the file, the line where the range starts, and the text.
+    Read the text of one range.
+    The reply has the stage of the range, the absolute path of the file, the line where the range starts, and the text.
     The text is the one that the last ingest read.
-    The mentions are the ones that have no resolution yet.
     """
-    return read_range_work(session, settings, known)
-
-
-def commit(
-    range: ListedRangeId,
-    stage_commit: StageCommit = StageCommitDep,
-    session: Session = SessionDep,
-) -> StageCommitted:
-    """
-    Close the current stage of a range.
-    At the mark stage its marks become the mentions to resolve.
-    At the resolve stage the range is done.
-    A commit at the resolve stage fails when a mention has no resolution, and then nothing changes.
-    The error names each such mention.
-    Call resolve for them and commit again.
-    A commit of a range that is done fails.
-    """
-    committed = commit_range_stage(stage_commit)
-    session.commit()
-    return committed
+    text_range = session.execute(
+        select(Range.id.label("range"), Range.stage, File.path, Range.line, Range.text)
+        .join(Range.content)
+        .join(Content.file)
+        .where(Range.id == known_range.id)
+    ).one()
+    return TextRange.model_validate(text_range, from_attributes=True)

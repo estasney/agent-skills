@@ -1,7 +1,7 @@
 from typing import Annotated, ClassVar, override
 
 from pydantic import TypeAdapter
-from sqlalchemy import Dialect, Integer, String, TypeDecorator
+from sqlalchemy import JSON, Dialect, Integer, String, TypeDecorator
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.types import TypeEngine
 
@@ -39,6 +39,13 @@ class LetteredIdColumn(TypeDecorator[str]):
                 return None
             case _:
                 return self.adapter.validate_python(f"{self.starts_with.letter}{value}")
+
+
+class TextsFromJson(TypeDecorator[list[str]]):
+    """The type of an SQL expression that builds a JSON array of texts. Outside the database it is a list."""
+
+    impl = JSON
+    cache_ok = True
 
 
 entity_id_column = LetteredIdColumn(starts_with_q)

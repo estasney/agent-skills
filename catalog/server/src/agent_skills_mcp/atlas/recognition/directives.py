@@ -17,12 +17,6 @@ class DirectiveTerms:
     suffix: str | None
 
 
-@dataclass(frozen=True)
-class TextPlace:
-    start: int
-    stop: int
-
-
 class Directive(RootModel[str]):
     """
     A Text Directive in the form `text=[prefix-,]start[,end][,-suffix]`. `-` and `,` in a term are percent-encoded.
@@ -56,13 +50,3 @@ class Directive(RootModel[str]):
                 "The marked text begins or ends with white space. Put that space in the prefix or the suffix"
             )
         return self
-
-
-def find_directive_places(text: str, directive: Directive) -> list[TextPlace]:
-    """Each place where the directive matches the text."""
-    terms = directive.terms
-    after_prefix = "" if terms.prefix is None else f"(?<={re.escape(terms.prefix)})"
-    through_end = "" if terms.end is None else f".*?{re.escape(terms.end)}"
-    before_suffix = "" if terms.suffix is None else f"(?={re.escape(terms.suffix)})"
-    pattern = f"{after_prefix}{re.escape(terms.start)}{through_end}{before_suffix}"
-    return [TextPlace(start=found.start(), stop=found.end()) for found in re.finditer(pattern, text, re.DOTALL)]

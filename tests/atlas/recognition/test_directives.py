@@ -1,6 +1,8 @@
 import pytest
 
-from agent_skills_mcp.atlas.recognition.directives import Directive, TextPlace, find_directive_places
+from agent_skills_mcp.atlas.names import normalize_name
+from agent_skills_mcp.atlas.recognition.directives import Directive
+from agent_skills_mcp.atlas.recognition.marks import Mark, find_marks
 from tests.atlas.conftest import TEXT
 
 
@@ -42,20 +44,21 @@ def test_a_directive_has_up_to_four_decoded_terms(
 def test_a_directive_matches_each_place_that_its_terms_allow(directive: str, quotes: list[str]) -> None:
     """
     Arrange: a text and a directive.
-    Act: find the places of the directive.
+    Act: find the marks of the directive.
     Assert: the prefix and the suffix choose the place, and an end term makes the match run to it.
     """
-    places = find_directive_places(TEXT, Directive(directive))
+    marks = find_marks(TEXT, 0, Directive(directive))
 
-    assert [TEXT[place.start : place.stop] for place in places] == quotes
+    assert [TEXT[mark.start : mark.stop] for mark in marks] == quotes
 
 
-def test_a_place_counts_code_points() -> None:
+def test_a_mark_counts_code_points_from_the_start_of_the_content() -> None:
     """
-    Arrange: a text with a character outside the basic plane before the name.
+    Arrange: the text of a range that starts at offset 40 of its content.
+    It has a character outside the basic plane before the name.
     Act: find the name.
-    Assert: the place counts that character as one.
+    Assert: the mark counts that character as one, adds the start of the range, and has the normalized name.
     """
-    places = find_directive_places("😀 orders", Directive("text=orders"))
+    marks = find_marks("😀 Orders", 40, Directive("text=Orders"))
 
-    assert places == [TextPlace(start=2, stop=8)]
+    assert marks == [Mark(key=normalize_name("orders"), start=42, stop=48)]

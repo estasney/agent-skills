@@ -1,8 +1,8 @@
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import Field
 
-from agent_skills_mcp.atlas.models.base import ClosedModel, NonEmptyText
+from agent_skills_mcp.atlas.models.base import ClosedModel
 from agent_skills_mcp.atlas.models.ids import EntityId, MentionId
 
 
@@ -18,15 +18,10 @@ class FoundEntity(ClosedModel):
     files: list[LinkedFile]
 
 
-class RedirectedEntity(ClosedModel):
+class RedirectedEntity(FoundEntity):
     """The entity that a merged id redirects to."""
 
-    id: EntityId
     redirected_from: EntityId
-    label: str
-    description: str
-    aliases: list[str]
-    files: list[LinkedFile]
 
 
 class SearchHit(ClosedModel):
@@ -44,36 +39,7 @@ class EntityMention(ClosedModel):
     quote: str
 
 
-class RelabelChange(ClosedModel):
-    kind: Literal["relabel"]
-    label: NonEmptyText = Field(description="the new label.\nThe old label becomes an alias.")
-
-
-class DescribeChange(ClosedModel):
-    kind: Literal["describe"]
-    description: NonEmptyText = Field(description="the new description")
-
-
-class AddAliasesChange(ClosedModel):
-    kind: Literal["add_aliases"]
-    aliases: list[NonEmptyText] = Field(min_length=1, description="aliases to add.\nThe entity keeps the ones it has.")
-
-
-class LinkFilesChange(ClosedModel):
-    kind: Literal["link_files"]
-    files: list[NonEmptyText] = Field(
-        min_length=1,
-        description="absolute paths of files in the inventory to link to the entity.\n"
-        "A file has one entity. A file that another entity has is refused.",
-    )
-
-
-class UnlinkFilesChange(ClosedModel):
-    kind: Literal["unlink_files"]
-    files: list[NonEmptyText] = Field(min_length=1, description="absolute paths of files to unlink from the entity")
-
-
-type Change = Annotated[
-    RelabelChange | DescribeChange | AddAliasesChange | LinkFilesChange | UnlinkFilesChange,
-    Field(discriminator="kind"),
+SentEntities = Annotated[
+    list[EntityId], Field(min_length=1, description="ids of entities in the database, such as Q12")
 ]
+SentEntitiesToMerge = Annotated[list[EntityId], Field(min_length=2, description="ids of different entities")]

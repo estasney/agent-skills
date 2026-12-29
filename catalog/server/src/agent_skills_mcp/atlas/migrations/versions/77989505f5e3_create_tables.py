@@ -193,7 +193,6 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("content_id", sa.Integer(), nullable=False),
         sa.Column("start", sa.Integer(), nullable=False),
-        sa.Column("line", sa.Integer(), nullable=False),
         sa.Column("stage", sa.Enum("mark", "resolve", "done", name="stage"), nullable=False),
         sa.ForeignKeyConstraint(
             ["content_id"],
@@ -227,8 +226,6 @@ def upgrade() -> None:
         sa.Column("mention_id", sa.Integer(), nullable=False),
         sa.Column("start", sa.Integer(), nullable=False),
         sa.Column("stop", sa.Integer(), nullable=False),
-        sa.Column("line", sa.Integer(), nullable=False),
-        sa.Column("text", sa.String(), nullable=False),
         sa.ForeignKeyConstraint(
             ["mention_id"],
             ["mention.id"],
@@ -355,6 +352,104 @@ def upgrade() -> None:
         """
     )
 
+    # A trigger below writes what follows from one fact. The code writes only the fact.
+    # Fact: an entity has a name. The search index gets the trigrams of its normalized name.
+    # `split_trigrams` is a function of the server. A connection without it cannot write a name.
+    for name, fact in (
+        ("alias_trigrams", "AFTER INSERT ON alias"),
+        ("entity_trigrams_insert", "AFTER INSERT ON entity"),
+        ("entity_trigrams_update", 'AFTER UPDATE OF "key" ON entity'),
+    ):
+        op.execute(
+            f"""
+            CREATE TRIGGER {name} {fact}
+            BEGIN
+                INSERT INTO trigram_count ("key", count)
+                SELECT NEW."key", count(*) FROM json_each(split_trigrams(NEW."key")) WHERE TRUE
+                ON CONFLICT DO NOTHING;
+                INSERT INTO trigram (gram, "key")
+                SELECT value, NEW."key" FROM json_each(split_trigrams(NEW."key")) WHERE TRUE
+                ON CONFLICT DO NOTHING;
+            END
+            """
+        )
+    # Fact: an entity got a new label. The earlier label becomes an alias, and the new label is no alias.
+    op.execute(
+        """
+        CREATE TRIGGER entity_relabel AFTER UPDATE OF label ON entity
+        WHEN NEW.label IS NOT OLD.label
+        BEGIN
+            DELETE FROM alias WHERE entity_id = NEW.id AND text = NEW.label;
+            INSERT INTO alias (entity_id, text, "key") VALUES (NEW.id, OLD.label, OLD."key")
+            ON CONFLICT DO NOTHING;
+        END
+        """
+    )
+    # Fact: an entity was merged into another one. That one gets its names, its files, its mentions and its redirects.
+    op.execute(
+        """
+        CREATE TRIGGER entity_merge AFTER UPDATE OF merged_into_id ON entity
+        WHEN NEW.merged_into_id IS NOT NULL AND OLD.merged_into_id IS NULL
+        BEGIN
+            INSERT INTO alias (entity_id, text, "key")
+            SELECT NEW.merged_into_id, name.text, name."key"
+            FROM (
+                SELECT NEW.label AS text, NEW."key" AS "key"
+                UNION ALL
+                SELECT text, "key" FROM alias WHERE entity_id = NEW.id
+            ) AS name
+            WHERE name.text IS NOT (SELECT label FROM entity WHERE id = NEW.merged_into_id)
+            ON CONFLICT DO NOTHING;
+            DELETE FROM alias WHERE entity_id = NEW.id;
+            UPDATE file_link SET entity_id = NEW.merged_into_id WHERE entity_id = NEW.id;
+            UPDATE mention SET entity_id = NEW.merged_into_id WHERE entity_id = NEW.id;
+            UPDATE entity SET merged_into_id = NEW.merged_into_id WHERE merged_into_id = NEW.id;
+        END
+        """
+    )
+    # Fact: a mention got its entity. Each exact text of its quotes becomes an alias of the entity.
+    op.execute(
+        """
+        CREATE TRIGGER mention_entity_aliases AFTER UPDATE OF entity_id ON mention
+        WHEN NEW.entity_id IS NOT NULL AND NEW.entity_id IS NOT OLD.entity_id
+        BEGIN
+            INSERT INTO alias (entity_id, text, "key")
+            SELECT DISTINCT NEW.entity_id, substr(content.text, quote.start + 1, quote.stop - quote.start), NEW."key"
+            FROM quote
+            JOIN range ON range.id = NEW.range_id
+            JOIN content ON content.id = range.content_id
+            WHERE quote.mention_id = NEW.id
+                AND substr(content.text, quote.start + 1, quote.stop - quote.start)
+                    IS NOT (SELECT label FROM entity WHERE id = NEW.entity_id)
+            ON CONFLICT DO NOTHING;
+        END
+        """
+    )
+    # Rule: a range at the resolve stage with no unresolved mention is done.
+    # Two facts can make it true: the range got the resolve stage, or a mention of the range got its entity.
+    op.execute(
+        """
+        CREATE TRIGGER range_resolve_stage AFTER UPDATE OF stage ON range
+        WHEN NEW.stage = 'resolve'
+        BEGIN
+            UPDATE range SET stage = 'done'
+            WHERE id = NEW.id
+                AND NOT EXISTS (SELECT 1 FROM mention WHERE range_id = NEW.id AND entity_id IS NULL);
+        END
+        """
+    )
+    op.execute(
+        """
+        CREATE TRIGGER mention_entity_range_done AFTER UPDATE OF entity_id ON mention
+        WHEN NEW.entity_id IS NOT NULL
+        BEGIN
+            UPDATE range SET stage = 'done'
+            WHERE id = NEW.range_id AND stage = 'resolve'
+                AND NOT EXISTS (SELECT 1 FROM mention WHERE range_id = NEW.range_id AND entity_id IS NULL);
+        END
+        """
+    )
+
 
 def downgrade() -> None:
     """Downgrade schema."""
@@ -368,6 +463,14 @@ def downgrade() -> None:
     op.execute("DROP TRIGGER file_link_history_insert")
     op.execute("DROP TRIGGER file_link_history_update")
     op.execute("DROP TRIGGER file_link_history_delete")
+    op.execute("DROP TRIGGER alias_trigrams")
+    op.execute("DROP TRIGGER entity_trigrams_insert")
+    op.execute("DROP TRIGGER entity_trigrams_update")
+    op.execute("DROP TRIGGER entity_relabel")
+    op.execute("DROP TRIGGER entity_merge")
+    op.execute("DROP TRIGGER mention_entity_aliases")
+    op.execute("DROP TRIGGER range_resolve_stage")
+    op.execute("DROP TRIGGER mention_entity_range_done")
 
     # ### commands auto generated by Alembic - please adjust! ###
     op.drop_table("quote")

@@ -1,4 +1,4 @@
-from sqlalchemy import ColumnElement, ForeignKey, UniqueConstraint, and_
+from sqlalchemy import ColumnElement, ForeignKey, SQLColumnExpression, UniqueConstraint, and_, func
 from sqlalchemy.ext.hybrid import hybrid_method, hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -48,3 +48,14 @@ class Content(Base):
     @classmethod
     def is_current_in_sql(cls) -> ColumnElement[bool]:
         return cls.file.has(and_(File.hash == cls.hash, File.listed))
+
+    @classmethod
+    def text_between(cls, start: SQLColumnExpression[int], stop: SQLColumnExpression[int]) -> ColumnElement[str]:
+        """In SQL: the part of the text from one offset to the next. An offset counts code points."""
+        return func.substr(cls.text, start + 1, stop - start)
+
+    @classmethod
+    def line_at(cls, offset: SQLColumnExpression[int]) -> ColumnElement[int]:
+        """In SQL: the number of the line that the text has at an offset. The first line is 1."""
+        before = func.substr(cls.text, 1, offset)
+        return 1 + func.length(before) - func.length(func.replace(before, "\n", ""))

@@ -1,59 +1,71 @@
-from typing import Annotated
-
-from pydantic import Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.deps.base import SessionDep
-from agent_skills_mcp.atlas.deps.ranges import RangeToResolveDep
-from agent_skills_mcp.atlas.deps.resolutions import DoneMentionResolutionsDep, RangeResolutionsDep
+from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep
+from agent_skills_mcp.atlas.deps.ranges import KnownRangeDep, RangeToResolveDep
+from agent_skills_mcp.atlas.deps.resolutions import DoneRangeResolutionsDep, RangeResolutionsDep
 from agent_skills_mcp.atlas.models.base import Results
-from agent_skills_mcp.atlas.models.ids import ListedRangeId
-from agent_skills_mcp.atlas.models.resolutions import MentionResolved, MentionsResolved, Resolutions
-from agent_skills_mcp.atlas.resolution.mentions import MentionResolution, resolve_mentions, resolve_mentions_of_range
-from agent_skills_mcp.atlas.tables.ranges import Range
+from agent_skills_mcp.atlas.models.mentions import UnresolvedMention
+from agent_skills_mcp.atlas.models.resolutions import MentionsResolved, ResolutionsRevised
+from agent_skills_mcp.atlas.resolution.mentions import (
+    VerifiedResolution,
+    describe_unresolved_mentions,
+    select_unresolved_mentions,
+    store_resolutions,
+)
+from agent_skills_mcp.atlas.search.similar import find_similar_entities
+from agent_skills_mcp.atlas.settings import Settings
+from agent_skills_mcp.atlas.tables.ranges import Mention, Range
 
 
-def resolve(
-    range: ListedRangeId,
-    resolutions: Annotated[
-        Resolutions,
-        Field(
-            min_length=1,
-            description="resolutions for mentions of this range.\n"
-            "A resolution of kind `match` matches the mention to an entity that exists.\n"
-            "A resolution of kind `create` creates an entity for the mention.",
-        ),
-    ],
-    known: Range = RangeToResolveDep,
-    parsed: list[MentionResolution] = RangeResolutionsDep,
+def list_unresolved_mentions(
+    known_range: Range = KnownRangeDep,
+    settings: Settings = GetSettingsDep,
+    session: Session = SessionDep,
+) -> Results[UnresolvedMention]:
+    """
+    List the mentions of a range that have no entity yet.
+    Each one has its M id, its quotes and its candidates.
+    The quotes are the exact texts of its marks, each text one time.
+    The candidates are the entities with a name like the name of the mention, the most alike first.
+    """
+    mentions = session.execute(select_unresolved_mentions(known_range.id)).all()
+    similar = find_similar_entities(session, settings, [key for _, key, _ in mentions])
+    return Results(result=describe_unresolved_mentions(mentions, similar))
+
+
+def resolve_mentions(
+    known_range: Range = RangeToResolveDep,
+    verified_resolutions: list[VerifiedResolution] = RangeResolutionsDep,
     session: Session = SessionDep,
 ) -> MentionsResolved:
     """
-    Resolve each mention of a range at the resolve stage: say which entity it means.
-    No two entities have the same label and the same description.
-    Case and extra white space do not count.
-    A create with the label and the description of an entity fails the whole call, and the call resolves nothing.
-    The error names that entity.
-    Match the mention to it and send all resolutions again.
-    Two creates in one call with the same label and description fail the whole call too.
-    A match on a merged id matches the entity it was merged into.
-    The reply lists the mentions that are still unresolved.
+    Resolve mentions of a range at the resolve stage: say which entity each one means.
+    One mention or one entity that the database does not have fails the whole call, and the call resolves nothing.
+    A merged id gives the entity that it was merged into.
+    Each exact text of a resolved mention becomes an alias of its entity.
+    The reply has the M ids of the range that are still unresolved.
+    When it has none, the range is done.
     Call it again to resolve more mentions or to change a resolution.
     """
-    resolved = resolve_mentions_of_range(session, known, parsed)
+    store_resolutions(session, verified_resolutions)
+    unresolved = session.scalars(
+        select(Mention.id).where(Mention.range_id == known_range.id, Mention.is_unresolved).order_by(Mention.id)
+    ).all()
     session.commit()
-    return resolved
+    return MentionsResolved(unresolved_mentions=list(unresolved))
 
 
-def revise(
-    resolutions: Annotated[Resolutions, Field(min_length=1, description="resolutions for mentions of finished ranges")],
-    parsed: list[MentionResolution] = DoneMentionResolutionsDep,
+def revise_resolutions(
+    verified_resolutions: list[VerifiedResolution] = DoneRangeResolutionsDep,
     session: Session = SessionDep,
-) -> Results[MentionResolved]:
+) -> ResolutionsRevised:
     """
-    Change the resolution of a mention of a finished range.
-    A create follows the same rules as in resolve.
+    Change the entity of mentions of ranges that are done.
+    get_mentions gives the M id of each mention of an entity.
+    One mention or one entity that the database does not have fails the whole call, and the call changes nothing.
+    The reply has the number of resolutions that the call stored. It equals the number of resolutions.
     """
-    resolved = resolve_mentions(session, parsed)
+    store_resolutions(session, verified_resolutions)
     session.commit()
-    return Results(result=resolved)
+    return ResolutionsRevised(resolutions_revised=len(verified_resolutions))

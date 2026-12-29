@@ -8,7 +8,7 @@ class Candidate(ClosedModel):
     description: str
 
 
-class MentionWithCandidates(ClosedModel):
+class UnresolvedMention(ClosedModel):
     id: MentionId
     quotes: list[str]
     candidates: list[Candidate]

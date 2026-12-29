@@ -32,12 +32,15 @@ def write_history_triggers(current: Table) -> dict[str, str]:
 def test_the_triggers_of_a_migrated_database_are_the_ones_that_the_tables_need(session: Session) -> None:
     """
     Arrange: a new database, which ran every migration. Alembic does not compare triggers with the tables.
-    Act: read the triggers of the database.
-    Assert: each table with a history table has its three triggers with each of its columns. There is no other trigger.
+    Act: read the history triggers of the database.
+    Assert: each table with a history table has its three triggers with each of its columns.
+    No other table has a history trigger.
     """
     schema = table("sqlite_schema", column("type"), column("name"), column("sql"))
 
-    stored = session.execute(select(schema.c.name, schema.c.sql).where(schema.c.type == "trigger")).all()
+    stored = session.execute(
+        select(schema.c.name, schema.c.sql).where(schema.c.type == "trigger", schema.c.name.contains("_history_"))
+    ).all()
 
     assert {name: " ".join(sql.split()) for name, sql in stored} == {
         name: trigger

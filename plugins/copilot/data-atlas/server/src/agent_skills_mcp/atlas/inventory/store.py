@@ -44,9 +44,9 @@ def store_source_files(
             """)
         ).all()
         ranges = [
-            {"content_id": content_id, "start": cut.start, "line": cut.line}
+            {"content_id": content_id, "start": start}
             for content_id, content_text in new_contents
-            for cut in cut_text_into_ranges(content_text, size)
+            for start in cut_text_into_ranges(content_text, size)
         ]
         if ranges:
             conn.execute(insert(Range), ranges)

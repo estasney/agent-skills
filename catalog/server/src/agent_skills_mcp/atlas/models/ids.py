@@ -27,4 +27,4 @@ starts_with_r = StartsWithLetter("R")
 EntityId = Annotated[str, starts_with_q]
 MentionId = Annotated[str, starts_with_m]
 RangeId = Annotated[str, starts_with_r]
-ListedRangeId = Annotated[RangeId, Field(description="an R id that list_ranges listed")]
+ListedRangeId = Annotated[RangeId, Field(description="an R id that list_pending_ranges listed")]

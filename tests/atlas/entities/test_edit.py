@@ -65,12 +65,12 @@ def test_two_entities_cannot_have_the_same_label_and_description(atlas: Atlas, f
     """
     Arrange: the entities `orders` and `customer_account`, with one description for both.
     Act: give `orders` the label of the other.
-    Assert: the call fails.
+    Assert: the call fails and names the other entity by its id.
     """
     for name in ("orders", "customer_account"):
         atlas("edit_entity", entity=finished[name], change={"kind": "describe", "description": "the same words"})
 
-    with pytest.raises(ToolError, match="Another entity has this label and this description"):
+    with pytest.raises(ToolError, match=f"{finished['customer_account']} has this label and this description"):
         atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "customer_account"})
 
 
@@ -78,12 +78,12 @@ def test_a_label_and_description_that_differ_only_in_case_are_the_same(atlas: At
     """
     Arrange: `customer_account` with the description `the same words`, and `orders` with the label `Customer_Account`.
     Act: give `orders` the description `The Same Words`.
-    Assert: the call fails.
+    Assert: the call fails and names the other entity by its id.
     """
     atlas(
         "edit_entity", entity=finished["customer_account"], change={"kind": "describe", "description": "the same words"}
     )
     atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "Customer_Account"})
 
-    with pytest.raises(ToolError, match="Another entity has this label and this description"):
+    with pytest.raises(ToolError, match=f"{finished['customer_account']} has this label and this description"):
         atlas("edit_entity", entity=finished["orders"], change={"kind": "describe", "description": "The Same Words"})

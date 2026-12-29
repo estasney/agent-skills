@@ -16,9 +16,7 @@ def test_a_revised_resolution_that_adds_an_alias_makes_a_revision_for_the_alias(
     """
     [place] = atlas("get_mentions", entities=[finished["customer account"]])["result"]
 
-    atlas(
-        "revise", resolutions=[{"kind": "match", "mention": place["mention"], "entity": finished["customer_account"]}]
-    )
+    atlas("revise_resolutions", resolutions=[{"mention": place["mention"], "entity": finished["customer_account"]}])
 
     alias = Base.metadata.tables["alias"]
     assert session.scalars(select(Revision.id)).all() == [1, 2]
@@ -36,13 +34,9 @@ def test_a_revised_resolution_that_adds_no_alias_makes_no_revision(
     Assert: the mention has the new resolution, and the database has no third revision.
     """
     [place] = atlas("get_mentions", entities=[finished["customer account"]])["result"]
-    atlas(
-        "revise", resolutions=[{"kind": "match", "mention": place["mention"], "entity": finished["customer_account"]}]
-    )
+    atlas("revise_resolutions", resolutions=[{"mention": place["mention"], "entity": finished["customer_account"]}])
 
-    atlas(
-        "revise", resolutions=[{"kind": "match", "mention": place["mention"], "entity": finished["customer account"]}]
-    )
+    atlas("revise_resolutions", resolutions=[{"mention": place["mention"], "entity": finished["customer account"]}])
 
     assert atlas("get_mentions", entities=[finished["customer account"]])["result"] == [place]
     assert session.scalars(select(Revision.id)).all() == [1, 2]

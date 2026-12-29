@@ -45,14 +45,14 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
         graph.add((URIRef(Path(link.file.path).as_uri()), SDO.about, atlas[link.entity_id]))
 
     resolved = (
-        select(Quote, Entity.id, File.path)
+        select(Quote, Content.text_between(Quote.start, Quote.stop), Entity.id, File.path)
         .join_from(Quote, Mention)
         .join(Range)
         .join(Content)
         .join(File)
         .join(Mention.entity)
     )
-    for quote, entity, path in session.execute(resolved):
+    for quote, exact_text, entity, path in session.execute(resolved):
         annotation = atlas[f"mention/{quote.mention_id}/{quote.start}"]
         target = atlas[f"mention/{quote.mention_id}/{quote.start}/target"]
         position = atlas[f"mention/{quote.mention_id}/{quote.start}/position"]
@@ -69,7 +69,7 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
         graph.add((position, oa.start, Literal(quote.start, datatype=XSD.nonNegativeInteger)))
         graph.add((position, oa.end, Literal(quote.stop, datatype=XSD.nonNegativeInteger)))
         graph.add((exact, RDF.type, oa.TextQuoteSelector))
-        graph.add((exact, oa.exact, Literal(quote.text)))
+        graph.add((exact, oa.exact, Literal(exact_text)))
     return graph
 
 

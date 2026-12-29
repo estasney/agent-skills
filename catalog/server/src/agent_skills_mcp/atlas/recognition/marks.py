@@ -1,25 +1,62 @@
+import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
+from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.models.marks import NamesMarked
-from agent_skills_mcp.atlas.ranges.candidates import describe_mentions_with_candidates
-from agent_skills_mcp.atlas.recognition.directives import TextPlace
-from agent_skills_mcp.atlas.settings import Settings
-from agent_skills_mcp.atlas.tables.ranges import Range
+from agent_skills_mcp.atlas.models.ids import RangeId
+from agent_skills_mcp.atlas.names import NormalizedName, normalize_name
+from agent_skills_mcp.atlas.recognition.directives import Directive
+from agent_skills_mcp.atlas.tables.base import range_id_column
 
 
 @dataclass(frozen=True)
 class Mark:
-    """A name in the text of a range."""
+    """
+    One place where a text has a name. `key` is the normalized name.
+    `start` and `stop` count code points from the start of the text of the content.
+    """
 
-    place: TextPlace
+    key: NormalizedName
+    start: int
+    stop: int
 
 
-def mark_names(session: Session, settings: Settings, text_range: Range, marks: Sequence[Mark]) -> NamesMarked:
-    """Store each mark as a quote of a mention of the range."""
-    mentions = [text_range.add_quote(mark.place.start, mark.place.stop) for mark in marks]
-    session.flush()
-    marked = list({mention.key: mention for mention in mentions}.values())
-    return NamesMarked(mentions=describe_mentions_with_candidates(session, settings, marked))
+def find_marks(range_text: str, range_start: int, directive: Directive) -> list[Mark]:
+    """The mark at each place where the directive matches the text of a range."""
+    terms = directive.terms
+    after_prefix = "" if terms.prefix is None else f"(?<={re.escape(terms.prefix)})"
+    through_end = "" if terms.end is None else f".*?{re.escape(terms.end)}"
+    before_suffix = "" if terms.suffix is None else f"(?={re.escape(terms.suffix)})"
+    pattern = f"{after_prefix}{re.escape(terms.start)}{through_end}{before_suffix}"
+    return [
+        Mark(key=normalize_name(found.group()), start=range_start + found.start(), stop=range_start + found.end())
+        for found in re.finditer(pattern, range_text, re.DOTALL)
+    ]
+
+
+def store_marks(session: Session, range_id: RangeId, marks: Sequence[Mark]) -> None:
+    """
+    Store each mark as a quote of the mention of its name.
+    All marks of one name in a range are one mention. A mark that the range already has changes nothing.
+    """
+    rows = [{"range_id": range_id, **asdict(mark)} for mark in marks]
+    of_range = bindparam("range_id", type_=range_id_column)
+    # SQLAlchemy refuses an empty list of rows.
+    if rows:
+        session.execute(
+            text("""
+                INSERT INTO mention (range_id, key) VALUES (:range_id, :key)
+                ON CONFLICT (range_id, key) DO NOTHING
+            """).bindparams(of_range),
+            rows,
+        )
+        session.execute(
+            text("""
+                INSERT INTO quote (mention_id, start, stop)
+                VALUES ((SELECT id FROM mention WHERE range_id = :range_id AND key = :key), :start, :stop)
+                ON CONFLICT (mention_id, start) DO NOTHING
+            """).bindparams(of_range),
+            rows,
+        )
