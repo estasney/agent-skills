@@ -82,7 +82,7 @@ def range_id(atlas: Atlas, folder: Path) -> str:
 def finished(atlas: Atlas, range_id: str) -> dict[str, str]:
     """The Q id of each name of the one range, which is done. Every name is an entity of its own."""
     names = ["customer_account", "SalesOrderHeader", "customer%20account", "has%20-,orders"]
-    atlas("mark_range", range=range_id, directives=[f"text={name}" for name in names], marks_complete=True)
+    atlas("mark_range", marks={"range": range_id, "directives": [f"text={name}" for name in names], "complete": True})
     mentions = atlas("list_unresolved_mentions", range=range_id)["result"]
     labels = [str(mention["quotes"][0]) for mention in mentions]
     created = atlas(

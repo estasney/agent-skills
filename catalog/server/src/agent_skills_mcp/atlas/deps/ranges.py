@@ -37,5 +37,4 @@ def get_range_to_resolve(known_range: Range = KnownRangeDep) -> Range:
     return known_range
 
 
-RangeToMarkDep = Depends(get_range_to_mark)
 RangeToResolveDep = Depends(get_range_to_resolve)

@@ -7,7 +7,7 @@ from tests.atlas.conftest import Atlas
 @pytest.fixture
 def header(atlas: Atlas, range_id: str) -> str:
     """The Q id of the entity `header`. The range is at the resolve stage with the mention M1 of `SalesOrderHeader`."""
-    atlas("mark_range", range=range_id, directives=["text=SalesOrderHeader"], marks_complete=True)
+    atlas("mark_range", marks={"range": range_id, "directives": ["text=SalesOrderHeader"], "complete": True})
     [created] = atlas("create_entities", entities=[{"label": "header", "description": "a table"}])["entities_created"]
     return str(created["id"])
 
