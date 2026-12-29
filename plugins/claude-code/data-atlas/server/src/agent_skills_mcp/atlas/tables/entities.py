@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import ColumnElement, ForeignKey, UniqueConstraint, func
+from sqlalchemy import ColumnElement, ForeignKey, Index, func, text
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -13,10 +13,21 @@ from agent_skills_mcp.atlas.tables.names import Alias, trigram_count_key
 
 
 class Entity(HasHistory):
-    """A thing that the files name. `key` is the normalized label."""
+    """
+    A thing that the files name. `key` is the normalized label.
+    No two entities that are not merged have the same normalized label and the same normalized description.
+    """
 
     __tablename__ = "entity"
-    __table_args__ = (UniqueConstraint("key", "description_key"),)
+    __table_args__ = (
+        Index(
+            "uq_entity_key_description_key",
+            "key",
+            "description_key",
+            unique=True,
+            sqlite_where=text("merged_into_id IS NULL"),
+        ),
+    )
 
     id: Mapped[EntityId] = mapped_column(entity_id_column, primary_key=True)
     label: Mapped[str] = mapped_column()

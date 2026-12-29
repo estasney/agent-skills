@@ -27,7 +27,9 @@ def get_verified_new_entities(
 ) -> list[VerifiedNewEntity]:
     pairs = [astuple(entity.normalized_pair) for entity in new_entities]
     taken = session.execute(
-        select(Entity.label, Entity.redirect_target_id).where(tuple_(Entity.key, Entity.description_key).in_(pairs))
+        select(Entity.label, Entity.redirect_target_id)
+        .where(tuple_(Entity.key, Entity.description_key).in_(pairs))
+        .distinct()
     ).all()
     if taken:
         raise ToolError(". ".join(f"{entity} has the label {label} and this description" for label, entity in taken))

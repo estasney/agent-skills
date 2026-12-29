@@ -48,7 +48,7 @@ A resolution is a mention and the entity that it means. `atlas_resolve_mentions`
 
 An entity has a label, a description and aliases. `atlas_create_entities` creates entities, and the reply has the Q id of each one. A resolution names an entity that exists, as a statement in Wikidata names an item that exists. Each exact text of a mention becomes an alias of the entity that the mention gets.
 
-No two entities have the same label and the same description. Case and extra white space do not count. A new entity with the label and the description of an entity fails the whole call, and the error names that entity. Two new entities in one call with the same label and description fail the whole call too.
+No two entities have the same label and the same description. Case and extra white space do not count. A merged id is not an entity of its own for this rule: the kept entity can take the label and the description of an id that was merged into it. A new entity with the label and the description of an entity fails the whole call, and the error names that entity. Two new entities in one call with the same label and description fail the whole call too.
 
 A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the mentions of the others. Their labels and their aliases become its aliases. Each other id redirects to the kept entity. `atlas_get_entities` answers a merged id with the kept entity, as a Wikidata redirect does. That result names the merged id in `redirected_from`.
 

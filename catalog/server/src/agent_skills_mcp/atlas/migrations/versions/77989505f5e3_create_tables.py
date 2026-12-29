@@ -94,11 +94,16 @@ def upgrade() -> None:
             ["revision.id"],
         ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("key", "description_key"),
     )
     with op.batch_alter_table("entity", schema=None) as batch_op:
         batch_op.create_index(batch_op.f("ix_entity_key"), ["key"], unique=False)
         batch_op.create_index(batch_op.f("ix_entity_merged_into_id"), ["merged_into_id"], unique=False)
+        batch_op.create_index(
+            "uq_entity_key_description_key",
+            ["key", "description_key"],
+            unique=True,
+            sqlite_where=sa.text("merged_into_id IS NULL"),
+        )
 
     op.create_table(
         "entity_history",
@@ -491,6 +496,7 @@ def downgrade() -> None:
     op.drop_table("file_link_history")
     op.drop_table("entity_history")
     with op.batch_alter_table("entity", schema=None) as batch_op:
+        batch_op.drop_index("uq_entity_key_description_key", sqlite_where=sa.text("merged_into_id IS NULL"))
         batch_op.drop_index(batch_op.f("ix_entity_merged_into_id"))
         batch_op.drop_index(batch_op.f("ix_entity_key"))
 

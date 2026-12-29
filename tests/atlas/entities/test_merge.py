@@ -55,3 +55,22 @@ def test_a_merge_moves_the_linked_files_to_the_kept_entity(
     kept = atlas("merge_entities", entities=[lower, higher])
 
     assert (kept["id"], [file["path"] for file in kept["files"]]) == (lower, [path])
+
+
+def test_the_kept_entity_can_take_the_label_and_the_description_of_a_merged_one(
+    atlas: Atlas, finished: dict[str, str]
+) -> None:
+    """
+    Arrange: `customer account` merged into `customer_account`.
+    Act: give the kept entity the label of the merged one, then its description.
+    Assert: both edits pass, and the kept entity has that label and that description.
+    """
+    kept, other = finished["customer_account"], finished["customer account"]
+    atlas("merge_entities", entities=[kept, other])
+
+    atlas("edit_entity", entity=kept, change={"kind": "relabel", "label": "customer account"})
+    edited = atlas(
+        "edit_entity", entity=kept, change={"kind": "describe", "description": "the customer account of the shop"}
+    )
+
+    assert (edited["label"], edited["description"]) == ("customer account", "the customer account of the shop")

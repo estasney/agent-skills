@@ -1,5 +1,6 @@
 import json
 from collections.abc import Mapping
+from itertools import groupby
 from typing import assert_never
 
 from pydantic import ValidationError
@@ -61,11 +62,10 @@ def describe_errors_at(
         for error in errors
         if len(error["loc"]) == depth
     ]
-    below: dict[str | int, list[ErrorDetails]] = {}
-    for error in errors:
-        if len(error["loc"]) > depth:
-            below.setdefault(error["loc"][depth], []).append(error)
-    for part, found in below.items():
+    # Pydantic reports the errors below one place one after the other, so each place is one run.
+    below = (error for error in errors if len(error["loc"]) > depth)
+    for part, run in groupby(below, key=lambda error: error["loc"][depth]):
+        found = list(run)
         match part, node.discriminator:
             case int(), Discriminator(mapping=mapping):
                 # Pydantic writes the tag `false` as 0 and the tag `true` as 1. The schema has the words.

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from itertools import groupby
 
 from fastmcp.dependencies import Depends
 from fastmcp.exceptions import ToolError
@@ -23,14 +24,14 @@ class EntitiesToMerge:
 def get_entities_to_merge(
     entities: SentEntitiesToMerge = sent_entities, session: Session = SessionDep
 ) -> EntitiesToMerge:
-    """The redirect targets of the sent ids, the lowest id first."""
+    """The redirect targets of the sent ids, each one time, the lowest id first."""
     found = session.execute(
         select(Entity.id, Entity.redirect_target_id).where(Entity.id.in_(entities)).order_by(Entity.redirect_target_id)
     ).all()
-    targets = dict(found)
-    if unknown := [each for each in entities if each not in targets]:
+    known = {entity for entity, _ in found}
+    if unknown := [each for each in entities if each not in known]:
         raise ToolError(f"{', '.join(unknown)} is not an entity")
-    match list(dict.fromkeys(targets.values())):
+    match [target for target, _ in groupby(target for _, target in found)]:
         case [kept, *merged] if merged:
             return EntitiesToMerge(kept=kept, merged=merged)
         case _:

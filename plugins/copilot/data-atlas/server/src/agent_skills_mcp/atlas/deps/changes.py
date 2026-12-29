@@ -1,4 +1,3 @@
-from collections.abc import Sequence
 from typing import NewType, assert_never
 
 from fastmcp.dependencies import Depends
@@ -9,6 +8,7 @@ from uncalled_for import CallArgument
 
 from agent_skills_mcp.atlas.deps.base import SessionDep
 from agent_skills_mcp.atlas.deps.entities import KnownEntityDep
+from agent_skills_mcp.atlas.deps.file_links import find_files_to_link, find_files_to_unlink
 from agent_skills_mcp.atlas.entities.edit import (
     AddAliases,
     Describe,
@@ -27,8 +27,7 @@ from agent_skills_mcp.atlas.models.changes import (
     UnlinkFilesChange,
 )
 from agent_skills_mcp.atlas.names import NormalizedPair, normalize_name
-from agent_skills_mcp.atlas.tables.entities import Entity, FileLink
-from agent_skills_mcp.atlas.tables.files import File
+from agent_skills_mcp.atlas.tables.entities import Entity
 
 sent_change = CallArgument("change")
 
@@ -37,46 +36,17 @@ UnusedPair = NewType("UnusedPair", NormalizedPair)
 
 
 def get_unused_pair(session: Session, known_entity: Entity, pair: NormalizedPair) -> UnusedPair:
+    """The pair, when no other entity has it. An id that redirects to this entity is this entity."""
     other = session.scalars(
         select(Entity.redirect_target_id).where(
-            Entity.key == pair.label, Entity.description_key == pair.description, Entity.id != known_entity.id
+            Entity.key == pair.label,
+            Entity.description_key == pair.description,
+            Entity.redirect_target_id != known_entity.id,
         )
     ).first()
     if other is not None:
         raise ToolError(f"{other} has this label and this description")
     return UnusedPair(pair)
-
-
-def find_files_to_link(session: Session, known_entity: Entity, paths: Sequence[str]) -> list[int]:
-    """The id of each file that no entity has. A file that this entity has needs no link."""
-    found = session.execute(
-        select(File.path, File.id, FileLink.entity_id)
-        .outerjoin(FileLink, FileLink.file_id == File.id)
-        .where(File.path.in_(paths))
-    ).all()
-    in_inventory = {path for path, _, _ in found}
-    not_files = [f"{path} is not a file in the inventory" for path in paths if path not in in_inventory]
-    taken = [
-        f"{path} is linked to {owner}. Unlink it there first"
-        for path, _, owner in found
-        if owner not in {None, known_entity.id}
-    ]
-    if refused := not_files + taken:
-        raise ToolError(". ".join(refused))
-    return [file_id for _, file_id, owner in found if owner is None]
-
-
-def find_files_to_unlink(session: Session, known_entity: Entity, paths: Sequence[str]) -> list[int]:
-    """The id of each file, when this entity has each of them."""
-    linked = session.execute(
-        select(File.path, File.id)
-        .join(FileLink, FileLink.file_id == File.id)
-        .where(FileLink.entity_id == known_entity.id, File.path.in_(paths))
-    ).all()
-    linked_paths = {path for path, _ in linked}
-    if missing := [path for path in paths if path not in linked_paths]:
-        raise ToolError(f"{', '.join(missing)} is not linked to this entity")
-    return [file_id for _, file_id in linked]
 
 
 def get_verified_change(
