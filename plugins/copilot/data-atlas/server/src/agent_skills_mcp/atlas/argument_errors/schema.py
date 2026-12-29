@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 
 class Discriminator(BaseModel):
@@ -21,6 +21,7 @@ class ArgumentSchema(BaseModel):
     properties: dict[str, "ArgumentSchema"] = {}
     items: "ArgumentSchema | None" = None
     discriminator: Discriminator | None = None
+    const: JsonValue = None
     ref: str | None = Field(default=None, alias="$ref")
     definitions: dict[str, "ArgumentSchema"] = Field(default={}, alias="$defs")
 

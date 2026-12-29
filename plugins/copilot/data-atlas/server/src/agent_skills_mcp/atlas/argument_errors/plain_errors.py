@@ -29,10 +29,18 @@ def write_error_line(where: str, error: ErrorDetails, accepted: list[str]) -> st
     return ". ".join([f"{start} {wrong}", *accepted])
 
 
-def write_tag_line(where: str, error: ErrorDetails, discriminator: Discriminator) -> str:
-    """The line for a tagged union whose tag is missing or is not an accepted tag."""
+def write_tag_line(
+    where: str, error: ErrorDetails, discriminator: Discriminator, by_ref: Mapping[str, ArgumentSchema]
+) -> str:
+    """
+    The line for a tagged union whose tag is missing or is not an accepted tag.
+    Each accepted tag is shown as the schema has it, so a text has quotes and `true` has none.
+    """
     key = f"{where}.{discriminator.property_name}"
-    accepted = " or ".join(json.dumps(tag, ensure_ascii=False) for tag in discriminator.mapping)
+    accepted = " or ".join(
+        json.dumps(by_ref[ref].properties[discriminator.property_name].const, ensure_ascii=False)
+        for ref in discriminator.mapping.values()
+    )
     match error["input"]:
         case {discriminator.property_name: tag}:
             return f"{start_line(key, tag)} It must be {accepted}"
@@ -47,7 +55,7 @@ def describe_errors_at(
     node = schema.follow(by_ref)
     accepted = [f"Accepted: {node.description.partition('\n')[0].rstrip('.')}"] if node.description else []
     lines = [
-        write_tag_line(where, error, node.discriminator)
+        write_tag_line(where, error, node.discriminator, by_ref)
         if node.discriminator is not None and error["type"] in {"union_tag_not_found", "union_tag_invalid"}
         else write_error_line(where, error, accepted)
         for error in errors
@@ -59,7 +67,11 @@ def describe_errors_at(
             below.setdefault(error["loc"][depth], []).append(error)
     for part, found in below.items():
         match part, node.discriminator:
-            case int(), _:
+            case int(), Discriminator(mapping=mapping):
+                # Pydantic writes the tag `false` as 0 and the tag `true` as 1. The schema has the words.
+                tagged = by_ref[mapping[json.dumps(bool(part))]]
+                lines += describe_errors_at(tagged, by_ref, where, found, depth + 1)
+            case int(), None:
                 lines += describe_errors_at(
                     node.items or ArgumentSchema(), by_ref, f"{where}[{part}]", found, depth + 1
                 )
