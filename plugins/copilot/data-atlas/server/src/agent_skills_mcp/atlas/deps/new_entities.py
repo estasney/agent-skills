@@ -23,7 +23,7 @@ class VerifiedNewEntity:
 def get_verified_new_entities(
     new_entities: SentNewEntities = sent_entities, session: Session = SessionDep
 ) -> list[VerifiedNewEntity]:
-    pairs = [astuple(entity.normalized_pair) for entity in new_entities]
+    pairs = [astuple(entity.normalized_label_and_description) for entity in new_entities]
     taken = session.execute(
         select(Entity.label, Entity.redirect_target_id)
         .where(tuple_(Entity.normalized_label, Entity.normalized_description).in_(pairs))
@@ -34,9 +34,9 @@ def get_verified_new_entities(
     return [
         VerifiedNewEntity(
             label=entity.label,
-            normalized_label=entity.normalized_pair.label,
+            normalized_label=entity.normalized_label_and_description.label,
             description=entity.description,
-            normalized_description=entity.normalized_pair.description,
+            normalized_description=entity.normalized_label_and_description.description,
         )
         for entity in new_entities
     ]

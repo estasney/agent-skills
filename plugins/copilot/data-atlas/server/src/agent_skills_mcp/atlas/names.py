@@ -27,6 +27,6 @@ def split_trigrams(name: NormalizedName) -> str:
 
 
 @dataclass(frozen=True)
-class NormalizedPair:
+class NormalizedLabelAndDescription:
     label: NormalizedName
     description: NormalizedName

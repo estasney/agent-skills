@@ -12,7 +12,7 @@ from agent_skills_mcp.atlas.tables.entities import Entity, FileLink
 
 
 @dataclass(frozen=True)
-class Relabel:
+class NewLabel:
     """No other entity has this label with the description of this entity."""
 
     label: str
@@ -20,7 +20,7 @@ class Relabel:
 
 
 @dataclass(frozen=True)
-class Describe:
+class NewDescription:
     """No other entity has this description with the label of this entity."""
 
     description: str
@@ -34,25 +34,25 @@ class NewAlias:
 
 
 @dataclass(frozen=True)
-class AddAliases:
+class NewAliases:
     aliases: list[NewAlias]
 
 
 @dataclass(frozen=True)
-class LinkFiles:
+class NewFileLinks:
     """No other entity has these files."""
 
     file_ids: list[int]
 
 
 @dataclass(frozen=True)
-class UnlinkFiles:
+class RemovedFileLinks:
     """The entity has these files."""
 
     file_ids: list[int]
 
 
-type VerifiedChange = Relabel | Describe | AddAliases | LinkFiles | UnlinkFiles
+type VerifiedChange = NewLabel | NewDescription | NewAliases | NewFileLinks | RemovedFileLinks
 
 
 def store_change(session: Session, entity_id: EntityId, change: VerifiedChange) -> None:
@@ -61,9 +61,9 @@ def store_change(session: Session, entity_id: EntityId, change: VerifiedChange) 
     The triggers make the earlier label an alias and index each new name.
     """
     match change:
-        case Relabel() | Describe():
+        case NewLabel() | NewDescription():
             session.execute(update(Entity).where(Entity.id == entity_id).values(asdict(change)))
-        case AddAliases(aliases=aliases):
+        case NewAliases(aliases=aliases):
             session.execute(
                 text("""
                     INSERT INTO alias (entity_id, text, normalized_text)
@@ -73,12 +73,12 @@ def store_change(session: Session, entity_id: EntityId, change: VerifiedChange) 
                 """).bindparams(bindparam("entity_id", type_=entity_id_column)),
                 [{"entity_id": entity_id, **asdict(alias)} for alias in aliases],
             )
-        case LinkFiles(file_ids=file_ids):
+        case NewFileLinks(file_ids=file_ids):
             session.execute(
                 sqlite_insert(FileLink).on_conflict_do_nothing(),
                 [{"entity_id": entity_id, "file_id": file_id} for file_id in file_ids],
             )
-        case UnlinkFiles(file_ids=file_ids):
+        case RemovedFileLinks(file_ids=file_ids):
             session.execute(delete(FileLink).where(FileLink.file_id.in_(file_ids)))
         case _ as never:
             assert_never(never)

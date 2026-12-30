@@ -16,12 +16,12 @@ class DescriptionChange(ClosedModel):
     description: NonEmptyText = Field(description="the new description")
 
 
-class AddAliasesChange(ClosedModel):
+class NewAliasesChange(ClosedModel):
     kind: Literal["add_aliases"]
     aliases: list[NonEmptyText] = Field(min_length=1, description="aliases to add.\nThe entity keeps the ones it has.")
 
 
-class LinkFilesChange(ClosedModel):
+class NewFileLinksChange(ClosedModel):
     kind: Literal["link_files"]
     files: list[NonEmptyText] = Field(
         min_length=1,
@@ -30,13 +30,13 @@ class LinkFilesChange(ClosedModel):
     )
 
 
-class UnlinkFilesChange(ClosedModel):
+class RemovedFileLinksChange(ClosedModel):
     kind: Literal["unlink_files"]
     files: list[NonEmptyText] = Field(min_length=1, description="absolute paths of files to unlink from the entity")
 
 
 type Change = Annotated[
-    LabelChange | DescriptionChange | AddAliasesChange | LinkFilesChange | UnlinkFilesChange,
+    LabelChange | DescriptionChange | NewAliasesChange | NewFileLinksChange | RemovedFileLinksChange,
     Field(discriminator="kind"),
 ]
 SentChange = Annotated[
