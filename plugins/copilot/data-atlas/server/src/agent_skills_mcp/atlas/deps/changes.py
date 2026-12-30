@@ -31,11 +31,13 @@ from agent_skills_mcp.atlas.tables.entities import Entity
 
 sent_change = CallArgument("change")
 
-UnusedPair = NewType("UnusedPair", NormalizedPair)
+UniqueLabelAndDescription = NewType("UniqueLabelAndDescription", NormalizedPair)
 """A normalized label and description that no other entity has together."""
 
 
-def get_unused_pair(session: Session, known_entity: Entity, pair: NormalizedPair) -> UnusedPair:
+def get_unique_label_and_description(
+    session: Session, known_entity: Entity, pair: NormalizedPair
+) -> UniqueLabelAndDescription:
     """An id that redirects to this entity is this entity."""
     other = session.scalars(
         select(Entity.redirect_target_id).where(
@@ -46,7 +48,7 @@ def get_unused_pair(session: Session, known_entity: Entity, pair: NormalizedPair
     ).first()
     if other is not None:
         raise ToolError(f"{other} has this label and this description")
-    return UnusedPair(pair)
+    return UniqueLabelAndDescription(pair)
 
 
 def get_verified_change(
@@ -55,12 +57,14 @@ def get_verified_change(
     match change:
         case RelabelChange(label=label):
             wanted = NormalizedPair(label=normalize_name(label), description=known_entity.normalized_description)
-            return Relabel(label=label, normalized_label=get_unused_pair(session, known_entity, wanted).label)
+            return Relabel(
+                label=label, normalized_label=get_unique_label_and_description(session, known_entity, wanted).label
+            )
         case DescribeChange(description=description):
             wanted = NormalizedPair(label=known_entity.normalized_label, description=normalize_name(description))
             return Describe(
                 description=description,
-                normalized_description=get_unused_pair(session, known_entity, wanted).description,
+                normalized_description=get_unique_label_and_description(session, known_entity, wanted).description,
             )
         case AddAliasesChange(aliases=aliases):
             return AddAliases(
