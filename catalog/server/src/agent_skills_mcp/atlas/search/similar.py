@@ -27,16 +27,16 @@ def select_similar_entities(
     queried_names: Collection[NormalizedName], share: float, limit: int
 ) -> Select[NormalizedName, EntityId, str, str, str]:
     """A name is like a queried name when it has at least `share` of the trigrams of that one."""
-    name = func.json_each(literal(list(queried_names), JSON)).table_valued(column("value", String), name="name")
-    trigrams = func.split_trigrams(name.c.value)
-    gram = func.json_each(trigrams).table_valued(column("value", String), name="gram")
+    each_name = func.json_each(literal(list(queried_names), JSON)).table_valued(column("value", String))
+    trigrams = func.split_trigrams(each_name.c.value)
+    each_gram = func.json_each(trigrams).table_valued(column("value", String))
     queried = (
         select(
-            name.c.value.label("queried_name"),
-            gram.c.value.label("gram"),
+            each_name.c.value.label("queried_name"),
+            each_gram.c.value.label("gram"),
             func.json_array_length(trigrams, type_=Integer).label("count"),
         )
-        .join_from(name, gram, true())
+        .join_from(each_name, each_gram, true())
         .cte("queried")
     )
     shared = func.count()
