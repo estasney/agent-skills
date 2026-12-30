@@ -27,4 +27,4 @@ match context.config.attributes.get("connection"), context.config.get_main_optio
         with create_engine(url).begin() as connection:
             run_migrations(connection)
     case _:
-        raise ValueError("Alembic needs the connection of Settings.get_engine or the URL of alembic.ini")
+        raise ValueError("Alembic needs the connection of migrate_database or the URL of alembic.ini")

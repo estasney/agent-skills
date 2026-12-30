@@ -4,11 +4,13 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.sessions import open_session
+from agent_skills_mcp.atlas.sessions import get_engine, open_session
+from agent_skills_mcp.atlas.settings import migrate_database
 
 
 @pytest.fixture
 def session(data_dir: Path) -> Iterator[Session]:
-    """A session on the database of the test. A test reads with it what the tools stored."""
+    """A session on the migrated database of the test. A test reads with it what the tools stored."""
+    migrate_database(get_engine())
     with open_session() as session:
         yield session

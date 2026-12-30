@@ -1,3 +1,4 @@
+import sqlite3
 from functools import cache
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from sqlalchemy import URL, Connection, Engine, create_engine, event, select, up
 from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.pool import ConnectionPoolEntry
 
+from agent_skills_mcp.atlas.names import split_trigrams_as_json
 from agent_skills_mcp.atlas.tables.history import Revision
 from agent_skills_mcp.settings import ServerSettings
 
@@ -18,6 +20,11 @@ def set_sqlite_pragmas(connection: DBAPIConnection, record: ConnectionPoolEntry)
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.close()
     connection.autocommit = False
+
+
+def add_trigger_functions(connection: sqlite3.Connection, record: ConnectionPoolEntry) -> None:
+    """Give a new connection the function that the triggers of the database call."""
+    connection.create_function("split_trigrams", 1, split_trigrams_as_json, deterministic=True)
 
 
 def close_revision(connection: Connection) -> None:
@@ -37,16 +44,21 @@ class Settings(BaseModel):
     rdf_base: str = "urn:data-atlas:"
 
     def get_engine(self) -> Engine:
-        """Open the database at this version of the tables."""
+        """A new engine on the database. Each connection of it has the pragmas and the function of the triggers."""
         engine = create_engine(URL.create("sqlite", database=str(self.database)))
         event.listen(engine, "connect", set_sqlite_pragmas)
+        event.listen(engine, "connect", add_trigger_functions)
         event.listen(engine, "commit", close_revision)
-        config = Config()
-        config.set_main_option("script_location", "agent_skills_mcp.atlas:migrations")
-        with engine.begin() as connection:
-            config.attributes["connection"] = connection
-            command.upgrade(config, "head")
         return engine
+
+
+def migrate_database(engine: Engine) -> None:
+    """Bring the tables of the database to this version. A program that opens the database runs it one time, at its start."""
+    config = Config()
+    config.set_main_option("script_location", "agent_skills_mcp.atlas:migrations")
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
 
 
 @cache

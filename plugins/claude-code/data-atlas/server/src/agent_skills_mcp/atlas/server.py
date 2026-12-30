@@ -4,7 +4,8 @@ from fastmcp import FastMCP
 from fastmcp.server.lifespan import lifespan
 
 from agent_skills_mcp.atlas.argument_errors.middleware import RewritePydanticErrors
-from agent_skills_mcp.atlas.sessions import get_sessionmaker
+from agent_skills_mcp.atlas.sessions import get_engine
+from agent_skills_mcp.atlas.settings import migrate_database
 from agent_skills_mcp.atlas.tools.edits import edit_entity, merge_entities
 from agent_skills_mcp.atlas.tools.entities import (
     create_entities,
@@ -22,7 +23,7 @@ def build_atlas_server() -> FastMCP:
 
     @lifespan
     async def run(server: object) -> AsyncGenerator[dict[str, object]]:
-        get_sessionmaker()
+        migrate_database(get_engine())
         yield {}
 
     mcp = FastMCP("data-atlas", lifespan=run)
