@@ -12,7 +12,9 @@ def test_a_new_label_keeps_the_old_one_as_an_alias(atlas: Atlas, finished: dict[
     """
     edited = atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "sales order"})
 
-    assert (edited["label"], edited["aliases"]) == ("sales order", ["orders"])
+    assert edited == {"edited_entity": finished["orders"]}
+    [found] = atlas("get_entities", entities=[finished["orders"]])["result"]
+    assert (found["label"], found["aliases"]) == ("sales order", ["orders"])
     assert [hit["id"] for hit in atlas("search_entities", search="orders")["result"]] == [finished["orders"]]
     assert [hit["id"] for hit in atlas("search_entities", search="Sales Order")["result"]] == [finished["orders"]]
 
@@ -25,9 +27,10 @@ def test_an_alias_can_become_the_label(atlas: Atlas, finished: dict[str, str]) -
     """
     atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "sales order"})
 
-    edited = atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "orders"})
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "orders"})
 
-    assert (edited["label"], edited["aliases"]) == ("orders", ["sales order"])
+    [found] = atlas("get_entities", entities=[finished["orders"]])["result"]
+    assert (found["label"], found["aliases"]) == ("orders", ["sales order"])
 
 
 def test_an_edit_changes_the_description_or_adds_aliases(atlas: Atlas, finished: dict[str, str]) -> None:
@@ -38,11 +41,10 @@ def test_an_edit_changes_the_description_or_adds_aliases(atlas: Atlas, finished:
     """
     atlas("edit_entity", entity=finished["orders"], change={"kind": "describe", "description": "what a customer buys"})
 
-    edited = atlas(
-        "edit_entity", entity=finished["orders"], change={"kind": "add_aliases", "aliases": ["purchases", "orders"]}
-    )
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "add_aliases", "aliases": ["purchases", "orders"]})
 
-    assert (edited["description"], edited["aliases"]) == ("what a customer buys", ["purchases"])
+    [found] = atlas("get_entities", entities=[finished["orders"]])["result"]
+    assert (found["description"], found["aliases"]) == ("what a customer buys", ["purchases"])
 
 
 def test_an_edit_with_two_changes_or_none_is_refused(atlas: Atlas, finished: dict[str, str]) -> None:

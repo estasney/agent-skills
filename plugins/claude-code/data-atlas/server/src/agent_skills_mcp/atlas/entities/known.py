@@ -1,8 +1,6 @@
 from dataclasses import dataclass
 from typing import assert_never
 
-from sqlalchemy.orm import Session
-
 from agent_skills_mcp.atlas.models.entities import FoundEntity, RedirectedEntity
 from agent_skills_mcp.atlas.models.ids import EntityId
 from agent_skills_mcp.atlas.tables.entities import Entity
@@ -25,9 +23,3 @@ def describe_known_entity(known: KnownEntity) -> FoundEntity | RedirectedEntity:
             return RedirectedEntity(redirected_from=merged, **dict(found))
         case _ as never:
             assert_never(never)
-
-
-def read_found_entity(session: Session, entity_id: EntityId) -> FoundEntity:
-    """The entity after the writes of the session."""
-    entity = session.get_one(Entity, entity_id, populate_existing=True)
-    return FoundEntity.model_validate(entity, from_attributes=True)

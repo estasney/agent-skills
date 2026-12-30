@@ -12,14 +12,14 @@ def test_a_linked_file_is_part_of_the_details_of_its_entity(
     """
     Arrange: a file in the inventory, and an entity.
     Act: link the file to the entity, then get the entity.
-    Assert: both replies have the file with its path.
+    Assert: the entity has the file with its path.
     """
     path = str(folder / "docs" / "orders.md")
 
-    edited = atlas("edit_entity", entity=finished["orders"], change={"kind": "link_files", "files": [path]})
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "link_files", "files": [path]})
 
     [found] = atlas("get_entities", entities=[finished["orders"]])["result"]
-    assert edited["files"] == found["files"] == [{"path": path}]
+    assert found["files"] == [{"path": path}]
 
 
 def test_a_link_to_a_file_of_another_entity_is_refused(atlas: Atlas, folder: Path, finished: dict[str, str]) -> None:
@@ -47,9 +47,10 @@ def test_an_unlink_removes_the_file_from_its_entity(atlas: Atlas, folder: Path, 
     path = str(folder / "docs" / "orders.md")
     atlas("edit_entity", entity=finished["orders"], change={"kind": "link_files", "files": [path]})
 
-    edited = atlas("edit_entity", entity=finished["orders"], change={"kind": "unlink_files", "files": [path]})
+    atlas("edit_entity", entity=finished["orders"], change={"kind": "unlink_files", "files": [path]})
 
-    assert edited["files"] == []
+    [found] = atlas("get_entities", entities=[finished["orders"]])["result"]
+    assert found["files"] == []
     with pytest.raises(ToolError, match=r"orders\.md is not linked to this entity"):
         atlas("edit_entity", entity=finished["orders"], change={"kind": "unlink_files", "files": [path]})
 

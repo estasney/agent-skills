@@ -24,6 +24,15 @@ class RedirectedEntity(FoundEntity):
     redirected_from: EntityId
 
 
+class EntitiesMerged(ClosedModel):
+    kept_entity: EntityId
+    merged_entities: list[EntityId]
+
+
+class EntityEdited(ClosedModel):
+    edited_entity: EntityId
+
+
 class SearchHit(ClosedModel):
     id: EntityId
     label: str

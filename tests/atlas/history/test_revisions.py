@@ -5,6 +5,7 @@ from fastmcp.exceptions import ToolError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from agent_skills_mcp.atlas.entities.edit import VerifiedChange, store_change
 from agent_skills_mcp.atlas.models.ids import EntityId
 from agent_skills_mcp.atlas.tables.base import Base
 from agent_skills_mcp.atlas.tables.history import Revision
@@ -60,13 +61,14 @@ def test_a_call_that_fails_after_a_change_leaves_no_revision_and_no_history(
     Assert: the call fails. The last revision is still the one of the description, and the history has no new row.
     """
 
-    def fail(session: Session, entity_id: EntityId) -> None:
-        raise RuntimeError("no read")
+    def fail_after_the_write(session: Session, entity_id: EntityId, change: VerifiedChange) -> None:
+        store_change(session, entity_id, change)
+        raise RuntimeError("no commit")
 
     atlas("edit_entity", entity=finished["orders"], change={"kind": "describe", "description": "what a customer buys"})
-    monkeypatch.setattr(entity_tools, "read_found_entity", fail)
+    monkeypatch.setattr(entity_tools, "store_change", fail_after_the_write)
 
-    with pytest.raises(ToolError, match="no read"):
+    with pytest.raises(ToolError, match="no commit"):
         atlas("edit_entity", entity=finished["orders"], change={"kind": "relabel", "label": "sales order"})
 
     entity, earlier = Base.metadata.tables["entity"], Base.metadata.tables["entity_history"]

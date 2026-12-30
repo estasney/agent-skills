@@ -13,8 +13,9 @@ def test_a_merge_keeps_the_lowest_id(atlas: Atlas, finished: dict[str, str]) -> 
 
     merged = atlas("merge_entities", entities=[other, kept])
 
-    assert (merged["id"], merged["aliases"]) == (kept, ["customer account"])
-    assert [found["id"] for found in atlas("get_entities", entities=[other])["result"]] == [kept]
+    assert merged == {"kept_entity": kept, "merged_entities": [other]}
+    [found] = atlas("get_entities", entities=[other])["result"]
+    assert (found["id"], found["aliases"]) == (kept, ["customer account"])
     assert [place["entity"] for place in atlas("get_mentions", entities=[other])["result"]] == [kept, kept]
     assert [hit["id"] for hit in atlas("search_entities", search="customer account")["result"]] == [kept]
 
@@ -30,14 +31,14 @@ def test_a_second_merge_and_a_merge_of_a_merged_entity_redirect_to_the_kept_one(
     atlas("merge_entities", entities=[finished["customer_account"], finished["customer account"]])
     atlas("merge_entities", entities=[finished["SalesOrderHeader"], finished["orders"]])
 
-    merged = atlas("merge_entities", entities=[finished["customer account"], finished["orders"]])
+    atlas("merge_entities", entities=[finished["customer account"], finished["orders"]])
 
-    assert (merged["label"], merged["aliases"]) == (
+    found = atlas("get_entities", entities=list(finished.values()))["result"]
+    assert [each["id"] for each in found] == [finished["customer_account"]] * 4
+    assert (found[0]["label"], found[0]["aliases"]) == (
         "customer_account",
         ["SalesOrderHeader", "customer account", "orders"],
     )
-    found = atlas("get_entities", entities=list(finished.values()))["result"]
-    assert [each["id"] for each in found] == [finished["customer_account"]] * 4
 
 
 def test_a_merge_moves_the_linked_files_to_the_kept_entity(
@@ -52,9 +53,10 @@ def test_a_merge_moves_the_linked_files_to_the_kept_entity(
     lower, higher = sorted((finished["customer_account"], finished["customer account"]), key=lambda each: int(each[1:]))
     atlas("edit_entity", entity=higher, change={"kind": "link_files", "files": [path]})
 
-    kept = atlas("merge_entities", entities=[lower, higher])
+    atlas("merge_entities", entities=[lower, higher])
 
-    assert (kept["id"], [file["path"] for file in kept["files"]]) == (lower, [path])
+    [kept] = atlas("get_entities", entities=[lower])["result"]
+    assert [file["path"] for file in kept["files"]] == [path]
 
 
 def test_the_kept_entity_can_take_the_label_and_the_description_of_a_merged_one(
@@ -69,8 +71,7 @@ def test_the_kept_entity_can_take_the_label_and_the_description_of_a_merged_one(
     atlas("merge_entities", entities=[kept, other])
 
     atlas("edit_entity", entity=kept, change={"kind": "relabel", "label": "customer account"})
-    edited = atlas(
-        "edit_entity", entity=kept, change={"kind": "describe", "description": "the customer account of the shop"}
-    )
+    atlas("edit_entity", entity=kept, change={"kind": "describe", "description": "the customer account of the shop"})
 
-    assert (edited["label"], edited["description"]) == ("customer account", "the customer account of the shop")
+    [found] = atlas("get_entities", entities=[kept])["result"]
+    assert (found["label"], found["description"]) == ("customer account", "the customer account of the shop")
