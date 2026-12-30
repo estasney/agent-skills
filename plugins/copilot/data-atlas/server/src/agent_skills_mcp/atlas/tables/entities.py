@@ -62,7 +62,7 @@ class Entity(HasHistory):
     @hybrid_property
     def redirect_target_id(self) -> EntityId:
         """The id of the entity that this id redirects to. An id that is not merged redirects to itself."""
-        return self.merged_into_id or self.id
+        return self.id if self.merged_into_id is None else self.merged_into_id
 
     @redirect_target_id.inplace.expression
     @classmethod
@@ -72,7 +72,7 @@ class Entity(HasHistory):
     @property
     def redirect_target(self) -> Entity:
         """The entity that this id redirects to."""
-        return self.merged_into or self
+        return self if self.merged_into is None else self.merged_into
 
 
 class FileLink(HasHistory):

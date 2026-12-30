@@ -1,3 +1,4 @@
+import asyncio
 import sys
 from pathlib import Path
 from typing import assert_never
@@ -6,8 +7,9 @@ from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import OWL, SDO, SKOS
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from uncalled_for import without_dependencies
 
-from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep, run_command
+from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.entities import Entity, FileLink
 from agent_skills_mcp.atlas.tables.files import Content, File
@@ -79,4 +81,5 @@ def export_turtle(session: Session = SessionDep, settings: Settings = GetSetting
 
 
 if __name__ == "__main__":
-    run_command(export_turtle)
+    # `without_dependencies` resolves the dependencies of the function, as the server does for a tool.
+    asyncio.run(without_dependencies(export_turtle)())
