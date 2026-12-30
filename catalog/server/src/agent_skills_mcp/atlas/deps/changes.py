@@ -20,9 +20,9 @@ from agent_skills_mcp.atlas.entities.edit import (
 )
 from agent_skills_mcp.atlas.models.changes import (
     AddAliasesChange,
-    DescribeChange,
+    DescriptionChange,
+    LabelChange,
     LinkFilesChange,
-    RelabelChange,
     SentChange,
     UnlinkFilesChange,
 )
@@ -55,12 +55,12 @@ def get_verified_change(
     change: SentChange = sent_change, known_entity: Entity = KnownEntityDep, session: Session = SessionDep
 ) -> VerifiedChange:
     match change:
-        case RelabelChange(label=label):
+        case LabelChange(label=label):
             wanted = NormalizedPair(label=normalize_name(label), description=known_entity.normalized_description)
             return Relabel(
                 label=label, normalized_label=get_unique_label_and_description(session, known_entity, wanted).label
             )
-        case DescribeChange(description=description):
+        case DescriptionChange(description=description):
             wanted = NormalizedPair(label=known_entity.normalized_label, description=normalize_name(description))
             return Describe(
                 description=description,

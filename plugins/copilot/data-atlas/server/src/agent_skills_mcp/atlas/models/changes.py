@@ -6,12 +6,12 @@ from agent_skills_mcp.atlas.models.base import ClosedModel, NonEmptyText
 from agent_skills_mcp.atlas.models.ids import EntityId
 
 
-class RelabelChange(ClosedModel):
+class LabelChange(ClosedModel):
     kind: Literal["relabel"]
     label: NonEmptyText = Field(description="the new label.\nThe old label becomes an alias.")
 
 
-class DescribeChange(ClosedModel):
+class DescriptionChange(ClosedModel):
     kind: Literal["describe"]
     description: NonEmptyText = Field(description="the new description")
 
@@ -36,7 +36,7 @@ class UnlinkFilesChange(ClosedModel):
 
 
 type Change = Annotated[
-    RelabelChange | DescribeChange | AddAliasesChange | LinkFilesChange | UnlinkFilesChange,
+    LabelChange | DescriptionChange | AddAliasesChange | LinkFilesChange | UnlinkFilesChange,
     Field(discriminator="kind"),
 ]
 SentChange = Annotated[
