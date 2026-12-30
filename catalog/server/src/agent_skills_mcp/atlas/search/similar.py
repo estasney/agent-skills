@@ -1,11 +1,11 @@
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from sqlalchemy import Integer, Select, String, column, func, select, values
+from sqlalchemy import JSON, Integer, Select, String, column, func, literal, select, true
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.models.ids import EntityId
-from agent_skills_mcp.atlas.names import NormalizedName, split_trigrams
+from agent_skills_mcp.atlas.names import NormalizedName
 from agent_skills_mcp.atlas.search.names import select_names
 from agent_skills_mcp.atlas.settings import Settings
 from agent_skills_mcp.atlas.tables.entities import Entity
@@ -27,17 +27,17 @@ def select_similar_entities(
     queried_names: Collection[NormalizedName], share: float, limit: int
 ) -> Select[NormalizedName, EntityId, str, str, str]:
     """A name is like a queried name when it has at least `share` of the trigrams of that one."""
+    name = func.json_each(literal(list(queried_names), JSON)).table_valued(column("value", String), name="name")
+    trigrams = func.split_trigrams(name.c.value)
+    gram = func.json_each(trigrams).table_valued(column("value", String), name="gram")
     queried = (
-        values(column("queried_name", String), column("gram", String), column("count", Integer), name="queried")
-        .data(
-            [
-                (queried_name, gram, len(grams))
-                for queried_name in queried_names
-                for grams in [split_trigrams(queried_name)]
-                for gram in grams
-            ]
+        select(
+            name.c.value.label("queried_name"),
+            gram.c.value.label("gram"),
+            func.json_array_length(trigrams, type_=Integer).label("count"),
         )
-        .cte()
+        .join_from(name, gram, true())
+        .cte("queried")
     )
     shared = func.count()
     likeness = shared * 1.0 / (queried.c.count + TrigramCount.count - shared)
@@ -78,7 +78,5 @@ def find_similar_entities(
     session: Session, settings: Settings, queried_names: Collection[NormalizedName]
 ) -> list[SimilarEntity]:
     """In the order of the queried names, the most alike first."""
-    if not any(split_trigrams(queried_name) for queried_name in queried_names):
-        return []
     similar = select_similar_entities(queried_names, settings.similarity, settings.candidate_limit)
     return [SimilarEntity(*row) for row in session.execute(similar)]

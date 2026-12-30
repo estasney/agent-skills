@@ -12,19 +12,18 @@ def normalize_name(text: str) -> NormalizedName:
     return NormalizedName(" ".join(unicodedata.normalize("NFKC", text).casefold().split()))
 
 
-def split_trigrams(name: NormalizedName) -> set[str]:
-    """Cut as PostgreSQL's pg_trgm cuts them."""
-    return {
-        padded[at : at + 3]
-        for word in re.findall(r"[^\W_]+", name)
-        for padded in [f"  {word} "]
-        for at in range(len(padded) - 2)
-    }
-
-
-def split_trigrams_as_json(name: NormalizedName) -> str:
-    """The triggers of the database call it for each new name."""
-    return json.dumps(sorted(split_trigrams(name)))
+def split_trigrams(name: NormalizedName) -> str:
+    """A JSON array, cut as PostgreSQL's pg_trgm cuts them. The database calls it in the triggers and in the search."""
+    return json.dumps(
+        sorted(
+            {
+                padded[at : at + 3]
+                for word in re.findall(r"[^\W_]+", name)
+                for padded in [f"  {word} "]
+                for at in range(len(padded) - 2)
+            }
+        )
+    )
 
 
 @dataclass(frozen=True)

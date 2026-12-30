@@ -9,7 +9,7 @@ from sqlalchemy import URL, Connection, Engine, create_engine, event, select, up
 from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.pool import ConnectionPoolEntry
 
-from agent_skills_mcp.atlas.names import split_trigrams_as_json
+from agent_skills_mcp.atlas.names import split_trigrams
 from agent_skills_mcp.atlas.tables.history import Revision
 from agent_skills_mcp.settings import ServerSettings
 
@@ -23,8 +23,8 @@ def set_sqlite_pragmas(connection: DBAPIConnection, record: ConnectionPoolEntry)
 
 
 def add_trigger_functions(connection: sqlite3.Connection, record: ConnectionPoolEntry) -> None:
-    """The triggers of the database call `split_trigrams`."""
-    connection.create_function("split_trigrams", 1, split_trigrams_as_json, deterministic=True)
+    """The triggers and the search call `split_trigrams` in SQL."""
+    connection.create_function("split_trigrams", 1, split_trigrams, deterministic=True)
 
 
 def close_revision(connection: Connection) -> None:
