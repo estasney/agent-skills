@@ -21,7 +21,7 @@ def select_unresolved_mentions(range_id: RangeId) -> Select[MentionId, Normalize
     """Each unresolved mention of a range: its id, its normalized name, and each exact text of its quotes one time."""
     exact_text = Content.text_between(Quote.start, Quote.stop)
     return (
-        select(Mention.id, Mention.key, func.json_group_array(exact_text.distinct(), type_=TextsFromJson()))
+        select(Mention.id, Mention.normalized_name, func.json_group_array(exact_text.distinct(), type_=TextsFromJson()))
         .join(Mention.quotes)
         .join(Mention.range)
         .join(Range.content)
@@ -36,12 +36,12 @@ def describe_unresolved_mentions(
 ) -> list[UnresolvedMention]:
     """Each mention with the entities that have a name like its name. `similar` is in the order of the names."""
     candidates = {
-        key: [Candidate.model_validate(each, from_attributes=True) for each in alike]
-        for key, alike in groupby(similar, key=lambda each: each.key)
+        sought_name: [Candidate.model_validate(each, from_attributes=True) for each in alike]
+        for sought_name, alike in groupby(similar, key=lambda each: each.sought_name)
     }
     return [
-        UnresolvedMention(id=mention_id, quotes=sorted(quotes), candidates=candidates.get(key, []))
-        for mention_id, key, quotes in mentions
+        UnresolvedMention(id=mention_id, quotes=sorted(quotes), candidates=candidates.get(normalized_name, []))
+        for mention_id, normalized_name, quotes in mentions
     ]
 
 

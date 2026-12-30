@@ -17,9 +17,9 @@ class VerifiedNewEntity:
     """A new entity whose label and description no entity has."""
 
     label: str
-    key: NormalizedName
+    normalized_label: NormalizedName
     description: str
-    description_key: NormalizedName
+    normalized_description: NormalizedName
 
 
 def get_verified_new_entities(
@@ -28,7 +28,7 @@ def get_verified_new_entities(
     pairs = [astuple(entity.normalized_pair) for entity in new_entities]
     taken = session.execute(
         select(Entity.label, Entity.redirect_target_id)
-        .where(tuple_(Entity.key, Entity.description_key).in_(pairs))
+        .where(tuple_(Entity.normalized_label, Entity.normalized_description).in_(pairs))
         .distinct()
     ).all()
     if taken:
@@ -36,9 +36,9 @@ def get_verified_new_entities(
     return [
         VerifiedNewEntity(
             label=entity.label,
-            key=entity.normalized_pair.label,
+            normalized_label=entity.normalized_pair.label,
             description=entity.description,
-            description_key=entity.normalized_pair.description,
+            normalized_description=entity.normalized_pair.description,
         )
         for entity in new_entities
     ]

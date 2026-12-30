@@ -39,8 +39,8 @@ def get_unused_pair(session: Session, known_entity: Entity, pair: NormalizedPair
     """The pair, when no other entity has it. An id that redirects to this entity is this entity."""
     other = session.scalars(
         select(Entity.redirect_target_id).where(
-            Entity.key == pair.label,
-            Entity.description_key == pair.description,
+            Entity.normalized_label == pair.label,
+            Entity.normalized_description == pair.description,
             Entity.redirect_target_id != known_entity.id,
         )
     ).first()
@@ -55,18 +55,20 @@ def get_verified_change(
     """The change, with what the database must have for it."""
     match change:
         case RelabelChange(label=label):
-            wanted = NormalizedPair(label=normalize_name(label), description=known_entity.description_key)
-            return Relabel(label=label, key=get_unused_pair(session, known_entity, wanted).label)
+            wanted = NormalizedPair(label=normalize_name(label), description=known_entity.normalized_description)
+            return Relabel(label=label, normalized_label=get_unused_pair(session, known_entity, wanted).label)
         case DescribeChange(description=description):
-            wanted = NormalizedPair(label=known_entity.key, description=normalize_name(description))
+            wanted = NormalizedPair(label=known_entity.normalized_label, description=normalize_name(description))
             return Describe(
                 description=description,
-                description_key=get_unused_pair(session, known_entity, wanted).description,
+                normalized_description=get_unused_pair(session, known_entity, wanted).description,
             )
         case AddAliasesChange(aliases=aliases):
             return AddAliases(
                 aliases=[
-                    NewAlias(text=alias, key=normalize_name(alias)) for alias in aliases if alias != known_entity.label
+                    NewAlias(text=alias, normalized_text=normalize_name(alias))
+                    for alias in aliases
+                    if alias != known_entity.label
                 ]
             )
         case LinkFilesChange(files=paths):

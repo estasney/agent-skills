@@ -16,7 +16,7 @@ class Relabel:
     """A new label. No other entity has it with the description of this entity."""
 
     label: str
-    key: NormalizedName
+    normalized_label: NormalizedName
 
 
 @dataclass(frozen=True)
@@ -24,13 +24,13 @@ class Describe:
     """A new description. No other entity has it with the label of this entity."""
 
     description: str
-    description_key: NormalizedName
+    normalized_description: NormalizedName
 
 
 @dataclass(frozen=True)
 class NewAlias:
     text: str
-    key: NormalizedName
+    normalized_text: NormalizedName
 
 
 @dataclass(frozen=True)

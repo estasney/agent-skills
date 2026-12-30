@@ -61,4 +61,4 @@ def test_a_mark_counts_code_points_from_the_start_of_the_content() -> None:
     """
     marks = find_marks("😀 Orders", 40, Directive("text=Orders"))
 
-    assert marks == [Mark(key=normalize_name("orders"), start=42, stop=48)]
+    assert marks == [Mark(normalized_name=normalize_name("orders"), start=42, stop=48)]

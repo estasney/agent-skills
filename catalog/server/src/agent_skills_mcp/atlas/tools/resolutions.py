@@ -30,7 +30,7 @@ def list_unresolved_mentions(
     The candidates are the entities with a name like the name of the mention, the most alike first.
     """
     mentions = session.execute(select_unresolved_mentions(known_range.id)).all()
-    similar = find_similar_entities(session, settings, [key for _, key, _ in mentions])
+    similar = find_similar_entities(session, settings, [normalized_name for _, normalized_name, _ in mentions])
     return Results(result=describe_unresolved_mentions(mentions, similar))
 
 

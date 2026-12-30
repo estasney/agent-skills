@@ -9,21 +9,21 @@ from agent_skills_mcp.atlas.names import NormalizedName
 from agent_skills_mcp.atlas.tables.base import entity_id_column
 from agent_skills_mcp.atlas.tables.files import File
 from agent_skills_mcp.atlas.tables.history import HasHistory
-from agent_skills_mcp.atlas.tables.names import Alias, trigram_count_key
+from agent_skills_mcp.atlas.tables.names import Alias
 
 
 class Entity(HasHistory):
     """
-    A thing that the files name. `key` is the normalized label.
+    A thing that the files name.
     No two entities that are not merged have the same normalized label and the same normalized description.
     """
 
     __tablename__ = "entity"
     __table_args__ = (
         Index(
-            "uq_entity_key_description_key",
-            "key",
-            "description_key",
+            "uq_entity_normalized_label_normalized_description",
+            "normalized_label",
+            "normalized_description",
             unique=True,
             sqlite_where=text("merged_into_id IS NULL"),
         ),
@@ -31,9 +31,11 @@ class Entity(HasHistory):
 
     id: Mapped[EntityId] = mapped_column(entity_id_column, primary_key=True)
     label: Mapped[str] = mapped_column()
-    key: Mapped[NormalizedName] = mapped_column(trigram_count_key(), index=True)
+    normalized_label: Mapped[NormalizedName] = mapped_column(
+        ForeignKey("trigram_count.key", deferrable=True, initially="DEFERRED"), index=True
+    )
     description: Mapped[str] = mapped_column()
-    description_key: Mapped[NormalizedName] = mapped_column()
+    normalized_description: Mapped[NormalizedName] = mapped_column()
     merged_into_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"), index=True)
 
     merged_into: Mapped[Entity | None] = relationship(remote_side="Entity.id", lazy="joined", join_depth=1)

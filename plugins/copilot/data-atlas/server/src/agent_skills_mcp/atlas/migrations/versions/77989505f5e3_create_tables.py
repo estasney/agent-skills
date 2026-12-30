@@ -49,7 +49,7 @@ def upgrade() -> None:
         "alias_history",
         sa.Column("entity_id", sa.Integer(), nullable=False),
         sa.Column("text", sa.String(), nullable=False),
-        sa.Column("key", sa.String(), nullable=False),
+        sa.Column("normalized_text", sa.String(), nullable=False),
         sa.Column("revision_id", sa.Integer(), nullable=False),
         sa.Column("ended_by_id", sa.Integer(), nullable=False),
         sa.ForeignKeyConstraint(
@@ -79,12 +79,12 @@ def upgrade() -> None:
         "entity",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("label", sa.String(), nullable=False),
-        sa.Column("key", sa.String(), nullable=False),
+        sa.Column("normalized_label", sa.String(), nullable=False),
         sa.Column("description", sa.String(), nullable=False),
-        sa.Column("description_key", sa.String(), nullable=False),
+        sa.Column("normalized_description", sa.String(), nullable=False),
         sa.Column("merged_into_id", sa.Integer(), nullable=True),
         sa.Column("revision_id", sa.Integer(), server_default=sa.text("0"), nullable=False),
-        sa.ForeignKeyConstraint(["key"], ["trigram_count.key"], initially="DEFERRED", deferrable=True),
+        sa.ForeignKeyConstraint(["normalized_label"], ["trigram_count.key"], initially="DEFERRED", deferrable=True),
         sa.ForeignKeyConstraint(
             ["merged_into_id"],
             ["entity.id"],
@@ -96,11 +96,11 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     with op.batch_alter_table("entity", schema=None) as batch_op:
-        batch_op.create_index(batch_op.f("ix_entity_key"), ["key"], unique=False)
+        batch_op.create_index(batch_op.f("ix_entity_normalized_label"), ["normalized_label"], unique=False)
         batch_op.create_index(batch_op.f("ix_entity_merged_into_id"), ["merged_into_id"], unique=False)
         batch_op.create_index(
-            "uq_entity_key_description_key",
-            ["key", "description_key"],
+            "uq_entity_normalized_label_normalized_description",
+            ["normalized_label", "normalized_description"],
             unique=True,
             sqlite_where=sa.text("merged_into_id IS NULL"),
         )
@@ -109,9 +109,9 @@ def upgrade() -> None:
         "entity_history",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("label", sa.String(), nullable=False),
-        sa.Column("key", sa.String(), nullable=False),
+        sa.Column("normalized_label", sa.String(), nullable=False),
         sa.Column("description", sa.String(), nullable=False),
-        sa.Column("description_key", sa.String(), nullable=False),
+        sa.Column("normalized_description", sa.String(), nullable=False),
         sa.Column("merged_into_id", sa.Integer(), nullable=True),
         sa.Column("revision_id", sa.Integer(), nullable=False),
         sa.Column("ended_by_id", sa.Integer(), nullable=False),
@@ -155,13 +155,13 @@ def upgrade() -> None:
         "alias",
         sa.Column("entity_id", sa.Integer(), nullable=False),
         sa.Column("text", sa.String(), nullable=False),
-        sa.Column("key", sa.String(), nullable=False),
+        sa.Column("normalized_text", sa.String(), nullable=False),
         sa.Column("revision_id", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.ForeignKeyConstraint(
             ["entity_id"],
             ["entity.id"],
         ),
-        sa.ForeignKeyConstraint(["key"], ["trigram_count.key"], initially="DEFERRED", deferrable=True),
+        sa.ForeignKeyConstraint(["normalized_text"], ["trigram_count.key"], initially="DEFERRED", deferrable=True),
         sa.ForeignKeyConstraint(
             ["revision_id"],
             ["revision.id"],
@@ -169,7 +169,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("entity_id", "text"),
     )
     with op.batch_alter_table("alias", schema=None) as batch_op:
-        batch_op.create_index(batch_op.f("ix_alias_key"), ["key"], unique=False)
+        batch_op.create_index(batch_op.f("ix_alias_normalized_text"), ["normalized_text"], unique=False)
 
     op.create_table(
         "file_link",
@@ -210,7 +210,7 @@ def upgrade() -> None:
         "mention",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("range_id", sa.Integer(), nullable=False),
-        sa.Column("key", sa.String(), nullable=False),
+        sa.Column("normalized_name", sa.String(), nullable=False),
         sa.Column("entity_id", sa.Integer(), nullable=True),
         sa.ForeignKeyConstraint(
             ["entity_id"],
@@ -221,7 +221,7 @@ def upgrade() -> None:
             ["range.id"],
         ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("range_id", "key"),
+        sa.UniqueConstraint("range_id", "normalized_name"),
     )
     with op.batch_alter_table("mention", schema=None) as batch_op:
         batch_op.create_index(batch_op.f("ix_mention_entity_id"), ["entity_id"], unique=False)
@@ -259,11 +259,11 @@ def upgrade() -> None:
         CREATE TRIGGER alias_history_update AFTER UPDATE ON alias
         WHEN OLD.entity_id IS NOT NEW.entity_id
             OR OLD.text IS NOT NEW.text
-            OR OLD."key" IS NOT NEW."key"
+            OR OLD.normalized_text IS NOT NEW.normalized_text
         BEGIN
             INSERT INTO revision (open) SELECT 0 WHERE NOT EXISTS (SELECT id FROM revision WHERE open = 0);
-            INSERT INTO alias_history (entity_id, text, "key", revision_id, ended_by_id)
-            SELECT OLD.entity_id, OLD.text, OLD."key", OLD.revision_id, id
+            INSERT INTO alias_history (entity_id, text, normalized_text, revision_id, ended_by_id)
+            SELECT OLD.entity_id, OLD.text, OLD.normalized_text, OLD.revision_id, id
             FROM revision WHERE open = 0 AND id <> OLD.revision_id;
             UPDATE alias SET revision_id = (SELECT id FROM revision WHERE open = 0) WHERE rowid = NEW.rowid;
         END
@@ -274,8 +274,8 @@ def upgrade() -> None:
         CREATE TRIGGER alias_history_delete AFTER DELETE ON alias
         BEGIN
             INSERT INTO revision (open) SELECT 0 WHERE NOT EXISTS (SELECT id FROM revision WHERE open = 0);
-            INSERT INTO alias_history (entity_id, text, "key", revision_id, ended_by_id)
-            SELECT OLD.entity_id, OLD.text, OLD."key", OLD.revision_id, id
+            INSERT INTO alias_history (entity_id, text, normalized_text, revision_id, ended_by_id)
+            SELECT OLD.entity_id, OLD.text, OLD.normalized_text, OLD.revision_id, id
             FROM revision WHERE open = 0 AND id <> OLD.revision_id;
         END
         """
@@ -294,15 +294,15 @@ def upgrade() -> None:
         CREATE TRIGGER entity_history_update AFTER UPDATE ON entity
         WHEN OLD.id IS NOT NEW.id
             OR OLD.label IS NOT NEW.label
-            OR OLD."key" IS NOT NEW."key"
+            OR OLD.normalized_label IS NOT NEW.normalized_label
             OR OLD.description IS NOT NEW.description
-            OR OLD.description_key IS NOT NEW.description_key
+            OR OLD.normalized_description IS NOT NEW.normalized_description
             OR OLD.merged_into_id IS NOT NEW.merged_into_id
         BEGIN
             INSERT INTO revision (open) SELECT 0 WHERE NOT EXISTS (SELECT id FROM revision WHERE open = 0);
-            INSERT INTO entity_history (id, label, "key", description, description_key, merged_into_id, revision_id,
+            INSERT INTO entity_history (id, label, normalized_label, description, normalized_description, merged_into_id, revision_id,
                 ended_by_id)
-            SELECT OLD.id, OLD.label, OLD."key", OLD.description, OLD.description_key, OLD.merged_into_id,
+            SELECT OLD.id, OLD.label, OLD.normalized_label, OLD.description, OLD.normalized_description, OLD.merged_into_id,
                 OLD.revision_id, id
             FROM revision WHERE open = 0 AND id <> OLD.revision_id;
             UPDATE entity SET revision_id = (SELECT id FROM revision WHERE open = 0) WHERE rowid = NEW.rowid;
@@ -314,9 +314,9 @@ def upgrade() -> None:
         CREATE TRIGGER entity_history_delete AFTER DELETE ON entity
         BEGIN
             INSERT INTO revision (open) SELECT 0 WHERE NOT EXISTS (SELECT id FROM revision WHERE open = 0);
-            INSERT INTO entity_history (id, label, "key", description, description_key, merged_into_id, revision_id,
+            INSERT INTO entity_history (id, label, normalized_label, description, normalized_description, merged_into_id, revision_id,
                 ended_by_id)
-            SELECT OLD.id, OLD.label, OLD."key", OLD.description, OLD.description_key, OLD.merged_into_id,
+            SELECT OLD.id, OLD.label, OLD.normalized_label, OLD.description, OLD.normalized_description, OLD.merged_into_id,
                 OLD.revision_id, id
             FROM revision WHERE open = 0 AND id <> OLD.revision_id;
         END
@@ -360,20 +360,20 @@ def upgrade() -> None:
     # A trigger below writes what follows from one fact. The code writes only the fact.
     # Fact: an entity has a name. The search index gets the trigrams of its normalized name.
     # `split_trigrams` is a function of the server. A connection without it cannot write a name.
-    for name, fact in (
-        ("alias_trigrams", "AFTER INSERT ON alias"),
-        ("entity_trigrams_insert", "AFTER INSERT ON entity"),
-        ("entity_trigrams_update", 'AFTER UPDATE OF "key" ON entity'),
+    for name, fact, normalized in (
+        ("alias_trigrams", "AFTER INSERT ON alias", "normalized_text"),
+        ("entity_trigrams_insert", "AFTER INSERT ON entity", "normalized_label"),
+        ("entity_trigrams_update", "AFTER UPDATE OF normalized_label ON entity", "normalized_label"),
     ):
         op.execute(
             f"""
             CREATE TRIGGER {name} {fact}
             BEGIN
                 INSERT INTO trigram_count ("key", count)
-                SELECT NEW."key", count(*) FROM json_each(split_trigrams(NEW."key")) WHERE TRUE
+                SELECT NEW.{normalized}, count(*) FROM json_each(split_trigrams(NEW.{normalized})) WHERE TRUE
                 ON CONFLICT DO NOTHING;
                 INSERT INTO trigram (gram, "key")
-                SELECT value, NEW."key" FROM json_each(split_trigrams(NEW."key")) WHERE TRUE
+                SELECT value, NEW.{normalized} FROM json_each(split_trigrams(NEW.{normalized})) WHERE TRUE
                 ON CONFLICT DO NOTHING;
             END
             """
@@ -385,7 +385,7 @@ def upgrade() -> None:
         WHEN NEW.label IS NOT OLD.label
         BEGIN
             DELETE FROM alias WHERE entity_id = NEW.id AND text = NEW.label;
-            INSERT INTO alias (entity_id, text, "key") VALUES (NEW.id, OLD.label, OLD."key")
+            INSERT INTO alias (entity_id, text, normalized_text) VALUES (NEW.id, OLD.label, OLD.normalized_label)
             ON CONFLICT DO NOTHING;
         END
         """
@@ -396,12 +396,12 @@ def upgrade() -> None:
         CREATE TRIGGER entity_merge AFTER UPDATE OF merged_into_id ON entity
         WHEN NEW.merged_into_id IS NOT NULL AND OLD.merged_into_id IS NULL
         BEGIN
-            INSERT INTO alias (entity_id, text, "key")
-            SELECT NEW.merged_into_id, name.text, name."key"
+            INSERT INTO alias (entity_id, text, normalized_text)
+            SELECT NEW.merged_into_id, name.text, name.normalized_text
             FROM (
-                SELECT NEW.label AS text, NEW."key" AS "key"
+                SELECT NEW.label AS text, NEW.normalized_label AS normalized_text
                 UNION ALL
-                SELECT text, "key" FROM alias WHERE entity_id = NEW.id
+                SELECT text, normalized_text FROM alias WHERE entity_id = NEW.id
             ) AS name
             WHERE name.text IS NOT (SELECT label FROM entity WHERE id = NEW.merged_into_id)
             ON CONFLICT DO NOTHING;
@@ -418,8 +418,9 @@ def upgrade() -> None:
         CREATE TRIGGER mention_entity_aliases AFTER UPDATE OF entity_id ON mention
         WHEN NEW.entity_id IS NOT NULL AND NEW.entity_id IS NOT OLD.entity_id
         BEGIN
-            INSERT INTO alias (entity_id, text, "key")
-            SELECT DISTINCT NEW.entity_id, substr(content.text, quote.start + 1, quote.stop - quote.start), NEW."key"
+            INSERT INTO alias (entity_id, text, normalized_text)
+            SELECT DISTINCT
+                NEW.entity_id, substr(content.text, quote.start + 1, quote.stop - quote.start), NEW.normalized_name
             FROM quote
             JOIN range ON range.id = NEW.range_id
             JOIN content ON content.id = range.content_id
@@ -489,16 +490,18 @@ def downgrade() -> None:
 
     op.drop_table("file_link")
     with op.batch_alter_table("alias", schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f("ix_alias_key"))
+        batch_op.drop_index(batch_op.f("ix_alias_normalized_text"))
 
     op.drop_table("alias")
     op.drop_table("trigram")
     op.drop_table("file_link_history")
     op.drop_table("entity_history")
     with op.batch_alter_table("entity", schema=None) as batch_op:
-        batch_op.drop_index("uq_entity_key_description_key", sqlite_where=sa.text("merged_into_id IS NULL"))
+        batch_op.drop_index(
+            "uq_entity_normalized_label_normalized_description", sqlite_where=sa.text("merged_into_id IS NULL")
+        )
         batch_op.drop_index(batch_op.f("ix_entity_merged_into_id"))
-        batch_op.drop_index(batch_op.f("ix_entity_key"))
+        batch_op.drop_index(batch_op.f("ix_entity_normalized_label"))
 
     op.drop_table("entity")
     op.drop_table("content")

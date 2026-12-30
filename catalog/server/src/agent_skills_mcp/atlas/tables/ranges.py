@@ -48,11 +48,11 @@ class Mention(Base):
     """A name that a range mentions. It is unresolved until it has an entity."""
 
     __tablename__ = "mention"
-    __table_args__ = (UniqueConstraint("range_id", "key"),)
+    __table_args__ = (UniqueConstraint("range_id", "normalized_name"),)
 
     id: Mapped[MentionId] = mapped_column(mention_id_column, primary_key=True)
     range_id: Mapped[RangeId] = mapped_column(range_id_column, ForeignKey("range.id"))
-    key: Mapped[NormalizedName] = mapped_column()
+    normalized_name: Mapped[NormalizedName] = mapped_column()
     entity_id: Mapped[EntityId | None] = mapped_column(entity_id_column, ForeignKey("entity.id"), index=True)
 
     range: Mapped[Range] = relationship()
