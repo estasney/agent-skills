@@ -51,8 +51,11 @@ def search_entities(
     Any other search returns similar names. `name` is the label or alias that was found.
     """
     normalized_name = normalize_name(search)
-    named = session.execute(select_entities_named(normalized_name)).all()
-    found = named or find_similar_entities(session, settings, [normalized_name])
+    match session.execute(select_entities_named(normalized_name)).all():
+        case []:
+            found = find_similar_entities(session, settings, [normalized_name])
+        case named:
+            found = named
     return Results(result=[SearchHit.model_validate(each, from_attributes=True) for each in found])
 
 

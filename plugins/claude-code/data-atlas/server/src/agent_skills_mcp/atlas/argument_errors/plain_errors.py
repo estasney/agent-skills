@@ -68,14 +68,12 @@ def describe_errors_at(
                 tagged = by_ref[mapping[json.dumps(bool(part))]]
                 lines += describe_errors_at(tagged, by_ref, where, found, depth + 1)
             case int(), None:
-                lines += describe_errors_at(
-                    node.items or ArgumentSchema(), by_ref, f"{where}[{part}]", found, depth + 1
-                )
+                lines += describe_errors_at(node.below(part), by_ref, f"{where}[{part}]", found, depth + 1)
             case str(), Discriminator(mapping=mapping) if part in mapping:
                 lines += describe_errors_at(by_ref[mapping[part]], by_ref, where, found, depth + 1)
             case str(), _:
-                child = node.properties.get(part, ArgumentSchema())
-                lines += describe_errors_at(child, by_ref, f"{where}.{part}" if where else part, found, depth + 1)
+                place = f"{where}.{part}" if where else part
+                lines += describe_errors_at(node.below(part), by_ref, place, found, depth + 1)
             case _ as never:
                 assert_never(never)
     return lines

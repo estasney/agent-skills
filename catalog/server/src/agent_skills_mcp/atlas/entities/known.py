@@ -23,6 +23,6 @@ def describe_known_entity(known: KnownEntity) -> FoundEntity | RedirectedEntity:
         case None:
             return found
         case str() as merged:
-            return RedirectedEntity(redirected_from=merged, **dict(found))
+            return RedirectedEntity(redirected_from=merged, **found.model_dump())
         case _ as never:
             assert_never(never)
