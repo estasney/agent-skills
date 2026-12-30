@@ -8,7 +8,7 @@ from rdflib.namespace import OWL, SKOS
 from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas.export import build_rdf_graph
-from agent_skills_mcp.atlas.settings import get_settings
+from agent_skills_mcp.atlas.settings import get_engine, get_settings
 from tests.atlas.conftest import Atlas
 
 
@@ -25,7 +25,7 @@ def test_the_graph_has_the_entities_their_names_and_their_mentions(
     atlas("edit_entity", entity=finished["orders"], change={"kind": "link_files", "files": [str(path)]})
     settings = get_settings()
 
-    with Session(settings.get_engine()) as session:
+    with Session(get_engine()) as session:
         graph = build_rdf_graph(session, settings)
 
     space = Namespace("urn:data-atlas:")

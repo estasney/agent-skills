@@ -42,14 +42,6 @@ class Settings(BaseModel):
     similarity: float = Field(default=0.5, gt=0, le=1)
     rdf_base: str = "urn:data-atlas:"
 
-    def get_engine(self) -> Engine:
-        """A new engine. Each connection of it has the pragmas and the trigger function."""
-        engine = create_engine(URL.create("sqlite", database=str(self.database)))
-        event.listen(engine, "connect", set_sqlite_pragmas)
-        event.listen(engine, "connect", add_trigger_functions)
-        event.listen(engine, "commit", close_revision)
-        return engine
-
 
 def migrate_database(engine: Engine) -> None:
     """A program that opens the database runs it one time, at its start."""
@@ -69,3 +61,13 @@ def get_settings() -> Settings:
         database=server.data_dir / Path(user.atlas_database).expanduser(),
         range_max=user.atlas_range_max,
     )
+
+
+@cache
+def get_engine() -> Engine:
+    """The one engine of the process. Each connection of it has the pragmas and the trigger function."""
+    engine = create_engine(URL.create("sqlite", database=str(get_settings().database)))
+    event.listen(engine, "connect", set_sqlite_pragmas)
+    event.listen(engine, "connect", add_trigger_functions)
+    event.listen(engine, "commit", close_revision)
+    return engine

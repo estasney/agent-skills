@@ -1,6 +1,5 @@
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
-from itertools import groupby
 from typing import NewType
 
 from sqlalchemy import Row, Select, bindparam, func, select, update
@@ -33,13 +32,16 @@ def select_unresolved_mentions(range_id: RangeId) -> Select[MentionId, Normalize
 def describe_unresolved_mentions(
     mentions: Sequence[Row[MentionId, NormalizedName, list[str]]], similar: Sequence[SimilarEntity]
 ) -> list[UnresolvedMention]:
-    """`similar` is in the order of the names."""
-    candidates = {
-        queried_name: [Candidate.model_validate(each, from_attributes=True) for each in alike]
-        for queried_name, alike in groupby(similar, key=lambda each: each.queried_name)
-    }
     return [
-        UnresolvedMention(id=mention_id, quotes=sorted(quotes), candidates=candidates.get(normalized_name, []))
+        UnresolvedMention(
+            id=mention_id,
+            quotes=sorted(quotes),
+            candidates=[
+                Candidate.model_validate(each, from_attributes=True)
+                for each in similar
+                if each.queried_name == normalized_name
+            ],
+        )
         for mention_id, normalized_name, quotes in mentions
     ]
 

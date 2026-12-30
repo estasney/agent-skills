@@ -64,11 +64,7 @@ def get_verified_change(
             )
         case AddAliasesChange(aliases=aliases):
             return AddAliases(
-                aliases=[
-                    NewAlias(text=alias, normalized_text=normalize_name(alias))
-                    for alias in aliases
-                    if alias != known_entity.label
-                ]
+                aliases=[NewAlias(text=alias, normalized_text=normalize_name(alias)) for alias in aliases]
             )
         case LinkFilesChange(files=paths):
             return LinkFiles(file_ids=find_files_to_link(session, known_entity, paths))

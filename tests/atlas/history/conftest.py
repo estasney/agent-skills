@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
-from agent_skills_mcp.atlas.sessions import get_engine, open_session
-from agent_skills_mcp.atlas.settings import migrate_database
+from agent_skills_mcp.atlas.deps.base import open_session
+from agent_skills_mcp.atlas.settings import get_engine, migrate_database
 
 
 @pytest.fixture

@@ -9,7 +9,6 @@ from agent_skills_mcp.atlas.tables.files import File
 
 
 def find_files_to_link(session: Session, known_entity: Entity, paths: Sequence[str]) -> list[int]:
-    """A file that this entity has already needs no link."""
     found = session.execute(
         select(File.path, File.id, FileLink.entity_id)
         .outerjoin(FileLink, FileLink.file_id == File.id)
@@ -24,7 +23,7 @@ def find_files_to_link(session: Session, known_entity: Entity, paths: Sequence[s
     ]
     if refused := not_files + taken:
         raise ToolError(". ".join(refused))
-    return [file_id for _, file_id, owner in found if owner is None]
+    return [file_id for _, file_id, _ in found]
 
 
 def find_files_to_unlink(session: Session, known_entity: Entity, paths: Sequence[str]) -> list[int]:

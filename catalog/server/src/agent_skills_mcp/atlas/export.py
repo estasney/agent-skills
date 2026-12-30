@@ -10,8 +10,7 @@ from sqlalchemy.orm import Session
 from uncalled_for import without_dependencies
 
 from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep
-from agent_skills_mcp.atlas.sessions import get_engine
-from agent_skills_mcp.atlas.settings import Settings, migrate_database
+from agent_skills_mcp.atlas.settings import Settings, get_engine, migrate_database
 from agent_skills_mcp.atlas.tables.entities import Entity, FileLink
 from agent_skills_mcp.atlas.tables.files import Content, File
 from agent_skills_mcp.atlas.tables.quotes import Quote

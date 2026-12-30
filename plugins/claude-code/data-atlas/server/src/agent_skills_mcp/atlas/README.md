@@ -87,7 +87,7 @@ A tool writes one fact. Triggers in the database write what follows from it. So 
 | a mention has an entity | each exact text of the mention becomes an alias of the entity |
 | a range is at the `resolve` stage and has no unresolved mention | the range is done |
 
-The trigger of the search index calls `split_trigrams`, a function of the server. `Settings.get_engine` in [settings.py](settings.py) gives it to each connection of the engine. A connection of another program does not have it, so that connection cannot write a name.
+The triggers and the search call `split_trigrams` in SQL. It is a function of the server. `get_engine` in [settings.py](settings.py) gives it to each connection of the engine. A connection of another program does not have it, so that connection cannot write a name.
 
 ## Refused arguments
 
@@ -136,7 +136,7 @@ The server makes the database file when there is none. The folder of the file mu
 
 ## The code
 
-Read [server.py](server.py) first. It adds the tools and the middleware. `get_settings` in [settings.py](settings.py) reads the settings one time for the process. `get_engine` in [sessions.py](sessions.py) makes the engine one time for the process. Neither one belongs to the MCP server, so a second server in the process uses the same ones. The server runs the migrations one time, at its start: its lifespan calls `migrate_database`.
+Read [server.py](server.py) first. It adds the tools and the middleware. `get_settings` in [settings.py](settings.py) reads the settings one time for the process. `get_engine` in the same file makes the engine one time for the process. Neither one belongs to the MCP server, so a second server in the process uses the same ones. The server runs the migrations one time, at its start: its lifespan calls `migrate_database`.
 
 | Part | Holds |
 | --- | --- |
@@ -151,8 +151,7 @@ Read [server.py](server.py) first. It adds the tools and the middleware. `get_se
 | [tables/](tables) | the tables. A content has the whole text of a file. A range is a part of that text, and the database cuts the part when code reads it. |
 | [tables/history.py](tables/history.py) | the revision, and the history table of each table that keeps its earlier rows |
 | [names.py](names.py) | the normalized form of a name, its trigrams, and the normalized pair of a label and a description |
-| [settings.py](settings.py) | the settings. `Settings.get_engine` is the one place that makes an engine. Each connection of the engine gets the pragmas and the function that the triggers call. Each commit on the engine closes its revision. `migrate_database` brings the tables to this version. |
-| [sessions.py](sessions.py) | the one engine and the sessions of the process. |
+| [settings.py](settings.py) | the settings, and `get_engine`, the one place that makes an engine. Each connection of the engine gets the pragmas and `split_trigrams`. Each commit on the engine closes its revision. `migrate_database` brings the tables to this version. |
 | [deps/](deps) | what a tool or a command receives. A dependency checks an argument against the database and returns a type that records the check. |
 | [argument_errors/](argument_errors) | the plain lines for arguments that Pydantic refuses, and the middleware that sends them |
 | [export.py](export.py) | the RDF graph and its command |
