@@ -36,8 +36,8 @@ def describe_unresolved_mentions(
 ) -> list[UnresolvedMention]:
     """Each mention with the entities that have a name like its name. `similar` is in the order of the names."""
     candidates = {
-        sought_name: [Candidate.model_validate(each, from_attributes=True) for each in alike]
-        for sought_name, alike in groupby(similar, key=lambda each: each.sought_name)
+        queried_name: [Candidate.model_validate(each, from_attributes=True) for each in alike]
+        for queried_name, alike in groupby(similar, key=lambda each: each.queried_name)
     }
     return [
         UnresolvedMention(id=mention_id, quotes=sorted(quotes), candidates=candidates.get(normalized_name, []))

@@ -58,7 +58,7 @@ An edit makes one change, and the `kind` of the change says which: `relabel`, `d
 
 A search first looks for a label or an alias that equals the name. Case and extra white space do not count. The name without these differences is its normalized name.
 
-When there is none, it gives the names that have at least half of the trigrams of the sought name, the most alike first. `customerAccount` finds `customer_account`, `order` finds `salesorderheader`, and `statuses` finds `status`.
+When there is none, it gives the names that have at least half of the trigrams of the queried name, the most alike first. `customerAccount` finds `customer_account`, `order` finds `salesorderheader`, and `statuses` finds `status`.
 
 ## History
 
