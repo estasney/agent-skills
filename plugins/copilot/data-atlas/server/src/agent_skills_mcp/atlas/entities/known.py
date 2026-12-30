@@ -1,9 +1,12 @@
 from dataclasses import dataclass
-from typing import assert_never
+from typing import NewType, assert_never
 
 from agent_skills_mcp.atlas.models.entities import FoundEntity, RedirectedEntity
 from agent_skills_mcp.atlas.models.ids import EntityId
 from agent_skills_mcp.atlas.tables.entities import Entity
+
+KnownEntityId = NewType("KnownEntityId", str)
+"""A Q id of an entity that is not merged. A dependency found it in the database."""
 
 
 @dataclass(frozen=True)

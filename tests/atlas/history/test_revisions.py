@@ -92,7 +92,7 @@ def test_marks_and_resolutions_make_no_revision_of_their_own(atlas: Atlas, range
     [header] = atlas("create_entities", entities=[{"label": "SalesOrderHeader", "description": "a table"}])[
         "entities_created"
     ]
-    atlas("resolve_mentions", range=range_id, resolutions=[{"mention": "M1", "entity": header["id"]}])
+    atlas("resolve_mentions", resolutions=[{"mention": "M1", "entity": header["id"]}])
 
     entity = Base.metadata.tables["entity"]
     assert session.scalars(select(Revision.id)).all() == [1]

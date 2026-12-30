@@ -22,7 +22,7 @@ def test_the_list_has_each_mention_without_an_entity_with_its_quotes(atlas: Atla
     ]
 
     before = atlas("list_unresolved_mentions", range=range_id)["result"]
-    atlas("resolve_mentions", range=range_id, resolutions=[{"mention": "M1", "entity": created["id"]}])
+    atlas("resolve_mentions", resolutions=[{"mention": "M1", "entity": created["id"]}])
     after = atlas("list_unresolved_mentions", range=range_id)["result"]
 
     assert [(mention["id"], mention["quotes"]) for mention in before] == [

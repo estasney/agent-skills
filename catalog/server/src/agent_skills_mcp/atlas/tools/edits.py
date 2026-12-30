@@ -20,10 +20,12 @@ def merge_entities(
     The reply has the id that is kept and the ids that redirect to it now.
     """
     session.execute(
-        update(Entity).where(Entity.id.in_(entities_to_merge.merged)).values(merged_into_id=entities_to_merge.kept)
+        update(Entity)
+        .where(Entity.id.in_(entities_to_merge.merged_entities))
+        .values(merged_into_id=entities_to_merge.kept_entity)
     )
     session.commit()
-    return EntitiesMerged(kept_entity=entities_to_merge.kept, merged_entities=entities_to_merge.merged)
+    return EntitiesMerged.model_validate(entities_to_merge, from_attributes=True)
 
 
 def edit_entity(

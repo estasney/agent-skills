@@ -26,14 +26,3 @@ def get_range_to_mark(known_range: Range = KnownRangeDep) -> Range:
     if known_range.stage is not Stage.mark:
         raise ToolError(f"{known_range.id} is at stage {known_range.stage}. It takes marks at stage {Stage.mark} only")
     return known_range
-
-
-def get_range_to_resolve(known_range: Range = KnownRangeDep) -> Range:
-    if known_range.stage is not Stage.resolve:
-        raise ToolError(
-            f"{known_range.id} is at stage {known_range.stage}. It takes resolutions at stage {Stage.resolve} only"
-        )
-    return known_range
-
-
-RangeToResolveDep = Depends(get_range_to_resolve)

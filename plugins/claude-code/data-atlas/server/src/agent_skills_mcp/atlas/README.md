@@ -42,7 +42,7 @@ The one argument `marks` has the range, the directives and `complete`. `complete
 
 All marks of one name in a range are one mention, and one resolution covers the mention. A mention has an M id. The quotes of a mention are the exact texts of its marks. They are a set: each exact text is there one time. `atlas_list_unresolved_mentions` gives the mentions of a range that have no entity yet. Each one has its quotes and its candidates, which are the entities with a name like the name of the mention.
 
-A resolution is a mention and the entity that it means. `atlas_resolve_mentions` stores the resolutions of a range at the `resolve` stage. One mention or one entity that the database does not have fails the whole call. The reply lists the mentions of the range that are still unresolved. A range at the `resolve` stage with no unresolved mention is done. So the last resolution of a range finishes it, and a range with no mention is done when its marks are complete. `atlas_revise_resolutions` changes the entity of mentions of ranges that are done.
+A resolution is a mention and the entity that it means. `atlas_resolve_mentions` stores resolutions. It takes a mention of a range at the `resolve` stage, and a mention of a range that is done, so the same call corrects a resolution. One mention or one entity that the database does not have fails the whole call, and so does a mention of a range at the `mark` stage. The reply lists the mentions that are still unresolved in the ranges of the sent mentions. A range at the `resolve` stage with no unresolved mention is done. So the last resolution of a range finishes it, and a range with no mention is done when its marks are complete.
 
 ## Entities
 

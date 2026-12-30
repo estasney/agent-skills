@@ -35,7 +35,6 @@ def test_the_atlas_group_serves_the_tools_with_their_prefix(data_dir: Path) -> N
         "atlas_merge_entities",
         "atlas_read_range",
         "atlas_resolve_mentions",
-        "atlas_revise_resolutions",
         "atlas_search_entities",
         "get_settings",
         "update_settings",

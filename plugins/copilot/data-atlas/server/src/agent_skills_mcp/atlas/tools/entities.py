@@ -72,7 +72,7 @@ def get_mentions(
 ) -> Results[EntityMention]:
     """
     List each place where the entities are mentioned: the file, the line and the exact quote.
-    `mention` is the M id that revise_resolutions takes.
+    `mention` is the M id that resolve_mentions takes.
     """
     places = session.execute(select_entity_mentions([each.entity.id for each in known_entities])).all()
     return Results(result=[EntityMention.model_validate(each, from_attributes=True) for each in places])

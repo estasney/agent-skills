@@ -23,7 +23,3 @@ SentResolutions = Annotated[
 
 class MentionsResolved(ClosedModel):
     unresolved_mentions: list[MentionId]
-
-
-class ResolutionsRevised(ClosedModel):
-    resolutions_revised: int

@@ -89,7 +89,6 @@ def finished(atlas: Atlas, range_id: str) -> dict[str, str]:
     )["entities_created"]
     atlas(
         "resolve_mentions",
-        range=range_id,
         resolutions=[
             {"mention": mention["id"], "entity": entity["id"]}
             for mention, entity in zip(mentions, created, strict=True)

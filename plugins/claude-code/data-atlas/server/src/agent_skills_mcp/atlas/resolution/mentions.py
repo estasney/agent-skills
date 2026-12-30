@@ -5,12 +5,12 @@ from typing import NewType
 from sqlalchemy import Row, Select, bindparam, func, select, update
 from sqlalchemy.orm import Session
 
+from agent_skills_mcp.atlas.entities.known import KnownEntityId
 from agent_skills_mcp.atlas.models.ids import MentionId, RangeId
 from agent_skills_mcp.atlas.models.mentions import Candidate, UnresolvedMention
 from agent_skills_mcp.atlas.names import NormalizedName
 from agent_skills_mcp.atlas.search.similar import SimilarEntity
 from agent_skills_mcp.atlas.tables.base import TextsFromJson
-from agent_skills_mcp.atlas.tables.entities import Entity
 from agent_skills_mcp.atlas.tables.files import Content
 from agent_skills_mcp.atlas.tables.quotes import Quote
 from agent_skills_mcp.atlas.tables.ranges import Mention, Range
@@ -46,24 +46,19 @@ def describe_unresolved_mentions(
     ]
 
 
-MentionIdOfRange = NewType("MentionIdOfRange", str)
-"""An M id that a dependency verified: a mention of the range of the call."""
-MentionIdOfDoneRange = NewType("MentionIdOfDoneRange", str)
-"""An M id that a dependency verified: a mention of a range that is done."""
-KnownEntityId = NewType("KnownEntityId", str)
-"""A Q id that a dependency verified: an entity of the database."""
+MentionIdOfMarkedRange = NewType("MentionIdOfMarkedRange", str)
+"""An M id of a mention of a range whose marks are complete. A dependency found it in the database."""
 
 
 @dataclass(frozen=True)
 class VerifiedResolution:
-    mention: MentionIdOfRange | MentionIdOfDoneRange
+    mention: MentionIdOfMarkedRange
     entity: KnownEntityId
 
 
 def store_resolutions(session: Session, verified_resolutions: Sequence[VerifiedResolution]) -> None:
-    """A merged id gives the entity that it was merged into. The triggers add the aliases and finish the range."""
-    redirect_target = select(Entity.redirect_target_id).where(Entity.id == bindparam("entity")).scalar_subquery()
+    """The triggers add the aliases and finish the range."""
     session.connection().execute(
-        update(Mention).where(Mention.id == bindparam("mention")).values(entity_id=redirect_target),
+        update(Mention).where(Mention.id == bindparam("mention")).values(entity_id=bindparam("entity")),
         [asdict(resolution) for resolution in verified_resolutions],
     )

@@ -70,7 +70,7 @@ def test_a_second_mark_of_one_place_changes_nothing(atlas: Atlas, range_id: str)
     atlas("mark_range", marks={"range": range_id, "directives": ["text=SalesOrderHeader"], "complete": True})
 
     [header] = atlas("create_entities", entities=[{"label": "header", "description": "a table"}])["entities_created"]
-    resolved = atlas("resolve_mentions", range=range_id, resolutions=[{"mention": "M1", "entity": header["id"]}])
+    resolved = atlas("resolve_mentions", resolutions=[{"mention": "M1", "entity": header["id"]}])
     assert resolved == {"unresolved_mentions": []}
     assert len(atlas("get_mentions", entities=[header["id"]])["result"]) == 1
 

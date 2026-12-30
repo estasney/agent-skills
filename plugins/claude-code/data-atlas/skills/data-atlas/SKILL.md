@@ -1,7 +1,7 @@
 ---
 name: data-atlas
 description: Extract RDF data from documents into Data Atlas. Use when the user asks to ingest a folder or repository for Data Atlas or to find which things its files mention.
-allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_ingest_location, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_pending_ranges, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_read_range, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_mark_range, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_unresolved_mentions, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_search_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_create_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_resolve_mentions, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_revise_resolutions, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_mentions, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_merge_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_edit_entity
+allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_ingest_location, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_pending_ranges, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_read_range, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_mark_range, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_list_unresolved_mentions, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_search_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_create_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_resolve_mentions, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_mentions, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_merge_entities, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_edit_entity
 ---
 
 ## Ingest
@@ -41,6 +41,6 @@ Do these steps for each range that you have. Then stop.
 
 Correct what you find wrong.
 
-- Use `atlas_revise_resolutions` when a mention of a range that is done has the wrong entity. `atlas_get_mentions` gives the M id of the mention.
+- Use `atlas_resolve_mentions` again when a mention has the wrong entity, also when its range is done. `atlas_get_mentions` gives the M id of the mention.
 - Use `atlas_merge_entities` when entities are the same thing.
 - Use `atlas_edit_entity` when a label or a description is wrong. Use it also when an alias is missing.

@@ -50,7 +50,7 @@ def test_a_place_in_the_second_range_of_a_file_has_the_line_of_the_file(
 
     atlas("mark_range", marks={"range": "R2", "directives": ["text=journal"], "complete": True})
     [journal] = atlas("create_entities", entities=[{"label": "journal", "description": "a table"}])["entities_created"]
-    atlas("resolve_mentions", range="R2", resolutions=[{"mention": "M1", "entity": journal["id"]}])
+    atlas("resolve_mentions", resolutions=[{"mention": "M1", "entity": journal["id"]}])
     places = atlas("get_mentions", entities=[journal["id"]])["result"]
 
     assert (second["line"], second["text"]) == (4, "".join(lines[3:]))

@@ -20,7 +20,7 @@ def test_a_resolved_mention_makes_its_exact_text_an_alias_of_the_entity(
     Act: resolve the mention to the entity.
     Assert: the entity has the exact text as an alias, and a search by that text finds the entity.
     """
-    atlas("resolve_mentions", range=range_id, resolutions=[{"mention": "M1", "entity": header}])
+    atlas("resolve_mentions", resolutions=[{"mention": "M1", "entity": header}])
 
     [found] = atlas("get_entities", entities=[header])["result"]
     assert found["aliases"] == ["SalesOrderHeader"]
@@ -37,10 +37,10 @@ def test_a_resolution_with_an_unknown_mention_or_entity_fails_and_writes_nothing
     """
     resolution = {"mention": "M1", "entity": header}
 
-    with pytest.raises(ToolError, match=f"^M9 is not a mention of {range_id}$"):
-        atlas("resolve_mentions", range=range_id, resolutions=[resolution, {**resolution, "mention": "M9"}])
+    with pytest.raises(ToolError, match=r"^M9 is not a mention of a range with complete marks$"):
+        atlas("resolve_mentions", resolutions=[resolution, {**resolution, "mention": "M9"}])
     with pytest.raises(ToolError, match=r"^Q99 is not an entity$"):
-        atlas("resolve_mentions", range=range_id, resolutions=[{"mention": "M1", "entity": "Q99"}])
+        atlas("resolve_mentions", resolutions=[{"mention": "M1", "entity": "Q99"}])
 
     assert [mention["id"] for mention in atlas("list_unresolved_mentions", range=range_id)["result"]] == ["M1"]
 
@@ -58,24 +58,24 @@ def test_a_resolution_to_a_merged_id_gives_the_mention_the_kept_entity(
     ]
     atlas("merge_entities", entities=[header, later["id"]])
 
-    atlas("resolve_mentions", range=range_id, resolutions=[{"mention": "M1", "entity": later["id"]}])
+    atlas("resolve_mentions", resolutions=[{"mention": "M1", "entity": later["id"]}])
 
     assert [place["entity"] for place in atlas("get_mentions", entities=[header])["result"]] == [header]
 
 
-def test_a_revise_changes_the_resolution_of_a_mention_of_a_done_range(atlas: Atlas, finished: dict[str, str]) -> None:
+def test_a_resolution_of_a_mention_of_a_done_range_corrects_it(atlas: Atlas, finished: dict[str, str]) -> None:
     """
     Arrange: a range that is done, where `customer account` and `customer_account` are two entities.
-    Act: revise the mention of `customer account` to the other entity.
-    Assert: the reply counts one resolution, and the other entity has both mentions and the name as an alias.
+    Act: resolve the mention of `customer account` to the other entity.
+    Assert: the reply lists no unresolved mention, and the other entity has both mentions and the name as an alias.
     """
     [place] = atlas("get_mentions", entities=[finished["customer account"]])["result"]
 
     revised = atlas(
-        "revise_resolutions", resolutions=[{"mention": place["mention"], "entity": finished["customer_account"]}]
+        "resolve_mentions", resolutions=[{"mention": place["mention"], "entity": finished["customer_account"]}]
     )
 
-    assert revised == {"resolutions_revised": 1}
+    assert revised == {"unresolved_mentions": []}
     assert [each["quote"] for each in atlas("get_mentions", entities=[finished["customer_account"]])["result"]] == [
         "customer_account",
         "customer account",
@@ -85,11 +85,14 @@ def test_a_revise_changes_the_resolution_of_a_mention_of_a_done_range(atlas: Atl
     ]
 
 
-def test_a_revise_of_a_mention_of_a_range_that_is_not_done_fails(atlas: Atlas, range_id: str, header: str) -> None:
+def test_a_mention_of_a_range_whose_marks_are_not_complete_takes_no_resolution(atlas: Atlas, range_id: str) -> None:
     """
-    Arrange: a range at the resolve stage with one mention.
-    Act: revise the mention.
-    Assert: the call fails.
+    Arrange: a range at the mark stage with one mark, and one entity.
+    Act: resolve the mention.
+    Assert: the call fails and names the mention.
     """
-    with pytest.raises(ToolError, match=r"^M1 is not a mention of a range that is done$"):
-        atlas("revise_resolutions", resolutions=[{"mention": "M1", "entity": header}])
+    atlas("mark_range", marks={"range": range_id, "directives": ["text=SalesOrderHeader"], "complete": False})
+    [entity] = atlas("create_entities", entities=[{"label": "header", "description": "a table"}])["entities_created"]
+
+    with pytest.raises(ToolError, match=r"^M1 is not a mention of a range with complete marks$"):
+        atlas("resolve_mentions", resolutions=[{"mention": "M1", "entity": entity["id"]}])

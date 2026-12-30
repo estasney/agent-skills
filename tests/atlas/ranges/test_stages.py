@@ -40,9 +40,9 @@ def test_a_range_is_done_when_its_last_mention_gets_an_entity(atlas: Atlas, fold
     )
     [header] = atlas("create_entities", entities=[{"label": "header", "description": "a table"}])["entities_created"]
 
-    first = atlas("resolve_mentions", range=range_id, resolutions=[{"mention": "M1", "entity": header["id"]}])
+    first = atlas("resolve_mentions", resolutions=[{"mention": "M1", "entity": header["id"]}])
     between = atlas("list_pending_ranges", root_folder=str(folder))
-    second = atlas("resolve_mentions", range=range_id, resolutions=[{"mention": "M2", "entity": header["id"]}])
+    second = atlas("resolve_mentions", resolutions=[{"mention": "M2", "entity": header["id"]}])
 
     assert (first, between) == ({"unresolved_mentions": ["M2"]}, {"unmarked": [], "unresolved": [range_id], "done": 0})
     assert second == {"unresolved_mentions": []}
@@ -67,16 +67,13 @@ def test_a_range_with_no_name_is_done_when_its_marks_are_complete(atlas: Atlas, 
     assert atlas("list_pending_ranges", root_folder=str(folder)) == {"unmarked": [], "unresolved": [], "done": 1}
 
 
-def test_a_range_that_is_done_takes_no_mark_and_no_resolution(atlas: Atlas, finished: dict[str, str]) -> None:
+def test_a_range_that_is_done_takes_no_mark(atlas: Atlas, finished: dict[str, str]) -> None:
     """
     Arrange: a range that is done.
-    Act: mark a name, then resolve a mention.
-    Assert: each call fails with the id and the stage of the range.
+    Act: mark a name.
+    Assert: the call fails with the id and the stage of the range.
     """
     with pytest.raises(ToolError) as mark:
         atlas("mark_range", marks={"range": "R1", "directives": ["text=joins"], "complete": True})
-    with pytest.raises(ToolError) as resolve:
-        atlas("resolve_mentions", range="R1", resolutions=[{"mention": "M1", "entity": finished["orders"]}])
 
     assert str(mark.value) == "R1 is at stage done. It takes marks at stage mark only"
-    assert str(resolve.value) == "R1 is at stage done. It takes resolutions at stage resolve only"

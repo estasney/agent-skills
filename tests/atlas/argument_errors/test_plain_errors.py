@@ -60,7 +60,7 @@ def test_a_field_of_an_object_in_a_list_gets_its_place_and_its_description(atlas
     sent = [{"mention": "M1", "entty": "Q1"}, {"mention": "M1", "entity": "X1"}]
 
     with pytest.raises(ToolError) as refused:
-        atlas("resolve_mentions", range="R1", resolutions=sent)
+        atlas("resolve_mentions", resolutions=sent)
 
     assert str(refused.value).splitlines() == [
         "resolutions[0].entity: Field required. Accepted: the Q id of the entity that the mention means",

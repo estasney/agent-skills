@@ -15,7 +15,7 @@ from agent_skills_mcp.atlas.tools.entities import (
 from agent_skills_mcp.atlas.tools.inventory import ingest_location
 from agent_skills_mcp.atlas.tools.marks import mark_range
 from agent_skills_mcp.atlas.tools.ranges import list_pending_ranges, read_range
-from agent_skills_mcp.atlas.tools.resolutions import list_unresolved_mentions, resolve_mentions, revise_resolutions
+from agent_skills_mcp.atlas.tools.resolutions import list_unresolved_mentions, resolve_mentions
 
 
 def build_atlas_server() -> FastMCP:
@@ -34,7 +34,6 @@ def build_atlas_server() -> FastMCP:
         list_unresolved_mentions,
         create_entities,
         resolve_mentions,
-        revise_resolutions,
         search_entities,
         get_entities,
         get_mentions,
