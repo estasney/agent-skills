@@ -47,20 +47,22 @@ def store_marks(session: Session, known_range: Range, verified_marks: Sequence[M
     """
     rows = [{"range_id": known_range.id, **asdict(mark)} for mark in verified_marks]
     of_range = bindparam("range_id", type_=range_id_column)
-    # SQLAlchemy refuses an empty list of rows.
-    if rows:
-        session.execute(
-            text("""
-                INSERT INTO mention (range_id, normalized_name) VALUES (:range_id, :normalized_name)
-                ON CONFLICT (range_id, normalized_name) DO NOTHING
-            """).bindparams(of_range),
-            rows,
-        )
-        session.execute(
-            text("""
-                INSERT INTO quote (mention_id, start, stop)
-                VALUES ((SELECT id FROM mention WHERE range_id = :range_id AND normalized_name = :normalized_name), :start, :stop)
-                ON CONFLICT (mention_id, start) DO NOTHING
-            """).bindparams(of_range),
-            rows,
-        )
+    session.execute(
+        text("""
+            INSERT INTO mention (range_id, normalized_name) VALUES (:range_id, :normalized_name)
+            ON CONFLICT (range_id, normalized_name) DO NOTHING
+        """).bindparams(of_range),
+        rows,
+    )
+    session.execute(
+        text("""
+            INSERT INTO quote (mention_id, start, stop)
+            VALUES (
+                (SELECT id FROM mention WHERE range_id = :range_id AND normalized_name = :normalized_name),
+                :start,
+                :stop
+            )
+            ON CONFLICT (mention_id, start) DO NOTHING
+        """).bindparams(of_range),
+        rows,
+    )

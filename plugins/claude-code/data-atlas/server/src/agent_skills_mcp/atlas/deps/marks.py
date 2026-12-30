@@ -17,10 +17,13 @@ sent_marks = CallArgument("marks")
 
 @dataclass(frozen=True)
 class VerifiedMarks:
-    """The marks of one call after the checks. The range takes marks, and each mark is at exactly one place of it."""
+    """
+    The marks of one call after the checks. The range takes marks, and each mark is at exactly one place of it.
+    `marks` is None when the range has no name.
+    """
 
     range: Range
-    marks: list[Mark]
+    marks: list[Mark] | None
     complete: bool
 
 
@@ -28,7 +31,7 @@ def get_verified_marks(sent: SentMarks = sent_marks, session: Session = SessionD
     known_range = get_range_to_mark(get_known_range(sent.range, session))
     match sent.directives:
         case None:
-            return VerifiedMarks(range=known_range, marks=[], complete=sent.complete)
+            return VerifiedMarks(range=known_range, marks=None, complete=sent.complete)
         case directives:
             range_text = session.scalars(select(Range.text).where(Range.id == known_range.id)).one()
             found = [(directive, find_marks(range_text, known_range.start, directive)) for directive in directives]

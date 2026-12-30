@@ -22,8 +22,13 @@ def mark_range(
     When `complete` is true, the range goes to the resolve stage.
     A range with no mention to resolve is done.
     """
-    store_marks(session, verified_marks.range, verified_marks.marks)
+    match verified_marks.marks:
+        case None:
+            marks_stored = 0
+        case marks:
+            store_marks(session, verified_marks.range, marks)
+            marks_stored = len(marks)
     if verified_marks.complete:
         verified_marks.range.stage = Stage.resolve
     session.commit()
-    return MarksStored(marks_stored=len(verified_marks.marks))
+    return MarksStored(marks_stored=marks_stored)
