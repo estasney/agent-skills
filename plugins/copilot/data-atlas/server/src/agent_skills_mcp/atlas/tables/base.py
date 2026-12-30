@@ -14,7 +14,7 @@ class Base(DeclarativeBase):
 
 
 class LetteredIdColumn(TypeDecorator[str]):
-    """An integer column whose value outside the database has the letter before the number, such as Q12."""
+    """An integer in the database, and text such as Q12 outside it."""
 
     impl = Integer
     cache_ok = True
@@ -42,7 +42,7 @@ class LetteredIdColumn(TypeDecorator[str]):
 
 
 class TextsFromJson(TypeDecorator[list[str]]):
-    """The type of an SQL expression that builds a JSON array of texts. Outside the database it is a list."""
+    """A JSON array of texts in SQL, and a list outside the database."""
 
     impl = JSON
     cache_ok = True

@@ -10,18 +10,17 @@ from agent_skills_mcp.atlas.settings import get_settings
 
 @cache
 def get_engine() -> Engine:
-    """The one engine of the process, on the database of its settings."""
+    """The one engine of the process."""
     return get_settings().get_engine()
 
 
 @cache
 def get_sessionmaker() -> sessionmaker[Session]:
-    """The sessions of the process, on its one engine."""
     return sessionmaker(get_engine())
 
 
 @contextmanager
 def open_session() -> Generator[Session]:
-    """A session that closes without a commit."""
+    """It closes without a commit."""
     with get_sessionmaker()() as session:
         yield session

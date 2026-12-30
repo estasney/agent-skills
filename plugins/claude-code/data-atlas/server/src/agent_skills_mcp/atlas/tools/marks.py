@@ -13,14 +13,9 @@ def mark_range(
 ) -> MarksStored:
     """
     Mark each place where the text of a range at the mark stage has a name.
-    All marks of one name in the range are one mention.
-    One directive that matches no place or more than one place fails the whole call, and the call marks nothing.
-    The error names each such directive.
-    Correct them and send all directives again.
-    A mark that the range already has stays as it is.
-    The reply has the number of marks that the call stored. It equals the number of directives.
+    One directive that does not match exactly one place fails the whole call, and the error names it.
+    The reply has the number of marks that the call stored.
     When `complete` is true, the range goes to the resolve stage.
-    A range with no mention to resolve is done.
     """
     match verified_marks.marks:
         case None:

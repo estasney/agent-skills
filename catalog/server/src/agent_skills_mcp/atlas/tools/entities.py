@@ -26,10 +26,8 @@ def create_entities(
 ) -> EntitiesCreated:
     """
     Create entities. Each one has a label and a description.
-    No two entities have the same label and the same description.
-    Case and extra white space do not count.
-    A new entity with the label and the description of an entity fails the whole call, and the call creates nothing.
-    The error names that entity. Use its Q id.
+    No two entities have the same label and the same description. Case and extra white space do not count.
+    A new entity that repeats an entity fails the whole call, and the error names that entity.
     The reply has the Q id of each new entity, in the order of the call.
     """
     created = session.execute(
@@ -49,11 +47,8 @@ def search_entities(
 ) -> Results[SearchHit]:
     """
     Find entities by name.
-    Each result has its id, label and description.
-    Its `name` is the label or alias that was found.
     A search that equals a label or an alias returns only the entities with that name.
-    Case and extra white space do not count.
-    Any other search returns similar names.
+    Any other search returns similar names. `name` is the label or alias that was found.
     """
     normalized_name = normalize_name(search)
     named = session.execute(select_entities_named(normalized_name)).all()
@@ -65,11 +60,8 @@ def get_entities(
     known_entities: list[KnownEntity] = KnownEntitiesDep,
 ) -> Results[FoundEntity | RedirectedEntity]:
     """
-    Return the label, the description, the aliases and the linked files of each entity.
-    A merged id is a redirect.
-    It returns the entity it was merged into.
-    That result names in `redirected_from` the id that it was redirected from.
-    A result for the own id of an entity has no `redirected_from`.
+    Return each entity with its aliases and its linked files.
+    A merged id returns the entity that it was merged into, with the merged id in `redirected_from`.
     """
     return Results(result=[describe_known_entity(each) for each in known_entities])
 
@@ -79,10 +71,8 @@ def get_mentions(
     session: Session = SessionDep,
 ) -> Results[EntityMention]:
     """
-    List each place where the entities are mentioned.
-    A place has the file, the line and the exact quote.
-    Its `mention` is the M id of its mention, which is the id that revise_resolutions takes.
-    A merged id returns the mentions of the entity it was merged into.
+    List each place where the entities are mentioned: the file, the line and the exact quote.
+    `mention` is the M id that revise_resolutions takes.
     """
     places = session.execute(select_entity_mentions([each.entity.id for each in known_entities])).all()
     return Results(result=[EntityMention.model_validate(each, from_attributes=True) for each in places])

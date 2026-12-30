@@ -15,7 +15,7 @@ sent_entity = CallArgument("entity")
 
 
 def get_known_entities(entities: SentEntities = sent_entities, session: Session = SessionDep) -> list[KnownEntity]:
-    """The redirect target of each sent id, in the order of the ids."""
+    """The redirect target of each sent id, in the same order."""
     sent = {entity.id: entity for entity in session.scalars(select(Entity).where(Entity.id.in_(entities)))}
     if unknown := [each for each in entities if each not in sent]:
         raise ToolError(f"{', '.join(unknown)} is not an entity")

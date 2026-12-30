@@ -13,7 +13,7 @@ from agent_skills_mcp.atlas.tables.names import Alias
 
 @dataclass(frozen=True)
 class Relabel:
-    """A new label. No other entity has it with the description of this entity."""
+    """No other entity has this label with the description of this entity."""
 
     label: str
     normalized_label: NormalizedName
@@ -21,7 +21,7 @@ class Relabel:
 
 @dataclass(frozen=True)
 class Describe:
-    """A new description. No other entity has it with the label of this entity."""
+    """No other entity has this description with the label of this entity."""
 
     description: str
     normalized_description: NormalizedName
@@ -35,21 +35,21 @@ class NewAlias:
 
 @dataclass(frozen=True)
 class AddAliases:
-    """Names that are not the label of the entity."""
+    """None of them is the label of the entity."""
 
     aliases: list[NewAlias]
 
 
 @dataclass(frozen=True)
 class LinkFiles:
-    """Files of the inventory that no entity has."""
+    """No entity has these files."""
 
     file_ids: list[int]
 
 
 @dataclass(frozen=True)
 class UnlinkFiles:
-    """Files that the entity has."""
+    """The entity has these files."""
 
     file_ids: list[int]
 
@@ -58,10 +58,7 @@ type VerifiedChange = Relabel | Describe | AddAliases | LinkFiles | UnlinkFiles
 
 
 def store_change(session: Session, entity_id: EntityId, change: VerifiedChange) -> None:
-    """
-    Write one change of an entity.
-    The triggers of the database make the earlier label an alias and index each new name.
-    """
+    """The triggers make the earlier label an alias and index each new name."""
     match change:
         case Relabel() | Describe():
             session.execute(update(Entity).where(Entity.id == entity_id).values(asdict(change)))

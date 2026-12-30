@@ -14,9 +14,8 @@ def list_pending_ranges(
     session: Session = SessionDep,
 ) -> RangesListed:
     """
-    List the ranges of the listed files below a root folder that are not done.
-    The reply has the R ids that wait for marks in `unmarked` and the R ids that wait for resolutions in `unresolved`.
-    It has the number of ranges that are done.
+    List the ranges below a root folder that are not done.
+    `unmarked` waits for marks, `unresolved` waits for resolutions, and `done` is a count.
     """
     stages = session.execute(
         select(Range.id, Range.stage)
@@ -36,11 +35,7 @@ def read_range(
     known_range: Range = KnownRangeDep,
     session: Session = SessionDep,
 ) -> TextRange:
-    """
-    Read the text of one range.
-    The reply has the stage of the range, the absolute path of the file, the line where the range starts, and the text.
-    The text is the one that the last ingest read.
-    """
+    """Read one range: its stage, the path of its file, its first line and its text."""
     text_range = session.execute(
         select(Range.id.label("range"), Range.stage, File.path, Range.line, Range.text)
         .join(Range.content)

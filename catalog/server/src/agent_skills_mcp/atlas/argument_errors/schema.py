@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 
 class Discriminator(BaseModel):
-    """The `discriminator` of a tagged union. `mapping` has the `$ref` of the node of each accepted tag."""
+    """`mapping` has the `$ref` of the node of each tag."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -13,7 +13,7 @@ class Discriminator(BaseModel):
 
 
 class ArgumentSchema(BaseModel):
-    """One node of the JSON schema of the arguments of a tool, with the keys that a plain line reads."""
+    """The keys of a node of a JSON schema that a plain line reads."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -26,7 +26,6 @@ class ArgumentSchema(BaseModel):
     definitions: dict[str, "ArgumentSchema"] = Field(default={}, alias="$defs")
 
     def follow(self, by_ref: Mapping[str, "ArgumentSchema"]) -> "ArgumentSchema":
-        """The node that the `$ref` of this node leads to."""
         match self.ref:
             case None:
                 return self

@@ -15,11 +15,7 @@ def ingest_location(
     settings: Settings = GetSettingsDep,
 ) -> LocationIngested:
     """
-    Ingest the files below a root folder.
-    Call it again to pick up new and changed files.
-    A changed file gets new ranges to mark and its old mentions stay.
-    A file that is gone or ignored keeps its records and is no longer listed.
+    Ingest the files below a root folder. Call it again to pick up new and changed files.
     The reply has the number of files and the number of new ranges to mark.
-    When `new_ranges` is 0, these files are already ingested.
     """
     return store_source_files(engine, root_folder, source_reader.read_files(root_folder), settings.range_max)

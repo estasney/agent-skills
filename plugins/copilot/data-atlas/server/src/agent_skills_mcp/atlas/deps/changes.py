@@ -36,7 +36,7 @@ UnusedPair = NewType("UnusedPair", NormalizedPair)
 
 
 def get_unused_pair(session: Session, known_entity: Entity, pair: NormalizedPair) -> UnusedPair:
-    """The pair, when no other entity has it. An id that redirects to this entity is this entity."""
+    """An id that redirects to this entity is this entity."""
     other = session.scalars(
         select(Entity.redirect_target_id).where(
             Entity.normalized_label == pair.label,
@@ -52,7 +52,6 @@ def get_unused_pair(session: Session, known_entity: Entity, pair: NormalizedPair
 def get_verified_change(
     change: SentChange = sent_change, known_entity: Entity = KnownEntityDep, session: Session = SessionDep
 ) -> VerifiedChange:
-    """The change, with what the database must have for it."""
     match change:
         case RelabelChange(label=label):
             wanted = NormalizedPair(label=normalize_name(label), description=known_entity.normalized_description)

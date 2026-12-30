@@ -7,7 +7,7 @@ from agent_skills_mcp.atlas.tables.base import Base
 
 
 class File(Base):
-    """A file in the inventory, as the last ingest of its root folder found it."""
+    """As the last ingest of its root folder found it."""
 
     __tablename__ = "file"
 
@@ -27,7 +27,7 @@ class File(Base):
 
 
 class Content(Base):
-    """One content of a file: the whole text that an ingest found in the file, stored one time."""
+    """The whole text that one ingest found in a file, stored one time."""
 
     __tablename__ = "content"
     __table_args__ = (UniqueConstraint("file_id", "hash"),)
@@ -51,11 +51,11 @@ class Content(Base):
 
     @classmethod
     def text_between(cls, start: SQLColumnExpression[int], stop: SQLColumnExpression[int]) -> ColumnElement[str]:
-        """In SQL: the part of the text from one offset to the next. An offset counts code points."""
+        """An offset counts code points."""
         return func.substr(cls.text, start + 1, stop - start)
 
     @classmethod
     def line_at(cls, offset: SQLColumnExpression[int]) -> ColumnElement[int]:
-        """In SQL: the number of the line that the text has at an offset. The first line is 1."""
+        """The first line is 1."""
         before = func.substr(cls.text, 1, offset)
         return 1 + func.length(before) - func.length(func.replace(before, "\n", ""))

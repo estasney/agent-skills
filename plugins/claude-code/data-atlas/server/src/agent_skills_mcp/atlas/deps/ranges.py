@@ -12,7 +12,6 @@ sent_range = CallArgument("range")
 
 
 def get_known_range(range_id: ListedRangeId = sent_range, session: Session = SessionDep) -> Range:
-    """The current range of the sent id."""
     match session.get(Range, range_id):
         case Range(is_current=True) as known_range:
             return known_range

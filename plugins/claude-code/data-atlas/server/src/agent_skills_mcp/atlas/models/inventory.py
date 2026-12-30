@@ -16,7 +16,6 @@ FolderPrefix = NewType("FolderPrefix", str)
 
 
 def get_folder_prefix(root_folder: Path) -> FolderPrefix:
-    """The start of the path of each file below a root folder."""
     return FolderPrefix(f"{root_folder}{os.sep}")
 
 

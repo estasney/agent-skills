@@ -8,10 +8,7 @@ from agent_skills_mcp.atlas.tables.base import Base
 
 
 class Revision(Base):
-    """
-    One tool call that changed a table with history.
-    `time` is in UTC. `open` is 0 until the commit, which sets it to NULL.
-    """
+    """`time` is in UTC. `open` is 0 until the commit, which sets it to NULL."""
 
     __tablename__ = "revision"
 
@@ -23,7 +20,7 @@ class Revision(Base):
 
 
 class HasHistory(Base):
-    """A table that keeps each earlier state of its rows. `revision_id` is the revision that wrote the row."""
+    """`revision_id` is the revision that wrote the row."""
 
     __abstract__ = True
 
@@ -39,7 +36,6 @@ class HasHistory(Base):
 
 
 def add_history_table(table: Table) -> None:
-    """Put the history table of a table into its metadata."""
     if untyped := [column.name for column in table.columns if isinstance(column.type, NullType)]:
         raise TypeError(f"{table.name} is defined before the table that {', '.join(untyped)} refers to")
     Table(

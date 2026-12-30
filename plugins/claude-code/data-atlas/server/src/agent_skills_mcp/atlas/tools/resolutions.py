@@ -24,9 +24,7 @@ def list_unresolved_mentions(
     session: Session = SessionDep,
 ) -> Results[UnresolvedMention]:
     """
-    List the mentions of a range that have no entity yet.
-    Each one has its M id, its quotes and its candidates.
-    The quotes are the exact texts of its marks, each text one time.
+    List the mentions of a range that have no entity yet, each with its quotes and its candidates.
     The candidates are the entities with a name like the name of the mention, the most alike first.
     """
     mentions = session.execute(select_unresolved_mentions(known_range.id)).all()
@@ -40,13 +38,9 @@ def resolve_mentions(
     session: Session = SessionDep,
 ) -> MentionsResolved:
     """
-    Resolve mentions of a range at the resolve stage: say which entity each one means.
-    One mention or one entity that the database does not have fails the whole call, and the call resolves nothing.
-    A merged id gives the entity that it was merged into.
-    Each exact text of a resolved mention becomes an alias of its entity.
-    The reply has the M ids of the range that are still unresolved.
-    When it has none, the range is done.
-    Call it again to resolve more mentions or to change a resolution.
+    Say which entity each mention of a range at the resolve stage means.
+    One mention or one entity that the database does not have fails the whole call.
+    The reply has the M ids of the range that are still unresolved. When it has none, the range is done.
     """
     store_resolutions(session, verified_resolutions)
     unresolved = session.scalars(
@@ -61,10 +55,8 @@ def revise_resolutions(
     session: Session = SessionDep,
 ) -> ResolutionsRevised:
     """
-    Change the entity of mentions of ranges that are done.
-    get_mentions gives the M id of each mention of an entity.
-    One mention or one entity that the database does not have fails the whole call, and the call changes nothing.
-    The reply has the number of resolutions that the call stored. It equals the number of resolutions.
+    Change the entity of mentions of ranges that are done. get_mentions gives the M ids.
+    One mention or one entity that the database does not have fails the whole call.
     """
     store_resolutions(session, verified_resolutions)
     session.commit()

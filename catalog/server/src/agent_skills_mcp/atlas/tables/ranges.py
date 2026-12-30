@@ -16,7 +16,7 @@ from agent_skills_mcp.atlas.tables.quotes import Quote
 
 
 class Range(Base):
-    """A part of the text of one content of a file. `start` counts code points from the start of that text."""
+    """`start` counts code points from the start of the text of its content."""
 
     __tablename__ = "range"
     __table_args__ = (UniqueConstraint("content_id", "start"),)
@@ -35,7 +35,7 @@ class Range(Base):
 
     @hybrid_property
     def is_current(self) -> bool:
-        """The range is part of the work: its content is the current content of a listed file."""
+        """Its content is the current content of a listed file."""
         return self.content.is_current
 
     @is_current.inplace.expression
@@ -45,7 +45,7 @@ class Range(Base):
 
 
 class Mention(Base):
-    """A name that a range mentions. It is unresolved until it has an entity."""
+    """It is unresolved until it has an entity."""
 
     __tablename__ = "mention"
     __table_args__ = (UniqueConstraint("range_id", "normalized_name"),)

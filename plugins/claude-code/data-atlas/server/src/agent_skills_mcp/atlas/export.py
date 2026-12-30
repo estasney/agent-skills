@@ -19,7 +19,7 @@ from agent_skills_mcp.atlas.tables.ranges import Mention, Range
 
 
 def build_rdf_graph(session: Session, settings: Settings) -> Graph:
-    """The database as RDF: the entities, the files, and each quote of a mention as an annotation."""
+    """Each quote of a mention is a Web Annotation."""
     atlas = Namespace(settings.rdf_base)
     oa = Namespace("http://www.w3.org/ns/oa#")
     graph = Graph()
@@ -77,7 +77,6 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
 
 
 def export_turtle(session: Session = SessionDep, settings: Settings = GetSettingsDep) -> None:
-    """Write the database of the settings to standard output as Turtle in UTF-8."""
     sys.stdout.buffer.write(build_rdf_graph(session, settings).serialize(format="turtle", encoding="utf-8"))
 
 

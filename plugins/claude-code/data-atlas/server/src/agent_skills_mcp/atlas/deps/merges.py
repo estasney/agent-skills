@@ -15,7 +15,7 @@ from agent_skills_mcp.atlas.tables.entities import Entity
 
 @dataclass(frozen=True)
 class EntitiesToMerge:
-    """Different entities. `kept` has the lowest id."""
+    """`kept` has the lowest id."""
 
     kept: EntityId
     merged: list[EntityId]
@@ -24,7 +24,6 @@ class EntitiesToMerge:
 def get_entities_to_merge(
     entities: SentEntitiesToMerge = sent_entities, session: Session = SessionDep
 ) -> EntitiesToMerge:
-    """The redirect targets of the sent ids, each one time, the lowest id first."""
     found = session.execute(
         select(Entity.id, Entity.redirect_target_id).where(Entity.id.in_(entities)).order_by(Entity.redirect_target_id)
     ).all()

@@ -14,7 +14,7 @@ from agent_skills_mcp.atlas.tables.names import Trigram, TrigramCount
 
 @dataclass(frozen=True)
 class SimilarEntity:
-    """An entity with a name like a queried normalized name. `name` is the name alike."""
+    """`name` is the name of the entity that is like the queried name."""
 
     queried_name: NormalizedName
     id: EntityId
@@ -26,10 +26,7 @@ class SimilarEntity:
 def select_similar_entities(
     queried_names: Collection[NormalizedName], share: float, limit: int
 ) -> Select[NormalizedName, EntityId, str, str, str]:
-    """
-    For each normalized name: the name, each entity with a name like it, and that name of the entity.
-    A name is like a normalized name when it has at least `share` of the trigrams of that one.
-    """
+    """A name is like a queried name when it has at least `share` of the trigrams of that one."""
     queried = (
         values(column("queried_name", String), column("gram", String), column("count", Integer), name="queried")
         .data(
@@ -80,7 +77,7 @@ def select_similar_entities(
 def find_similar_entities(
     session: Session, settings: Settings, queried_names: Collection[NormalizedName]
 ) -> list[SimilarEntity]:
-    """The entities with a name like each normalized name, in the order of the names, the most alike first."""
+    """In the order of the queried names, the most alike first."""
     if not any(split_trigrams(queried_name) for queried_name in queried_names):
         return []
     similar = select_similar_entities(queried_names, settings.similarity, settings.candidate_limit)

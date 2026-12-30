@@ -18,7 +18,6 @@ from agent_skills_mcp.atlas.tables.ranges import Mention, Range
 
 
 def select_unresolved_mentions(range_id: RangeId) -> Select[MentionId, NormalizedName, list[str]]:
-    """Each unresolved mention of a range: its id, its normalized name, and each exact text of its quotes one time."""
     exact_text = Content.text_between(Quote.start, Quote.stop)
     return (
         select(Mention.id, Mention.normalized_name, func.json_group_array(exact_text.distinct(), type_=TextsFromJson()))
@@ -34,7 +33,7 @@ def select_unresolved_mentions(range_id: RangeId) -> Select[MentionId, Normalize
 def describe_unresolved_mentions(
     mentions: Sequence[Row[MentionId, NormalizedName, list[str]]], similar: Sequence[SimilarEntity]
 ) -> list[UnresolvedMention]:
-    """Each mention with the entities that have a name like its name. `similar` is in the order of the names."""
+    """`similar` is in the order of the names."""
     candidates = {
         queried_name: [Candidate.model_validate(each, from_attributes=True) for each in alike]
         for queried_name, alike in groupby(similar, key=lambda each: each.queried_name)
@@ -55,17 +54,12 @@ KnownEntityId = NewType("KnownEntityId", str)
 
 @dataclass(frozen=True)
 class VerifiedResolution:
-    """A resolution whose mention and entity the dependencies verified."""
-
     mention: MentionIdOfRange | MentionIdOfDoneRange
     entity: KnownEntityId
 
 
 def store_resolutions(session: Session, verified_resolutions: Sequence[VerifiedResolution]) -> None:
-    """
-    Give each mention the entity of its resolution. A merged id gives the entity that it was merged into.
-    The triggers of the database add the aliases and finish the range.
-    """
+    """A merged id gives the entity that it was merged into. The triggers add the aliases and finish the range."""
     redirect_target = select(Entity.redirect_target_id).where(Entity.id == bindparam("entity")).scalar_subquery()
     session.connection().execute(
         update(Mention).where(Mention.id == bindparam("mention")).values(entity_id=redirect_target),

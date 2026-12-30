@@ -14,8 +14,6 @@ from agent_skills_mcp.atlas.tables.entities import Entity
 
 @dataclass(frozen=True)
 class VerifiedNewEntity:
-    """A new entity whose label and description no entity has."""
-
     label: str
     normalized_label: NormalizedName
     description: str

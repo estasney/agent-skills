@@ -8,7 +8,7 @@ from pydantic_core import CoreSchema, core_schema
 
 @dataclass(frozen=True)
 class StartsWithLetter:
-    """Text that is one letter and a positive whole number, such as Q12."""
+    """One letter and a positive whole number, such as Q12."""
 
     letter: str
 

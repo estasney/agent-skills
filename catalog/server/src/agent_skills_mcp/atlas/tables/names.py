@@ -8,8 +8,6 @@ from agent_skills_mcp.atlas.tables.history import HasHistory
 
 
 class TrigramCount(Base):
-    """The number of trigrams of a normalized name that search knows."""
-
     __tablename__ = "trigram_count"
 
     key: Mapped[NormalizedName] = mapped_column(primary_key=True)
@@ -17,8 +15,6 @@ class TrigramCount(Base):
 
 
 class Trigram(Base):
-    """One trigram of a normalized name."""
-
     __tablename__ = "trigram"
 
     gram: Mapped[str] = mapped_column(primary_key=True)

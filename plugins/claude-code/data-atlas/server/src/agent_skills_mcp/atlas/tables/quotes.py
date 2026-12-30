@@ -6,11 +6,7 @@ from agent_skills_mcp.atlas.tables.base import Base, mention_id_column
 
 
 class Quote(Base):
-    """
-    One place where the text has the name of a mention.
-    `start` and `stop` count code points from the start of the text of the content.
-    The content has the exact text and the line of the place.
-    """
+    """`start` and `stop` count code points from the start of the content."""
 
     __tablename__ = "quote"
 

@@ -23,12 +23,11 @@ def set_sqlite_pragmas(connection: DBAPIConnection, record: ConnectionPoolEntry)
 
 
 def add_trigger_functions(connection: sqlite3.Connection, record: ConnectionPoolEntry) -> None:
-    """Give a new connection the function that the triggers of the database call."""
+    """The triggers of the database call `split_trigrams`."""
     connection.create_function("split_trigrams", 1, split_trigrams_as_json, deterministic=True)
 
 
 def close_revision(connection: Connection) -> None:
-    """Close the open revision of the transaction."""
     is_open = Revision.open == 0
     if connection.scalars(select(Revision.id).where(is_open)).first() is not None:
         connection.execute(update(Revision).where(is_open).values(open=None))
@@ -44,7 +43,7 @@ class Settings(BaseModel):
     rdf_base: str = "urn:data-atlas:"
 
     def get_engine(self) -> Engine:
-        """A new engine on the database. Each connection of it has the pragmas and the function of the triggers."""
+        """A new engine. Each connection of it has the pragmas and the trigger function."""
         engine = create_engine(URL.create("sqlite", database=str(self.database)))
         event.listen(engine, "connect", set_sqlite_pragmas)
         event.listen(engine, "connect", add_trigger_functions)
@@ -53,7 +52,7 @@ class Settings(BaseModel):
 
 
 def migrate_database(engine: Engine) -> None:
-    """Bring the tables of the database to this version. A program that opens the database runs it one time, at its start."""
+    """A program that opens the database runs it one time, at its start."""
     config = Config()
     config.set_main_option("script_location", "agent_skills_mcp.atlas:migrations")
     with engine.begin() as connection:
@@ -63,7 +62,7 @@ def migrate_database(engine: Engine) -> None:
 
 @cache
 def get_settings() -> Settings:
-    """The settings of the process, read once from the environment and the files that the server reads."""
+    """Read one time for the process."""
     server = ServerSettings()
     user = server.current_user_settings()
     return Settings(

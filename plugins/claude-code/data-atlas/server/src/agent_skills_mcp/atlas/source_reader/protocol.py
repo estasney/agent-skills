@@ -6,7 +6,7 @@ from typing import Protocol
 
 @dataclass(frozen=True)
 class SourceFile:
-    """A file that a source reader read. `text` is None when the bytes are not UTF-8 text."""
+    """`text` is None when the bytes are not UTF-8 text."""
 
     path: Path
     hash: str

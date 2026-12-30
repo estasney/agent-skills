@@ -9,7 +9,7 @@ from agent_skills_mcp.atlas.argument_errors.plain_errors import describe_argumen
 
 
 class RewritePydanticErrors(Middleware):
-    """Replaces the Pydantic text for refused arguments with one plain line for each error."""
+    """One plain line for each refused argument."""
 
     def __init__(self, server: FastMCP) -> None:
         self.server = server

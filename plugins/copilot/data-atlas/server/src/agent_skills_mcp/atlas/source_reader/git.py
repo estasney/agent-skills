@@ -8,7 +8,7 @@ from agent_skills_mcp.atlas.source_reader.protocol import SourceFile
 
 
 def list_unignored_files(root_folder: Path) -> list[Path]:
-    """The files below a folder that git does not ignore. A folder outside a repository has only its own ignore files."""
+    """A folder outside a repository has only its own ignore files."""
     others = ("ls-files", "-z", "--others", "--exclude-standard")
     listed = subprocess.run(["git", "-C", root_folder, *others, "--cached"], capture_output=True, check=False)
     if listed.returncode != 0:
@@ -23,7 +23,7 @@ def list_unignored_files(root_folder: Path) -> list[Path]:
 
 
 class GitSourceReader:
-    """Reads each file below a root folder that git does not ignore. It skips a file that it cannot read."""
+    """It skips a file that it cannot read."""
 
     def read_files(self, root_folder: Path) -> Iterator[SourceFile]:
         for path in list_unignored_files(root_folder):

@@ -10,7 +10,6 @@ from agent_skills_mcp.atlas.tables.ranges import Mention, Range
 
 
 def select_entity_mentions(entities: Sequence[EntityId]) -> Select[EntityId, MentionId, str, int, str]:
-    """Each quote of each mention of the entities: the entity, the mention, the file, the line and the exact text."""
     return (
         select(
             Entity.id.label("entity"),

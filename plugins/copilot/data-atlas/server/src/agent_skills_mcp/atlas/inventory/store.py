@@ -13,7 +13,6 @@ from agent_skills_mcp.atlas.tables.ranges import Range
 def store_source_files(
     engine: Engine, root_folder: Path, source_files: Iterable[SourceFile], size: int
 ) -> LocationIngested:
-    """Make the inventory match the files that were read below a root folder."""
     found = [{"path": str(file.path), "hash": file.hash, "text": file.text} for file in source_files]
     with engine.begin() as conn:
         conn.execute(text("CREATE TEMP TABLE found (path TEXT PRIMARY KEY, hash TEXT NOT NULL, text TEXT)"))

@@ -2,7 +2,7 @@ from collections.abc import Iterator
 
 
 def cut_text_into_ranges(text: str, size: int) -> Iterator[int]:
-    """The start of each range of a text. A range has at most `size` code points."""
+    """The start of each range. A range has at most `size` code points."""
     start = 0
     while start < len(text):
         next_start = min(start + size, len(text))  # at most `size` code points

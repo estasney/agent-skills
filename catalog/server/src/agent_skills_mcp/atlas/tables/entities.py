@@ -13,10 +13,7 @@ from agent_skills_mcp.atlas.tables.names import Alias
 
 
 class Entity(HasHistory):
-    """
-    A thing that the files name.
-    No two entities that are not merged have the same normalized label and the same normalized description.
-    """
+    """No two entities that are not merged have the same normalized label and the same normalized description."""
 
     __tablename__ = "entity"
     __table_args__ = (
@@ -61,7 +58,7 @@ class Entity(HasHistory):
 
     @hybrid_property
     def redirect_target_id(self) -> EntityId:
-        """The id of the entity that this id redirects to. An id that is not merged redirects to itself."""
+        """An id that is not merged redirects to itself."""
         return self.id if self.merged_into_id is None else self.merged_into_id
 
     @redirect_target_id.inplace.expression
@@ -71,13 +68,10 @@ class Entity(HasHistory):
 
     @property
     def redirect_target(self) -> Entity:
-        """The entity that this id redirects to."""
         return self if self.merged_into is None else self.merged_into
 
 
 class FileLink(HasHistory):
-    """The link of a file of the inventory to an entity."""
-
     __tablename__ = "file_link"
 
     file_id: Mapped[int] = mapped_column(ForeignKey("file.id"), primary_key=True)

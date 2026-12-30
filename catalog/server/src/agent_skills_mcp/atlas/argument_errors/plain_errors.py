@@ -10,7 +10,6 @@ from agent_skills_mcp.atlas.argument_errors.schema import ArgumentSchema, Discri
 
 
 def start_line(where: str, sent: object) -> str:
-    """The start of a line: where the error is and what was sent there."""
     match sent:
         case str() as text if len(text) > 80:
             return f"{where} is {json.dumps(text[:80] + '…', ensure_ascii=False)}."
@@ -21,7 +20,7 @@ def start_line(where: str, sent: object) -> str:
 
 
 def write_error_line(where: str, error: ErrorDetails, accepted: list[str]) -> str:
-    """The line for one error. `where` names the argument and the part of it, such as `resolutions[1].entity`."""
+    """`where` is the place of the error, such as `resolutions[1].entity`."""
     start = start_line(where, error["input"])
     if error["type"] == "value_error":
         return f"{start} {error['msg'].removeprefix('Value error, ')}"
@@ -33,10 +32,7 @@ def write_error_line(where: str, error: ErrorDetails, accepted: list[str]) -> st
 def write_tag_line(
     where: str, error: ErrorDetails, discriminator: Discriminator, by_ref: Mapping[str, ArgumentSchema]
 ) -> str:
-    """
-    The line for a tagged union whose tag is missing or is not an accepted tag.
-    Each accepted tag is shown as the schema has it, so a text has quotes and `true` has none.
-    """
+    """A tag is shown as the schema has it: a text has quotes, `true` has none."""
     key = f"{where}.{discriminator.property_name}"
     accepted = " or ".join(
         json.dumps(by_ref[ref].properties[discriminator.property_name].const, ensure_ascii=False)
@@ -52,7 +48,7 @@ def write_tag_line(
 def describe_errors_at(
     schema: ArgumentSchema, by_ref: Mapping[str, ArgumentSchema], where: str, errors: list[ErrorDetails], depth: int
 ) -> list[str]:
-    """The lines for the errors at one node of the schema and below it. `depth` is the part of `loc` that the node is at."""
+    """`depth` is the index in `loc` of this node of the schema."""
     node = schema.follow(by_ref)
     accepted = [f"Accepted: {node.description.partition('\n')[0].rstrip('.')}"] if node.description else []
     lines = [
@@ -86,7 +82,6 @@ def describe_errors_at(
 
 
 def describe_argument_errors(error: ValidationError, parameters: Mapping[str, object]) -> list[str]:
-    """One plain line for each error that Pydantic found in the arguments of a tool call."""
     schema = ArgumentSchema.model_validate(parameters)
     by_ref = {f"#/$defs/{name}": node for name, node in schema.definitions.items()}
     return describe_errors_at(schema, by_ref, "", error.errors(include_url=False), 0)

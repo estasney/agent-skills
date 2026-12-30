@@ -9,7 +9,7 @@ from agent_skills_mcp.atlas.tables.files import File
 
 
 def find_files_to_link(session: Session, known_entity: Entity, paths: Sequence[str]) -> list[int]:
-    """The id of each file that no entity has. A file that this entity has needs no link."""
+    """A file that this entity has already needs no link."""
     found = session.execute(
         select(File.path, File.id, FileLink.entity_id)
         .outerjoin(FileLink, FileLink.file_id == File.id)
@@ -28,7 +28,6 @@ def find_files_to_link(session: Session, known_entity: Entity, paths: Sequence[s
 
 
 def find_files_to_unlink(session: Session, known_entity: Entity, paths: Sequence[str]) -> list[int]:
-    """The id of each file, when this entity has each of them."""
     linked = session.execute(
         select(File.path, File.id)
         .join(FileLink, FileLink.file_id == File.id)

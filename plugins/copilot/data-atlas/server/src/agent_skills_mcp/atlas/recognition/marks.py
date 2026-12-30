@@ -13,10 +13,7 @@ from agent_skills_mcp.atlas.tables.ranges import Range
 
 @dataclass(frozen=True)
 class Mark:
-    """
-    One place where a text has a name.
-    `start` and `stop` count code points from the start of the text of the content.
-    """
+    """`start` and `stop` count code points from the start of the content."""
 
     normalized_name: NormalizedName
     start: int
@@ -24,7 +21,6 @@ class Mark:
 
 
 def find_marks(range_text: str, range_start: int, directive: Directive) -> list[Mark]:
-    """The mark at each place where the directive matches the text of a range."""
     terms = directive.terms
     after_prefix = "" if terms.prefix is None else f"(?<={re.escape(terms.prefix)})"
     through_end = "" if terms.end is None else f".*?{re.escape(terms.end)}"
@@ -41,10 +37,7 @@ def find_marks(range_text: str, range_start: int, directive: Directive) -> list[
 
 
 def store_marks(session: Session, known_range: Range, verified_marks: Sequence[Mark]) -> None:
-    """
-    Store each mark as a quote of the mention of its name.
-    All marks of one name in a range are one mention. A mark that the range already has changes nothing.
-    """
+    """All marks of one name in a range are one mention. A mark that the range has already changes nothing."""
     rows = [{"range_id": known_range.id, **asdict(mark)} for mark in verified_marks]
     of_range = bindparam("range_id", type_=range_id_column)
     session.execute(

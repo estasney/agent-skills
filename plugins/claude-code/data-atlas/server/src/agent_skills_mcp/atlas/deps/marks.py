@@ -17,10 +17,7 @@ sent_marks = CallArgument("marks")
 
 @dataclass(frozen=True)
 class VerifiedMarks:
-    """
-    The marks of one call after the checks. The range takes marks, and each mark is at exactly one place of it.
-    `marks` is None when the range has no name.
-    """
+    """`marks` is None when the range has no name."""
 
     range: Range
     marks: list[Mark] | None
