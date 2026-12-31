@@ -1,83 +1,84 @@
 # Data Atlas
 
-Data Atlas reads your files and stores what they name. Give an agent a folder. It reads each part of the text and marks the names that it finds. It records the entity that each marked name means. Then ask what a name means and where it is used. The export writes the database as RDF.
+Data Atlas is Wikidata for an agent. It ingests the files of a folder and cuts each text into ranges. An agent marks the names in a range and says which entity each name means. People and agents then search, read, edit and merge the entities. The export writes the database as RDF.
 
 ## How it works
 
-1. An ingest adds the files below a root folder to the inventory. It stores the whole text of each text file and cuts it into ranges.
-2. An agent reads each range and marks the names that it finds in the text.
-3. The agent says which entity each marked name means. It creates the entity when Data Atlas does not have it.
+1. An ingest stores the text of each file below a root folder and cuts it into ranges.
+2. An agent marks the names in each range. This is entity recognition.
+3. The agent says which entity each name means. This is entity resolution.
 4. Search and lookup answer from what was recorded.
 
-Steps 2 and 3 are entity recognition and resolution. Recognition is step 2. Resolution is step 3.
-
-The data-atlas plugin has an MCP server with one tool for each step. [tools/](tools) has one function for each tool. The docstring of the function is the text that an agent reads.
+[tools/](tools) has one function for each tool. Its docstring is the text that an agent reads.
 
 ## The inventory
 
-`atlas_ingest_location` ingests the files below a root folder that git does not ignore. A folder outside a repository has only its own `.gitignore` files. A folder with its own repository inside the root folder is not read. Ingest that folder as a root folder of its own. The reply has two counts: the files, and the new ranges to mark. When `new_ranges` is 0, these files are already ingested.
+An ingest reads the files below a root folder that git does not ignore. A folder outside a repository has only its own `.gitignore` files. A repository inside the root folder is not read. Ingest it as a root folder of its own.
 
-A file in the inventory is not an entity. An agent links a file to an entity with `atlas_edit_entity`, and unlinks it the same way. `atlas_get_entities` returns the linked files. A file has at most one entity, as a Wikipedia page has at most one Wikidata item. A link to a file that another entity has is refused.
+A content is the whole text of a file, stored one time. A file whose bytes are not UTF-8, or have a NUL byte, is in the inventory with no content.
 
-A content of a file is the whole text that an ingest found in the file. The database stores that text one time. A file whose bytes are not UTF-8, or have a NUL byte, is not text. It is in the inventory and has no content.
+The next ingest of a root folder updates the inventory from the disk.
 
-The next ingest of a root folder brings the inventory in line with the disk.
-
-- A changed file gets a new content with new ranges. The earlier content stays, with its ranges and their mentions.
-- A file back at an earlier content gets the ranges of that content again. That content is not stored or cut a second time.
+- A changed file gets a new content with new ranges. The earlier content keeps its ranges and their mentions.
+- A file back at an earlier content gets the ranges of that content again.
 - A file that is gone or ignored keeps its records. Its ranges leave the work.
-- A file that the server cannot read is skipped. It is not in the inventory until an ingest can read it.
+- A file that the server cannot read is skipped.
+
+A file is not an entity. An edit links a file to an entity. A file has at most one entity.
 
 ## Ranges
 
-A range is a part of the text of one content of a file. The database stores the text of the content whole, and a range stores only where it starts in that text. The first range of a content starts at the start of the text. Each range ends where the next range of its content starts, and the last range ends at the end of the text. So the ranges of a content, one after the other, are the whole text. No two of them overlap, and no text is between two of them.
+A range is a part of the text of one content. It stores only where it starts, and it ends where the next range starts. So the ranges of a content are the whole text, with no overlap.
 
 A range ends at its last line end within the size limit. A line longer than the limit is cut at the limit.
 
-A range has three stages: `mark`, `resolve` and `done`. The `mark` stage is entity recognition. The `resolve` stage is entity resolution. The server does not hand ranges to agents. `atlas_list_pending_ranges` gives the ranges below a root folder that are not done, and the agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished stays at its stage with its marks and its resolutions.
+| Stage | The range waits for |
+| --- | --- |
+| `mark` | marks |
+| `resolve` | resolutions |
+| `done` | nothing |
 
-An agent marks each place where the text has a name with `atlas_mark_range`. It sends each mark as a Text Directive in the form `text=[prefix-,]start[,end][,-suffix]`. A directive must match exactly one place in the range. One directive that does not fails the whole call: the server stores no mark of that call, and the error names each such directive. The reply has the number of marks that the call stored.
+The server does not hand ranges to agents. The agent that starts the workers gives each worker its ranges. A range that a worker leaves unfinished keeps its stage, its marks and its resolutions.
 
-The one argument `marks` has the range, the directives and `complete`. `complete` says whether the range has all its marks. A call with `complete` false leaves the range at the `mark` stage, so a later call can bring more marks. A call with `complete` true moves the range to the `resolve` stage. A range with no name gets null for the directives, and `complete` is then true. `marks` is a union of two shapes, and `complete` selects the shape, so null for the directives with `complete` false has no shape and Pydantic refuses it.
+A mark is a Text Directive that matches exactly one place in the range. Marks with `complete` true move the range to the `resolve` stage. A range with no name gets null for the directives.
 
-All marks of one name in a range are one mention, and one resolution covers the mention. A mention has an M id. The quotes of a mention are the exact texts of its marks. They are a set: each exact text is there one time. `atlas_list_unresolved_mentions` gives the mentions of a range that have no entity yet. Each one has its quotes and its candidates, which are the entities with a name like the name of the mention.
+All marks of one name in a range are one mention. Its quotes are the exact texts of its marks, each one time.
 
-A resolution is a mention and the entity that it means. `atlas_resolve_mentions` stores resolutions. It takes a mention of a range at the `resolve` stage, and a mention of a range that is done, so the same call corrects a resolution. One mention or one entity that the database does not have fails the whole call, and so does a mention of a range at the `mark` stage. The reply lists the mentions that are still unresolved in the ranges of the sent mentions. A range at the `resolve` stage with no unresolved mention is done. So the last resolution of a range finishes it, and a range with no mention is done when its marks are complete.
+A resolution is a mention and the entity that it means. A mention takes a resolution when the marks of its range are complete, also when the range is done. So the same tool corrects a resolution. A range at the `resolve` stage with no unresolved mention is done.
 
 ## Entities
 
-An entity has a label, a description and aliases. `atlas_create_entities` creates entities, and the reply has the Q id of each one. A resolution names an entity that exists, as a statement in Wikidata names an item that exists. Each exact text of a mention becomes an alias of the entity that the mention gets.
+An entity has a label, a description and aliases. Each exact text of a mention becomes an alias of its entity.
 
-No two entities have the same label and the same description. Case and extra white space do not count. A merged id is not an entity of its own for this rule: the kept entity can take the label and the description of an id that was merged into it. A new entity with the label and the description of an entity fails the whole call, and the error names that entity. Two new entities in one call with the same label and description fail the whole call too.
+No two entities have the same label and the same description. Case and extra white space do not count. A merged id does not count: the kept entity can take the label and the description of an id that was merged into it.
 
-A merge joins entities that are the same thing. The entity with the lowest id is kept. It gets the mentions of the others. Their labels and their aliases become its aliases. Each other id redirects to the kept entity. `atlas_get_entities` answers a merged id with the kept entity, as a Wikidata redirect does. That result names the merged id in `redirected_from`.
+A merge keeps the entity with the lowest id. It gets the names, the mentions and the linked files of the others. Each other id redirects to it.
 
-An edit makes one change, and the `kind` of the change says which: `relabel`, `describe`, `add_aliases`, `link_files` or `unlink_files`. An edit replaces the label or the description, or adds aliases. The old label becomes an alias. An edit can also link files of the inventory to the entity. A merge moves the linked files to the kept entity.
+An edit makes one change: `relabel`, `describe`, `add_aliases`, `link_files` or `unlink_files`. An old label becomes an alias.
 
 ## Search
 
-A search first looks for a label or an alias that equals the name. Case and extra white space do not count. The name without these differences is its normalized name.
+A search looks for a label or an alias that equals the name. Case and extra white space do not count.
 
 When there is none, it gives the names that have at least half of the trigrams of the queried name, the most alike first. `customerAccount` finds `customer_account`, `order` finds `salesorderheader`, and `statuses` finds `status`.
 
 ## History
 
-Data Atlas keeps each earlier state of what it knows about an entity, as Wikidata keeps the revisions of an entity. No tool reads the history yet.
+Data Atlas keeps each earlier state of an entity. No tool reads the history yet.
 
-The tables are of two kinds.
+- A knowledge table records what is known about an entity: the entities, the aliases, and the links of files to entities. Each one has a history table.
+- An ingestion table records work: the files, the contents, the ranges, the mentions and the quotes. It has no history.
+- The trigram tables are an index of the names. They have no history.
 
-- A knowledge table records what is known about an entity. These are the tables of the entities, the aliases and the links of files to entities. Each one has history.
-- An ingestion table records how the text was read and worked. These are the tables of the files, the contents, the ranges, the mentions and the quotes. They record work, so they have no history. A revised resolution does not keep the earlier resolution.
+A revision is one tool call that changed a knowledge table. It has a number and a time. A call that fails makes none.
 
-A revision is one tool call that changed a knowledge table, as one commit in Git. It has a number and a time. A call that changes no knowledge table makes no revision. So an ingest and a mark make none. A resolution makes a revision only when it adds an alias. A call that fails makes no revision.
+Each row of a knowledge table has the revision that wrote it. When a call changes or deletes a row, the earlier row goes to the history table, with the revision that wrote it and the revision that ended it.
 
-A knowledge table holds the current state. Each row has the revision that wrote it. Each knowledge table has a history table. When a call changes or deletes a row, the earlier row goes to the history table, with the revision that wrote it and the revision that ended it. A row that one call changes two times goes there one time. An unlink keeps the link that the file had, and a merge keeps the earlier link of each file that it moves. The trigrams and the trigram counts have no history, because they are an index of the names.
-
-Triggers in the database do this work. The code does one thing: each commit closes its revision. The database refuses a commit that leaves a revision open, when the connection checks foreign keys.
+Triggers do this work. The code does one thing: each commit closes its revision. The database refuses a commit that leaves a revision open, when the connection checks foreign keys.
 
 ## What follows from a fact
 
-A tool writes one fact. Triggers in the database write what follows from it. So no tool can write a fact and forget what follows.
+A tool writes one fact. Triggers write what follows from it.
 
 | Fact | What follows |
 | --- | --- |
@@ -87,18 +88,16 @@ A tool writes one fact. Triggers in the database write what follows from it. So 
 | a mention has an entity | each exact text of the mention becomes an alias of the entity |
 | a range is at the `resolve` stage and has no unresolved mention | the range is done |
 
-The triggers and the search call `split_trigrams` in SQL. It is a function of the server. `get_engine` in [settings.py](settings.py) gives it to each connection of the engine. A connection of another program does not have it, so that connection cannot write a name.
+The triggers and the search call `split_trigrams`, a function of the server. `get_engine` in [settings.py](settings.py) gives it to each connection. A connection of another program does not have it, so it cannot write a name.
 
 ## Refused arguments
 
-Pydantic checks the arguments of a tool call against the schema of the tool. When it refuses them, the agent gets one line for each error, in the order of Pydantic. The server has no text of its own for a tool, a model or a field.
+Pydantic checks the arguments of a tool call. When it refuses them, the agent gets one line for each error. A line has the place of the error, such as `resolutions[1].entity`, the sent value, the sentence of Pydantic, and the first line of the description that the schema has there. So a better description gives a better line.
 
-A line says where the error is, such as `resolutions[1].entity`. It shows a sent text or number, and cuts a long text. It gives the sentence of Pydantic. It ends with the first line of the description that the schema has there, so a better description gives a better line.
-
-- A text that does not match a pattern gets the description. It gets the regular expression only when the schema has no description there.
+- A text that does not match a pattern gets the regular expression only when the schema has no description there.
 - The sentence that a validator raised is the whole explanation.
-- Some arguments are a tagged union: one key holds a tag, and the tag says which keys the object has. The change of `atlas_edit_entity` is one, and its key `kind` holds the kind of the change, such as `relabel`. Pydantic reports the errors of the sent tag only. The place in a line does not show the tag: it is `change.label`, and not `change.relabel.label`. The description is the one that the schema of that tag has there.
-- A tag that is missing or is not in the schema gets one line. The line names the key of the tag and each tag that the schema accepts.
+- For a tagged union, the place does not show the tag: it is `change.label`, and not `change.relabel.label`.
+- A tag that is missing or is not in the schema gets one line, with the key of the tag and each accepted tag.
 
 An error that the code raised passes as it is.
 
@@ -125,37 +124,37 @@ A merged id has only `owl:sameAs`.
 
 ## Settings
 
-The server reads the settings one time, when it starts. Restart the server after you change one. The `update_settings` tool changes them in `settings.yaml`.
+The server reads the settings when it starts. `update_settings` changes them in `settings.yaml`.
 
 | Setting | Sets | Default |
 | --- | --- | --- |
 | `atlas_database` | the database file. A relative path starts at the data directory. | `data-atlas.sqlite3` |
 | `atlas_range_max` | the most code points in a range | 20000 |
 
-The server makes the database file when there is none. The folder of the file must exist. A database of an older version is brought to this version at the start. The server does not start with a database that it cannot bring to this version.
+The server makes the database file when there is none. The folder of the file must exist. At its start, the server brings a database of an older version to this version, or it does not start.
 
 ## The code
 
-Read [server.py](server.py) first. It adds the tools and the middleware. `get_settings` in [settings.py](settings.py) reads the settings one time for the process. `get_engine` in the same file makes the engine one time for the process. Neither one belongs to the MCP server, so a second server in the process uses the same ones. The server runs the migrations one time, at its start: its lifespan calls `migrate_database`.
+Read [server.py](server.py) first. It adds the tools and the middleware. Its lifespan runs the migrations one time.
 
 | Part | Holds |
 | --- | --- |
-| [tools/](tools) | the tools. Each one receives what its dependencies verified, writes or reads one thing, and commits what it wrote. |
+| [tools/](tools) | the tools. Each one receives what its dependencies verified, does one thing, and commits what it wrote. |
+| [deps/](deps) | the dependencies. Each one checks an argument against the database and returns a type that records the check. |
 | [models/](models) | what a tool takes and gives |
-| [source_reader/](source_reader) | the `SourceReader` protocol, and the reader of the files that git does not ignore |
-| [inventory/](inventory) | the ingest: it stores the files that a source reader read, stores each new content and cuts its text into ranges |
-| [recognition/](recognition) | entity recognition: the Text Directive, the marks that it matches in a range, and the store of the marks |
-| [resolution/](resolution) | entity resolution: the unresolved mentions with their candidates, and the store of the resolutions |
+| [source_reader/](source_reader) | the `SourceReader` protocol and the reader of the files that git does not ignore |
+| [inventory/](inventory) | the ingest |
+| [recognition/](recognition) | the Text Directive and the marks |
+| [resolution/](resolution) | the unresolved mentions, their candidates and the resolutions |
 | [entities/](entities) | the mentions of an entity, the changes of an edit, and the redirect of a merged id |
 | [search/](search) | the search by name |
-| [tables/](tables) | the tables. A content has the whole text of a file. A range is a part of that text, and the database cuts the part when code reads it. |
-| [tables/history.py](tables/history.py) | the revision, and the history table of each table that keeps its earlier rows |
-| [names.py](names.py) | the normalized form of a name, its trigrams, and the normalized pair of a label and a description |
-| [settings.py](settings.py) | the settings, and `get_engine`, the one place that makes an engine. Each connection of the engine gets the pragmas and `split_trigrams`. Each commit on the engine closes its revision. `migrate_database` brings the tables to this version. |
-| [deps/](deps) | what a tool or a command receives. A dependency checks an argument against the database and returns a type that records the check. |
-| [argument_errors/](argument_errors) | the plain lines for arguments that Pydantic refuses, and the middleware that sends them |
+| [tables/](tables) | the tables |
+| [tables/history.py](tables/history.py) | the revision and the history tables |
+| [names.py](names.py) | the normalized name and its trigrams |
+| [settings.py](settings.py) | the settings, the engine and `migrate_database` |
+| [argument_errors/](argument_errors) | the plain lines for refused arguments |
 | [export.py](export.py) | the RDF graph and its command |
-| [migrations/](migrations) | the migrations that make the tables and their triggers. Alembic does not see a trigger, so a migration writes each one by hand. |
+| [migrations/](migrations) | the migrations |
 
 ## Migrations
 

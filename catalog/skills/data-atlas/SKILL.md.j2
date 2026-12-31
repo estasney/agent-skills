@@ -8,21 +8,17 @@ allowed-tools: {{ tool_prefix }}atlas_ingest_location, {{ tool_prefix }}atlas_li
 
 ## Ingest
 
-Ingest the root folder with `atlas_ingest_location`. When `new_ranges` is 0, these files are already ingested and the call made no new work.
+Ingest the root folder with `atlas_ingest_location`. `new_ranges` 0 means that the files were already ingested.
 
 ## Workers
 
 You may start `{{ subagent | replace("{name}", "atlas-worker") }}` subagents with {{ subagent_tool }}. Each one marks and resolves the names in the ranges that you give it.
 
-Call `atlas_list_pending_ranges` with the root folder before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
-
-The person chooses how many workers run at one time. Ask the person for that number when the person has not given one.
-
-Give each worker its ranges as R ids in the message that starts it. You choose how many ranges a worker gets. Give each range to one worker only.
-
-Tell the person what failed when a worker cannot start or ends with an error. Use one line for each worker. Then continue.
-
-Call `atlas_list_pending_ranges` again after the workers end. Tell the person how much work is left. Give the ranges that a worker left behind to a new worker.
+1. Call `atlas_list_pending_ranges` with the root folder. Tell the person how much work is left.
+2. Ask the person how many workers run at one time, when the person has not said.
+3. Give each worker its ranges as R ids in the message that starts it. You choose how many. Give each range to one worker only.
+4. When a worker cannot start or ends with an error, tell the person in one line. Then continue.
+5. After the workers end, call `atlas_list_pending_ranges` again. Tell the person how much work is left. Give the ranges that are left to a new worker.
 
 ## Mark and resolve names
 
