@@ -1,8 +1,7 @@
-from fastmcp.dependencies import Depends
+from fastmcp.dependencies import CallArgument, Depends
 from fastmcp.exceptions import ToolError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from uncalled_for import CallArgument
 
 from agent_skills_mcp.atlas.deps.base import SessionDep
 from agent_skills_mcp.atlas.deps.entities import find_redirect_targets
