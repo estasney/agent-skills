@@ -33,7 +33,7 @@ def refuse_equal_new_entities(new_entities: list[NewEntity]) -> list[NewEntity]:
 
 SentNewEntities = Annotated[
     list[NewEntity],
-    Field(min_length=1, description="the label and the description of each entity to create"),
+    Field(min_length=1, description="the entities to create"),
     AfterValidator(refuse_equal_new_entities),
 ]
 

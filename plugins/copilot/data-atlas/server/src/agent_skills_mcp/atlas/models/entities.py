@@ -48,7 +48,5 @@ class EntityMention(ClosedModel):
     quote: str
 
 
-SentEntities = Annotated[
-    list[EntityId], Field(min_length=1, description="ids of entities in the database, such as Q12")
-]
+SentEntities = Annotated[list[EntityId], Field(min_length=1, description="Q ids of entities")]
 SentEntitiesToMerge = Annotated[list[EntityId], Field(min_length=2, description="ids of different entities")]

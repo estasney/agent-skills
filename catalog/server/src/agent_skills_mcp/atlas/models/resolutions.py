@@ -15,8 +15,8 @@ SentResolutions = Annotated[
     list[Resolution],
     Field(
         min_length=1,
-        description="Each resolution says which entity a mention means.\n"
-        "The entity exists: take a candidate, search for one, or create one with create_entities first.",
+        description="Each one is a mention and the entity that it means.\n"
+        "The entity must exist: take a candidate, search, or create it with create_entities.",
     ),
 ]
 

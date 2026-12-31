@@ -25,21 +25,18 @@ class NewFileLinksChange(ClosedModel):
     kind: Literal["link_files"]
     files: list[NonEmptyText] = Field(
         min_length=1,
-        description="absolute paths of files in the inventory to link to the entity.\n"
-        "A file has one entity. A file that another entity has is refused.",
+        description="absolute paths of files in the inventory to link.\nA file that another entity has is refused.",
     )
 
 
 class RemovedFileLinksChange(ClosedModel):
     kind: Literal["unlink_files"]
-    files: list[NonEmptyText] = Field(min_length=1, description="absolute paths of files to unlink from the entity")
+    files: list[NonEmptyText] = Field(min_length=1, description="absolute paths of files to unlink")
 
 
 type Change = Annotated[
     LabelChange | DescriptionChange | NewAliasesChange | NewFileLinksChange | RemovedFileLinksChange,
     Field(discriminator="kind"),
 ]
-SentChange = Annotated[
-    Change, Field(description="a new label, a new description, aliases to add, files to link, or files to unlink")
-]
+SentChange = Annotated[Change, Field(description="one change: label, description, aliases, or file links")]
 SentEntity = Annotated[EntityId, Field(description="the Q id of the entity to edit")]

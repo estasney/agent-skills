@@ -10,13 +10,10 @@ Directives = Annotated[
     list[Directive],
     Field(
         min_length=1,
-        description="Text Directives in the form `text=[prefix-,]start[,end][,-suffix]` "
-        "that each match exactly one place in the range.\n"
-        "Percent-encode the characters `%` `-` and `,` in each term.\n"
-        "Other characters may stay as they are.\n"
-        "Add a prefix or a suffix to tell occurrences apart.\n"
-        "The marked text does not begin or end with white space.\n"
-        "That white space goes in the prefix or the suffix.",
+        description="Text Directives: `text=[prefix-,]start[,end][,-suffix]`. Each matches exactly one place.\n"
+        "Percent-encode `%`, `-` and `,` in a term.\n"
+        "A prefix or a suffix tells occurrences apart.\n"
+        "Marked text has no white space at its ends. Put that in the prefix or the suffix.",
     ),
 ]
 
@@ -26,9 +23,7 @@ class CompleteMarks(ClosedModel):
 
     range: ListedRangeId
     directives: Directives | None
-    complete: Literal[True] = Field(
-        description="true: the range has all its marks with this call. It then takes resolutions and no more marks."
-    )
+    complete: Literal[True] = Field(description="true: the range has all its marks now. It takes no more.")
 
 
 class PartialMarks(ClosedModel):
@@ -36,7 +31,7 @@ class PartialMarks(ClosedModel):
 
     range: ListedRangeId
     directives: Directives
-    complete: Literal[False] = Field(description="false: the marks are partial, and a later call brings more.")
+    complete: Literal[False] = Field(description="false: more marks come later.")
 
 
 SentMarks = Annotated[CompleteMarks | PartialMarks, Field(discriminator="complete")]
