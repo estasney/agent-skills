@@ -16,8 +16,7 @@ def merge_entities(
 ) -> EntitiesMerged:
     """
     Merge entities that are the same thing.
-    The lowest id is kept. It gets the names, the mentions and the linked files of the others.
-    The reply has the id that is kept and the ids that redirect to it now.
+    The lowest id stays. The others redirect to it.
     """
     session.execute(
         update(Entity)
@@ -34,9 +33,8 @@ def edit_entity(
     session: Session = SessionDep,
 ) -> EntityEdited:
     """
-    Change the label or the description of an entity, add aliases, or link and unlink files.
-    Link a file when the entity is that file or the file is about the entity.
-    The reply has the id of the edited entity. For a merged id, it is the entity that the id redirects to.
+    Change one thing of an entity: label, description, aliases or file links.
+    Link a file that is the entity or is about it.
     """
     store_change(session, known_entity.id, verified_change)
     session.commit()

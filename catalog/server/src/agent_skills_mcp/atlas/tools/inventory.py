@@ -14,8 +14,5 @@ def ingest_location(
     engine: Engine = GetEngineDep,
     settings: Settings = GetSettingsDep,
 ) -> LocationIngested:
-    """
-    Ingest the files below a root folder. Call it again to pick up new and changed files.
-    The reply has the number of files and the number of new ranges to mark.
-    """
+    """Ingest the files below a root folder. Call again for new and changed files."""
     return store_source_files(engine, root_folder, source_reader.read_files(root_folder), settings.range_max)

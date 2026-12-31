@@ -25,10 +25,8 @@ def create_entities(
     session: Session = SessionDep,
 ) -> EntitiesCreated:
     """
-    Create entities. Each one has a label and a description.
-    No two entities have the same label and the same description. Case and extra white space do not count.
-    A new entity that repeats an entity fails the whole call, and the error names that entity.
-    The reply has the Q id of each new entity, in the order of the call.
+    Create entities.
+    A label and a description that an entity already has fail the whole call. The error names that entity.
     """
     created = session.execute(
         insert(Entity).returning(Entity.id, Entity.label, sort_by_parameter_order=True),
@@ -47,8 +45,8 @@ def search_entities(
 ) -> Results[SearchHit]:
     """
     Find entities by name.
-    A search that equals a label or an alias returns only the entities with that name.
-    Any other search returns similar names. `name` is the label or alias that was found.
+    An exact label or alias returns only its entities. Any other search returns similar names.
+    `name` is the label or alias that matched.
     """
     normalized_name = normalize_name(search)
     match session.execute(select_entities_named(normalized_name)).all():
@@ -63,8 +61,8 @@ def get_entities(
     known_entities: list[KnownEntity] = KnownEntitiesDep,
 ) -> Results[FoundEntity | RedirectedEntity]:
     """
-    Return each entity with its aliases and its linked files.
-    A merged id returns the entity that it was merged into, with the merged id in `redirected_from`.
+    Read entities with their aliases and linked files.
+    A merged id returns the entity that it redirects to.
     """
     return Results(result=[describe_known_entity(each) for each in known_entities])
 
@@ -74,7 +72,7 @@ def get_mentions(
     session: Session = SessionDep,
 ) -> Results[EntityMention]:
     """
-    List each place where the entities are mentioned: the file, the line and the exact quote.
+    List where entities are mentioned: file, line and quote.
     `mention` is the M id that resolve_mentions takes.
     """
     places = session.execute(select_entity_mentions([each.entity.id for each in known_entities])).all()

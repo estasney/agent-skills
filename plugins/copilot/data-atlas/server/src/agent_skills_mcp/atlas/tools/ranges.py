@@ -13,10 +13,7 @@ def list_pending_ranges(
     root_folder: RootFolder,
     session: Session = SessionDep,
 ) -> RangesListed:
-    """
-    List the ranges below a root folder that are not done.
-    `unmarked` waits for marks, `unresolved` waits for resolutions, and `done` is a count.
-    """
+    """List the ranges below a root folder that are not done."""
     stages = session.execute(
         select(Range.id, Range.stage)
         .join(Range.content)
@@ -35,7 +32,7 @@ def read_range(
     known_range: Range = KnownRangeDep,
     session: Session = SessionDep,
 ) -> TextRange:
-    """Read one range: its stage, the path of its file, its first line and its text."""
+    """Read the text of one range."""
     text_range = session.execute(
         select(Range.id.label("range"), Range.stage, File.path, Range.line, Range.text)
         .join(Range.content)

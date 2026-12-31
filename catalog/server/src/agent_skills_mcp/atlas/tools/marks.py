@@ -12,10 +12,8 @@ def mark_range(
     session: Session = SessionDep,
 ) -> MarksStored:
     """
-    Mark each place where the text of a range at the mark stage has a name.
-    One directive that does not match exactly one place fails the whole call, and the error names it.
-    The reply has the number of marks that the call stored.
-    When `complete` is true, the range goes to the resolve stage.
+    Mark the names in the text of a range.
+    A directive that does not match exactly one place fails the whole call.
     """
     match verified_marks.marks:
         case None:

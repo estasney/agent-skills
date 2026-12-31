@@ -24,8 +24,8 @@ def list_unresolved_mentions(
     session: Session = SessionDep,
 ) -> Results[UnresolvedMention]:
     """
-    List the mentions of a range that have no entity yet, each with its quotes and its candidates.
-    The candidates are the entities with a name like the name of the mention, the most alike first.
+    List the mentions of a range that have no entity, with their quotes and candidates.
+    Candidates are entities with a similar name, the most similar first.
     """
     mentions = session.execute(select_unresolved_mentions(known_range.id)).all()
     similar = find_similar_entities(session, settings, [normalized_name for _, normalized_name, _ in mentions])
@@ -37,10 +37,9 @@ def resolve_mentions(
     session: Session = SessionDep,
 ) -> MentionsResolved:
     """
-    Say which entity each mention means. To correct a mention, send it again with another entity.
-    One mention or one entity that the database does not have fails the whole call.
-    So does a mention of a range whose marks are not complete.
-    The reply has the M ids that are still unresolved in the ranges of these mentions. A range with none is done.
+    Say which entity each mention means. Send a mention again to correct it.
+    An unknown mention or entity fails the whole call. So does a mention of a range with partial marks.
+    A range with no unresolved mention is done.
     """
     store_resolutions(session, verified_resolutions)
     ranges = select(Mention.range_id).where(Mention.id.in_([each.mention for each in verified_resolutions]))
