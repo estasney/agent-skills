@@ -1,6 +1,6 @@
 {
   "name": "data-atlas",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Extract RDF data from your documents. Ask what a name means and where it is used.",
   "author": {
     "name": "estasney",
