@@ -1,4 +1,3 @@
-import asyncio
 import sys
 from pathlib import Path
 from typing import assert_never
@@ -7,10 +6,8 @@ from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import OWL, SDO, SKOS
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from uncalled_for import without_dependencies
 
-from agent_skills_mcp.atlas.deps.base import GetSettingsDep, SessionDep
-from agent_skills_mcp.atlas.settings import Settings, get_engine, migrate_database
+from agent_skills_mcp.atlas.settings import Settings, get_engine, get_settings, migrate_database
 from agent_skills_mcp.atlas.tables.entities import Entity, FileLink
 from agent_skills_mcp.atlas.tables.files import Content, File
 from agent_skills_mcp.atlas.tables.quotes import Quote
@@ -75,11 +72,12 @@ def build_rdf_graph(session: Session, settings: Settings) -> Graph:
     return graph
 
 
-def export_turtle(session: Session = SessionDep, settings: Settings = GetSettingsDep) -> None:
+def export_turtle(session: Session, settings: Settings) -> None:
     sys.stdout.buffer.write(build_rdf_graph(session, settings).serialize(format="turtle", encoding="utf-8"))
 
 
 if __name__ == "__main__":
-    migrate_database(get_engine())
-    # `without_dependencies` resolves the dependencies of the function, as the server does for a tool.
-    asyncio.run(without_dependencies(export_turtle)())
+    engine = get_engine()
+    migrate_database(engine)
+    with Session(engine) as session:
+        export_turtle(session, get_settings())

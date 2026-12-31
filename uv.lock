@@ -19,7 +19,6 @@ dependencies = [
     { name = "pyyaml" },
     { name = "rdflib" },
     { name = "sqlalchemy" },
-    { name = "uncalled-for" },
 ]
 
 [package.metadata]
@@ -31,7 +30,6 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6" },
     { name = "rdflib", specifier = ">=7.6.0,<8.0.0" },
     { name = "sqlalchemy", specifier = ">=2.1.10,<3.0.0" },
-    { name = "uncalled-for", specifier = ">=0.6.3,<0.7.0" },
 ]
 
 [[package]]

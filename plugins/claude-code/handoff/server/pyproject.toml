@@ -11,7 +11,6 @@ dependencies = [
     "pyyaml>=6",
     "rdflib>=7.6.0,<8.0.0",
     "sqlalchemy>=2.1.10,<3.0.0",
-    "uncalled-for>=0.6.3,<0.7.0",
 ]
 
 [project.scripts]
