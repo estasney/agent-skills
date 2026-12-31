@@ -1,0 +1,26 @@
+from itertools import pairwise
+
+import pytest
+
+from agent_skills_mcp.atlas.inventory.cut import cut_text_into_ranges
+
+
+@pytest.mark.parametrize(
+    ("text", "size", "cut"),
+    [
+        ("one\ntwo\nthree\n", 8, ["one\ntwo\n", "three\n"]),
+        ("one\ntwo\n", 100, ["one\ntwo\n"]),
+        ("abcdefgh\nij\n", 5, ["abcde", "fgh\n", "ij\n"]),
+        ("", 5, []),
+    ],
+)
+def test_a_range_ends_at_its_last_line_end_within_the_size(text: str, size: int, cut: list[str]) -> None:
+    """
+    Arrange: a text and a range size.
+    Act: cut the text into ranges.
+    Assert: the text between each start and the next start, or the text end, is the expected range.
+    So each range ends at a line end, and a line longer than the size is cut at the size.
+    """
+    starts = cut_text_into_ranges(text, size)
+
+    assert [text[start:stop] for start, stop in pairwise([*starts, len(text)])] == cut

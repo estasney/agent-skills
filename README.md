@@ -22,6 +22,7 @@ copilot plugin marketplace add estasney/agent-skills
 
 | Plugin | Skills | MCP server | Claude Code | Copilot CLI |
 | --- | --- | --- | --- | --- |
+| data-atlas | data-atlas, data-atlas-ask | yes | yes | yes |
 | handoff | handoff, read-handoff | yes | yes | yes |
 | jb-db-parser | jb-db-parser | no | yes | yes |
 | lessons | import, learn | yes, with vexicon | yes | yes |
@@ -30,6 +31,8 @@ copilot plugin marketplace add estasney/agent-skills
 A plugin with an MCP server bundles its own copy of the shared server, started with only that plugin's tool groups. Every copy reads the same data directory and settings file.
 
 Handoffs are stored by the handoff plugin's MCP server in one directory that both harnesses share: `$AGENT_SKILLS_DATA_DIR/handoffs`, else the platform's user data directory.
+
+The data-atlas plugin reads your files and stores what they name, and it exports the result as RDF. Its [README](catalog/server/src/agent_skills_mcp/atlas/README.md) says how it works and lists its settings.
 
 ## Build
 

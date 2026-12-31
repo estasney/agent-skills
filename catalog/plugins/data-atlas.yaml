@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schemas/plugin.schema.json
+name: data-atlas
+version: 0.1.0
+description: Extract RDF data from your documents. Ask what a name means and where it is used.
+skills:
+  - data-atlas
+  - data-atlas-ask
+server:
+  tool_groups:
+    - atlas
+agents:
+  - atlas-worker

@@ -10,6 +10,7 @@ from typing import Literal, get_args, get_origin
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from agent_skills_mcp.models.settings import UserSettings
+from agent_skills_mcp.settings import ToolGroup
 from skillbuild.models import Harness, Marketplace, McpConfig, Plugin, ServerUse, UserConfig, load_yaml, schemas
 
 
@@ -107,11 +108,15 @@ def mcp_servers(catalog: Path, harness: Harness, plugin: Plugin, server: ServerU
 def bundle_server(
     catalog: Path, harness: Harness, plugin: Plugin, server: ServerUse, plugin_root: Path
 ) -> dict[str, object]:
-    """Copy the server and its hooks into the plugin and return the manifest fields that start it."""
+    """
+    Copy the server and its hooks into the plugin and return the manifest fields that start it. A folder named
+    after a tool group is copied only when the plugin turns that group on.
+    """
+    unused = [group for group in ToolGroup if group not in server.tool_groups]
     shutil.copytree(
         catalog / "server",
         plugin_root / "server",
-        ignore=shutil.ignore_patterns(".venv", "__pycache__", "*.egg-info", ".pytest_cache"),
+        ignore=shutil.ignore_patterns(".venv", "__pycache__", "*.egg-info", ".pytest_cache", *unused),
     )
     hook_fields: dict[str, object] = {}
     if harness.server_hooks is not None:

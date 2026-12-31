@@ -1,0 +1,27 @@
+---
+name: data-atlas
+description: Extract RDF data from documents into Data Atlas. Use when the user asks to ingest a folder or repository for Data Atlas or to find which things its files mention.
+{% if harness == "claude-code" %}
+allowed-tools: {{ tool_prefix }}atlas_ingest_location, {{ tool_prefix }}atlas_list_pending_ranges, {{ tool_prefix }}atlas_read_range, {{ tool_prefix }}atlas_mark_range, {{ tool_prefix }}atlas_list_unresolved_mentions, {{ tool_prefix }}atlas_search_entities, {{ tool_prefix }}atlas_create_entities, {{ tool_prefix }}atlas_resolve_mentions, {{ tool_prefix }}atlas_get_entities, {{ tool_prefix }}atlas_get_mentions, {{ tool_prefix }}atlas_merge_entities, {{ tool_prefix }}atlas_edit_entity
+{% endif %}
+---
+
+## Ingest
+
+Ingest the root folder with `atlas_ingest_location`. `new_ranges` 0 means that the files were already ingested.
+
+## Workers
+
+You may start `{{ subagent | replace("{name}", "atlas-worker") }}` subagents with {{ subagent_tool }}. Each one marks and resolves the names in the ranges that you give it.
+
+1. Call `atlas_list_pending_ranges` with the root folder. Tell the person how much work is left.
+2. Ask the person how many workers run at one time, when the person has not said.
+3. Give each worker its ranges as R ids in the message that starts it. You choose how many. Give each range to one worker only.
+4. When a worker cannot start or ends with an error, tell the person in one line. Then continue.
+5. After the workers end, call `atlas_list_pending_ranges` again. Tell the person how much work is left. Give the ranges that are left to a new worker.
+
+## Mark and resolve names
+
+Without workers, your ranges are the ones that `atlas_list_pending_ranges` lists.
+
+{% include "partials/atlas-loop.md.j2" %}
